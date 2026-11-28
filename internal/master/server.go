@@ -13,7 +13,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -60,6 +59,7 @@ type Server struct {
 	certMu        sync.Mutex
 	tlsMu         sync.Mutex
 	https         []*http.Server
+	tlsConns      map[net.Conn]struct{} // open website connections (under tlsMu)
 	ticketKeys    [][32]byte
 	ticketKeyAt   time.Time
 	tlsCfg        *tls.Config
@@ -195,8 +195,8 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("open state: %w", err)
 	}
 	names := append(append([]string{}, cfg.SANs...), st.st.Settings.CertNames...)
-	if u, err := url.Parse(st.st.Settings.MasterURL); err == nil && u.Hostname() != "" {
-		names = append(names, strings.ToLower(u.Hostname()))
+	if h := urlName(st.st.Settings.MasterURL); h != "" {
+		names = append(names, h)
 	}
 	cert, pin, err := loadOrCreateCert(cfg.DataDir, names)
 	if err != nil {
@@ -502,6 +502,7 @@ func (s *Server) newHTTPSServer(handler http.Handler, addr string) *http.Server 
 		IdleTimeout:       120 * time.Second,
 		TLSConfig:         cfg,
 		ErrorLog:          log.New(os.Stderr, "http: ", 0),
+		ConnState:         s.trackConn,
 	}
 	s.tlsMu.Lock()
 	if s.tlsCfg == nil {

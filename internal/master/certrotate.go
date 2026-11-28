@@ -8,6 +8,8 @@ import (
 	"crypto/x509"
 	"fmt"
 	"log"
+	"net"
+	"net/http"
 	"os"
 	"time"
 )
@@ -93,14 +95,44 @@ func (s *Server) tlsNow() *tls.Config {
 	return s.tlsCfg
 }
 
+// trackConn keeps the open website connections, so a new certificate can
+// end them.
+func (s *Server) trackConn(c net.Conn, st http.ConnState) {
+	s.tlsMu.Lock()
+	defer s.tlsMu.Unlock()
+	switch st {
+	case http.StateNew:
+		if s.tlsConns == nil {
+			s.tlsConns = map[net.Conn]struct{}{}
+		}
+		s.tlsConns[c] = struct{}{}
+	case http.StateClosed, http.StateHijacked:
+		delete(s.tlsConns, c)
+	}
+}
+
+// connDrain: how long open connections may finish (the answer to the request
+// that made the new certificate, for one) before they are closed.
+var connDrain = 1500 * time.Millisecond
+
+// resetTLSSessions makes browsers use the new certificate: new session ticket
+// keys (no resuming into the old one), and every connection open now is
+// closed shortly. Browsers keep HTTP/2 connections open as long as the page
+// polls, so closing only idle ones is not enough; they reconnect by
+// themselves and get the new certificate.
 func (s *Server) resetTLSSessions() {
 	s.tlsMu.Lock()
 	defer s.tlsMu.Unlock()
 	s.applyTicketKeys([][32]byte{newTicketKey()})
-	for _, srv := range s.https {
-		srv.SetKeepAlivesEnabled(false)
-		srv.SetKeepAlivesEnabled(true)
+	old := make([]net.Conn, 0, len(s.tlsConns))
+	for c := range s.tlsConns {
+		old = append(old, c)
 	}
+	time.AfterFunc(connDrain, func() {
+		for _, c := range old {
+			c.Close()
+		}
+	})
 }
 
 func (s *Server) renewTicketKeys(now time.Time) {

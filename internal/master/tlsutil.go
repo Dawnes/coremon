@@ -26,7 +26,7 @@ func certPaths(dir, slot string) (crt, key string) {
 
 func loadOrCreateCert(dir string, extraSANs []string) (tls.Certificate, string, error) {
 	certPath, keyPath := certPaths(dir, "current")
-	if _, err := ensureCA(dir, extraSANs); err != nil {
+	if _, err := ensureCA(dir); err != nil {
 		return tls.Certificate{}, "", err
 	}
 	recoverCert(dir)
@@ -61,7 +61,7 @@ func certCN(host string) string {
 // createCert: a website certificate for the automatic names plus extra,
 // signed by the Coremon CA of the same directory.
 func createCert(certPath, keyPath string, extra []string) error {
-	ca, err := ensureCA(filepath.Dir(certPath), extra)
+	ca, err := ensureCA(filepath.Dir(certPath))
 	if err != nil {
 		return err
 	}

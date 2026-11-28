@@ -128,7 +128,7 @@ as **agentless** devices: the master itself pings them and checks their services
   (the installer adds it when missing).
 * **Maintenance**: pause all checks of a device for 5 minutes up to 4 hours, or
   until ended by hand; no automatic jobs run and no failures are shown meanwhile.
-* **Releases**: update the master and the agents from the website.
+* **Updates**: update the master and the agents from the website.
 * **Users**: administrators and read-only users, optional two-factor sign-in
   with an authenticator app (optionally not asked from trusted networks), and
   accounts can be locked.
@@ -161,10 +161,10 @@ the master and keeps its data.
 The website certificate is signed by a CA of the master itself, the Coremon
 CA. Download it on Settings → Identity and import it once on each computer
 and phone (steps for each system are on that page); browsers then trust the
-website, also after the yearly renewal. The CA only vouches for private
-addresses, the master's own addresses and its names. Extra names for the
-certificate (such as a DNS name pointing at the master) are added on the same
-page.
+website, also after the yearly renewal. The certificate gets localhost and the host
+name automatically; other names and IP addresses (such as a DNS name pointing
+at the master, or the IP address you open it with) are added as extra names
+on the same page.
 
 The master needs outbound HTTPS to GitHub (releases), Debian and
 endoflife.date (support dates) and OSV.dev, NVD, CISA and FIRST
@@ -203,7 +203,7 @@ more than 90% used for 3 readings, memory more than 90% for 5, and load more tha
 
 ## Updating
 
-**Settings → Releases** shows the available versions. Update the master with
+**Settings → Updates** shows the available versions. Update the master with
 one button, and the agents per device or per group.
 
 ## Forgot a password?

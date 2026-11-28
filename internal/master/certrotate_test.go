@@ -119,8 +119,8 @@ func TestCertRotationReachesBrowsers(t *testing.T) {
 	go hs.ServeTLS(ln, "", "")
 	defer hs.Close()
 	url := "https://" + ln.Addr().String() + "/"
-	// Like a browser: a TLS session cache and keep-alive connections.
-	browser := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true,
+	// Like a browser: HTTP/2, a TLS session cache and keep-alive connections.
+	browser := &http.Client{Transport: &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true,
 		ClientSessionCache: tls.NewLRUClientSessionCache(8)}}}
 	pinOf := func(st *tls.ConnectionState) string {
 		sum := sha256.Sum256(st.PeerCertificates[0].RawSubjectPublicKeyInfo)
@@ -145,12 +145,36 @@ func TestCertRotationReachesBrowsers(t *testing.T) {
 	if st := get(); !st.DidResume {
 		t.Log("note: no session resumption with this Go version")
 	}
+	if st := get(); st.NegotiatedProtocol != "h2" {
+		t.Fatalf("not HTTP/2: %q", st.NegotiatedProtocol)
+	}
+	// A page polling over its open HTTP/2 connection, as browsers do: it is
+	// never idle.
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(50 * time.Millisecond):
+				if resp, err := browser.Get(url); err == nil {
+					io.Copy(io.Discard, resp.Body)
+					resp.Body.Close()
+				}
+			}
+		}
+	}()
 	if err := s.rotateCert("test", ""); err != nil {
 		t.Fatal(err)
 	}
+	// Requests keep working meanwhile.
+	if st := get(); st == nil {
+		t.Fatal("no answer right after the new certificate")
+	}
 	// Without closing anything on the client side: the open connection and
 	// the session ticket must both lead to the new certificate.
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(connDrain + 500*time.Millisecond)
 	st := get()
 	if pinOf(st) != s.currentPin() || pinOf(st) == old {
 		t.Fatalf("after a new certificate the browser still gets the old one (resumed: %v)", st.DidResume)

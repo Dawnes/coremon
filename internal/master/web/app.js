@@ -562,7 +562,7 @@ const SUBNAV = {
   dashboard: () => [['overview', 'Overview'], ['devices', 'Devices'], ['apps', 'Application List'], ['map', 'Map']],
   about: () => [['about', 'About'], ['license', 'License']],
   activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
-  settings: () => [['general', 'General'], ['upstream', 'Upstream'], ...(canChange() ? [['notifications', 'Notifications']] : []), ['releases', 'Releases'], ...(canChange() ? [['users', 'Users']] : []), ['identity', 'Identity'], ...(canChange() ? [['backups', 'Backups']] : [])],
+  settings: () => [['general', 'General'], ['upstream', 'Upstream'], ...(canChange() ? [['notifications', 'Notifications']] : []), ...(canChange() ? [['users', 'Users']] : []), ['identity', 'Identity'], ...(canChange() ? [['backups', 'Backups']] : []), ['updates', 'Updates']],
 };
 // The breadcrumb on a device page: back to the Dashboard page it was opened from.
 const crumbs = (name) => html`<div class="crumbs"><a href="#/dashboard/${lastDashSub}">${icon('back')}${(SUBNAV.dashboard().find(([k]) => k === lastDashSub) || [, 'Overview'])[1]}</a><span class="sep">›</span><span class="cur">${name}</span></div>`;
@@ -627,7 +627,7 @@ function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   const [section, sub] = currentRoute();
   const subViews = {
-    settings: { general: SettingsGeneral, upstream: SettingsUpstream, notifications: SettingsNotify, releases: Releases, users: SettingsUsers, backups: SettingsBackups, identity: SettingsIdentity },
+    settings: { general: SettingsGeneral, upstream: SettingsUpstream, notifications: SettingsNotify, updates: SettingsUpdates, users: SettingsUsers, backups: SettingsBackups, identity: SettingsIdentity },
     activity: { jobs: Jobs, probes: RemoteProbes, notifications: NotifyLog, audit: Audit },
     dashboard: { overview: Dashboard, devices: DeviceList, apps: AppList, map: MapPage },
     about: { about: AboutPage, license: LicensePage },
@@ -3093,7 +3093,7 @@ function osSupportRow(st, s) {
     <td class="small nowrap"><span class="dim">—</span></td>
     <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting</span>`}${s.last_error && !s.paused && !s.up ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}</td>
     <td style="min-width:150px">${uptimeBar(s.hist, { word: 'check', compact: true })}<div class="dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} supported` : 'no checks yet'}</div></td>
-    <td class="dim small nowrap" title="Decided by the master from the OS support dates (Settings → Releases)">every 24 h<br>${s.days ? `down ${s.days} days before the end` : 'down once support ended'}</td>
+    <td class="dim small nowrap" title="Decided by the master from the OS support dates (Settings → Updates)">every 24 h<br>${s.days ? `down ${s.days} days before the end` : 'down once support ended'}</td>
     <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
       <button class="btn ghost sm iconbtn" data-act="svc-check" data-sid="${s.id}" title="Check now" ${st.checking.has(s.id) || s.paused ? 'disabled' : ''}>${st.checking.has(s.id) ? html`<span class="spin"></span>` : icon('refresh')}</button>
       ${ifChange(html`${pauseBtn(s.paused, 'svc-pause', `data-sid="${esc(s.id)}"`)}<button class="btn ghost sm iconbtn" data-act="svc-edit" data-sid="${s.id}" title="Edit">${icon('edit')}</button><button class="btn danger sm iconbtn" disabled title="Part of every agent device: pause it to mute it">${icon('trash')}</button>`)}</div></td>
@@ -3101,7 +3101,7 @@ function osSupportRow(st, s) {
 }
 function osSupportModal(dev, s, done) {
   openModal(html`<h3>Edit ${s.name}</h3><form class="form" data-submit="save">
-    <div class="muted small">Down once the OS release of ${dev.name} no longer gets security support, or the set number of days before. Decided by the master from the support dates it keeps (Settings → Releases); nothing runs on the device. Part of every agent device: pause it to mute it.</div>
+    <div class="muted small">Down once the OS release of ${dev.name} no longer gets security support, or the set number of days before. Decided by the master from the support dates it keeps (Settings → Updates); nothing runs on the device. Part of every agent device: pause it to mute it.</div>
     <label class="field">Name<input type="text" name="name" value="${s.name}" maxlength="48" required></label>
     <label class="field">Down this many days before support ends<input type="number" name="days" min="0" max="365" value="${s.days || 0}" required></label>
     <div class="dim small">0: only once support has ended. At most 365.</div>
@@ -3337,7 +3337,7 @@ function deviceAdmin(st) {
         const res = await POST('tokens', { note: f.note.value, ttl_hours: +f.ttl.value });
         st.lastCmd = res.command;
         setHTML($('#s-cmd'), html`
-          ${res.has_core ? '' : html`<div class="notice red" style="margin-top:14px">No agent version is on the master yet — the install will fail until the master has downloaded one (see Releases).</div>`}
+          ${res.has_core ? '' : html`<div class="notice red" style="margin-top:14px">No agent version is on the master yet — the install will fail until the master has downloaded one (see Settings → Updates).</div>`}
           <div class="cmdbox"><code id="s-cmdtext">${res.command}</code><button class="btn" data-act="copy">${icon('copy')} Copy</button></div>
           <div class="dim small" style="margin-top:8px">Valid until ${fmtDate(res.expires)} · single use · requires curl and systemd · installs the latest agent version.</div>`);
         f.note.value = '';
@@ -3728,7 +3728,7 @@ function RemoteProbes() {
 }
 
 const outdatedIn = (list) => list.filter((a) => a.status === 'active' && !a.core_is_latest);
-function Releases() {
+function SettingsUpdates() {
   const st = { rel: null, data: null, checking: false };
   function render() {
     const R = st.rel, d = st.data;
@@ -3801,7 +3801,7 @@ function Releases() {
   return {
     interval: 5000,
     mount(el) {
-      el.innerHTML = r(html`${settingsTabs('releases')}<div class="page-head"><div><h1>Releases</h1><div class="sub">Versions and releases</div></div></div>
+      el.innerHTML = r(html`${settingsTabs('updates')}<div class="page-head"><div><h1>Updates</h1><div class="sub">Versions and releases</div></div></div>
         <div class="stack"><div id="r-index"></div><div class="grid2"><div id="r-master"></div><div id="r-agents"></div></div><div id="r-rollout"></div><div id="r-vulns"></div></div>`);
     },
     async refresh() { [st.rel, st.data, st.queue] = await Promise.all([GET('releases'), GET('overview'), GET('vulns/queue')]); render(); },
@@ -4802,7 +4802,7 @@ function SettingsIdentity() {
       : html`<div class="panel empty">No devices yet.</div>`);
   }
   function renderCert(d) {
-    const ca = d.ca, unc = ca?.uncovered || [];
+    const ca = d.ca;
     const nameList = (l) => html`<div class="chips">${l.map((n) => html`<code class="mono certname">${n}</code>`)}</div>`;
     setHTML($('#id-cert'), html`
       <div class="panel panel-pad"><h2>Website certificate (HTTPS)</h2>
@@ -4819,16 +4819,12 @@ function SettingsIdentity() {
               <button type="button" class="btn" data-act="new-cert">${icon('refresh')} Generate new certificate</button></div>
           </form>`
         : html`<div class="keyrow"><span class="klbl">Extra names</span>${d.cert_names.length ? nameList(d.cert_names) : html`<span class="dim">none</span>`}</div>`}
-        ${unc.length ? html`<div class="notice" style="margin:14px 0 0"><div>The Coremon CA does not allow ${unc.map((n, i) => html`${i ? ', ' : ''}<b>${n}</b>`)}: browsers refuse the certificate under ${unc.length === 1 ? 'this name' : 'these names'}. A new CA allows ${unc.length === 1 ? 'it' : 'them'}; everyone who imported the CA then imports the new one.</div>
-          ${ifChange(html`<div style="margin-top:10px"><button class="btn" data-act="new-ca">${icon('refresh')} Generate new CA</button></div>`)}</div>` : ''}
       </div>
       ${ca ? html`<div class="panel panel-pad" style="margin-top:18px"><h2>Coremon CA</h2>
         <div class="muted small">Import this certificate once on each computer and phone that opens this website. Browsers there then trust the website without a warning, also after renewals and name changes.</div>
         <div class="keyrow"><span class="klbl">Name</span><span>${ca.name}</span></div>
         <div class="keyrow"><span class="klbl">SHA-256</span><span class="kval"><code class="mono">${ca.fingerprint}</code></span></div>
-        <div class="keyrow"><span class="klbl">Valid</span><span>${fmtDate(ca.from)} – ${fmtDate(ca.until)}</span></div>
-        <div class="keyrow"><span class="klbl">Allows only</span><span class="small kval">${ca.domains.join(', ')} and their subdomains; ${ca.ranges.join(', ')}</span></div>
-        <div class="row" style="margin-top:14px"><button class="btn primary" data-act="ca-download">${icon('download')} Download CA certificate</button><span class="spacer"></span>
+        <div class="keyrow"><span class="klbl">Valid</span><span>${fmtDate(ca.from)} – ${fmtDate(ca.until)}</span></div>        <div class="row" style="margin-top:14px"><button class="btn primary" data-act="ca-download">${icon('download')} Download CA certificate</button><span class="spacer"></span>
           ${ifChange(html`<button class="btn" data-act="new-ca">${icon('refresh')} Generate new CA</button>`)}</div>
         <details class="caimport" style="margin-top:14px"><summary>How to import it</summary>
           <div class="small">Compare the SHA-256 above with what the system shows before trusting it.
@@ -4874,9 +4870,9 @@ function SettingsIdentity() {
         toast('Names saved; the new certificate is in use', 'ok');
       },
       'new-ca': async () => {
-        if (!(await confirmBox('Generate a new Coremon CA?', html`A new CA replaces the current one, for the names the website certificate has now, and the website certificate is issued again, signed by it.
+        if (!(await confirmBox('Generate a new Coremon CA?', html`A new CA replaces the current one, and the website certificate is issued again, signed by it.
           <ul style="margin:10px 0 0 18px"><li>Everyone who imported the current CA gets the warning again until they import the new one (and should remove the old one).</li>
-          <li>Do this when the CA key may have leaked, or to allow names in another domain.</li>
+          <li>Do this when the CA key may have leaked.</li>
           <li>Agents and install commands are not affected.</li></ul>`, { okText: 'Generate new CA', danger: true }))) return;
         await act('ca');
         toast('New Coremon CA in use — download and import it again', 'ok');

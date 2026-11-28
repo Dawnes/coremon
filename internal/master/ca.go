@@ -2,9 +2,8 @@ package master
 
 // The Coremon CA: a root certificate of this master that signs the website
 // certificate. Users import it once; the yearly renewals and name changes of
-// the website certificate need no new import. A name constraint limits it to
-// private addresses and the names of this master, so a leaked CA key cannot
-// be used for other sites.
+// the website certificate need no new import. It may sign any name; its key
+// never leaves the master (except in backups).
 
 import (
 	"crypto/ecdsa"
@@ -36,12 +35,7 @@ const (
 	certNameLimit = 253
 )
 
-// Always allowed by the CA, besides the names of this master.
-var (
-	caBaseDomains = []string{"lan", "local", "home.arpa", "internal", "localhost"}
-	caBaseNets    = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "100.64.0.0/10", "fc00::/7", "::1/128"}
-	certDNSRe     = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-)
+var certDNSRe = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 type certAuthority struct {
 	cert *x509.Certificate
@@ -67,36 +61,31 @@ func loadCA(dir string) *certAuthority {
 	return &certAuthority{cert: c, key: k}
 }
 
-// ensureCA: the CA, created with the given names when there is none.
-func ensureCA(dir string, names []string) (*certAuthority, error) {
+// ensureCA: the CA, created when there is none.
+func ensureCA(dir string) (*certAuthority, error) {
 	if ca := loadCA(dir); ca != nil {
 		return ca, nil
 	}
-	return createCA(dir, names)
+	return createCA(dir)
 }
 
-// createCA: a new CA (replacing the old one) allowing the private ranges and
-// the given names.
-func createCA(dir string, names []string) (*certAuthority, error) {
+// createCA: a new CA, replacing the old one.
+func createCA(dir string) (*certAuthority, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
 	host, _ := os.Hostname()
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
-	dns, ips := caConstraints(names)
 	tpl := &x509.Certificate{
-		SerialNumber:                serial,
-		Subject:                     pkix.Name{CommonName: strings.Replace(certCN(host), "coremon", "Coremon CA", 1), Organization: []string{"coremon"}},
-		NotBefore:                   time.Now().Add(-time.Hour),
-		NotAfter:                    time.Now().AddDate(caValidity, 0, 0),
-		KeyUsage:                    x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		BasicConstraintsValid:       true,
-		IsCA:                        true,
-		MaxPathLenZero:              true,
-		PermittedDNSDomainsCritical: true,
-		PermittedDNSDomains:         dns,
-		PermittedIPRanges:           ips,
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: strings.Replace(certCN(host), "coremon", "Coremon CA", 1), Organization: []string{"coremon"}},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().AddDate(caValidity, 0, 0),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		MaxPathLenZero:        true,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
 	if err != nil {
@@ -143,86 +132,12 @@ func certSANs(extra []string) (dns []string, ips []net.IP) {
 	return
 }
 
-// autoCertNames: localhost, the host name and every address of this system.
+// autoCertNames: localhost and the host name. IP addresses are never added
+// automatically; they go in Extra names when wanted.
 func autoCertNames() []string {
 	out := []string{"localhost"}
 	if host, _ := os.Hostname(); host != "" {
 		out = append(out, strings.ToLower(host))
-	}
-	out = append(out, "127.0.0.1", "::1")
-	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLoopback() && !ipn.IP.IsLinkLocalUnicast() {
-			out = append(out, ipn.IP.String())
-		}
-	}
-	return out
-}
-
-// nameDomain: the domain a name falls under, as the CA allows it:
-// web.lan.example.org → lan.example.org; example.org and single names stay.
-func nameDomain(n string) string {
-	n = strings.TrimPrefix(n, "*.")
-	if strings.Count(n, ".") >= 2 {
-		return n[strings.Index(n, ".")+1:]
-	}
-	return n
-}
-
-func caConstraints(names []string) (dns []string, ips []*net.IPNet) {
-	dns = append(dns, caBaseDomains...)
-	for _, c := range caBaseNets {
-		_, n, _ := net.ParseCIDR(c)
-		ips = append(ips, n)
-	}
-	dnsNames, addrs := certSANs(names)
-	for _, n := range dnsNames {
-		if !domainAllowed(dns, n) {
-			dns = append(dns, nameDomain(n))
-		}
-	}
-	for _, ip := range addrs {
-		if !ipAllowed(ips, ip) {
-			bits := 128
-			if ip.To4() != nil {
-				ip, bits = ip.To4(), 32
-			}
-			ips = append(ips, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
-		}
-	}
-	return
-}
-
-func domainAllowed(domains []string, n string) bool {
-	n = strings.TrimPrefix(n, "*.")
-	for _, d := range domains {
-		if n == d || strings.HasSuffix(n, "."+d) {
-			return true
-		}
-	}
-	return false
-}
-
-func ipAllowed(nets []*net.IPNet, ip net.IP) bool {
-	for _, n := range nets {
-		if n.Contains(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-// uncovered: the names the CA does not allow (browsers would refuse them).
-func (ca *certAuthority) uncovered(names []string) []string {
-	out := []string{}
-	for _, n := range names {
-		if ip := net.ParseIP(n); ip != nil {
-			if !ipAllowed(ca.cert.PermittedIPRanges, ip) {
-				out = append(out, n)
-			}
-		} else if !domainAllowed(ca.cert.PermittedDNSDomains, n) {
-			out = append(out, n)
-		}
 	}
 	return out
 }
@@ -275,20 +190,15 @@ func (s *Server) certView() map[string]any {
 	auto := s.autoNames()
 	v := map[string]any{"cert_auto": auto, "cert_names": extra}
 	if ca := loadCA(s.cfg.DataDir); ca != nil {
-		ipr := []string{}
-		for _, n := range ca.cert.PermittedIPRanges {
-			ipr = append(ipr, n.String())
-		}
 		v["ca"] = map[string]any{"name": ca.cert.Subject.CommonName, "fingerprint": caFingerprint(ca.cert),
-			"from": ca.cert.NotBefore.Unix(), "until": ca.cert.NotAfter.Unix(),
-			"domains": ca.cert.PermittedDNSDomains, "ranges": ipr,
-			"uncovered": ca.uncovered(append(auto, extra...))}
+			"from": ca.cert.NotBefore.Unix(), "until": ca.cert.NotAfter.Unix()}
 	}
 	return v
 }
 
 // autoNames: the automatic names of the website certificate, as listed on
-// Settings → Identity: those of this system, --san and the master address.
+// Settings → Identity: those of this system, --san and the name in the
+// master address.
 func (s *Server) autoNames() []string {
 	dns, ips := certSANs(s.cfg.SANs)
 	out := append([]string{}, dns...)
@@ -305,14 +215,16 @@ func (s *Server) masterHost() string {
 	s.st.mu.Lock()
 	mu := s.st.st.Settings.MasterURL
 	s.st.mu.Unlock()
-	if u, err := url.Parse(mu); err == nil && u.Hostname() != "" {
-		h := u.Hostname()
-		if ip := net.ParseIP(h); ip != nil {
-			return ip.String()
-		}
-		return strings.ToLower(h)
+	return urlName(mu)
+}
+
+// urlName: the DNS name in an address; "" for an IP address.
+func urlName(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || net.ParseIP(u.Hostname()) != nil {
+		return ""
 	}
-	return ""
+	return strings.ToLower(u.Hostname())
 }
 
 // handleCertNames: POST /api/ui/identity/names {names}: stores the extra
@@ -349,16 +261,16 @@ func listOrNone(l []string) string {
 	return strings.Join(l, ", ")
 }
 
-// newCA: a new CA for the current names, and a website certificate signed by
-// it. Everyone has to import the new CA.
+// newCA: a new CA, and a website certificate signed by it. Everyone has to
+// import the new CA.
 func (s *Server) newCA(actor, ip string) error {
 	s.certMu.Lock()
-	ca, err := createCA(s.cfg.DataDir, s.certNames())
+	ca, err := createCA(s.cfg.DataDir)
 	s.certMu.Unlock()
 	if err != nil {
 		return fmt.Errorf("create CA: %w", err)
 	}
-	s.audit.write(actor, ip, "identity.ca", "", "new Coremon CA "+caFingerprint(ca.cert)[:11]+"…, allows "+strings.Join(ca.cert.PermittedDNSDomains, ", "))
+	s.audit.write(actor, ip, "identity.ca", "", "new Coremon CA "+caFingerprint(ca.cert)[:11]+"…")
 	return s.rotateCert(actor, ip)
 }
 
