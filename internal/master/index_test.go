@@ -98,8 +98,9 @@ func TestIndexSync(t *testing.T) {
 	if strings.Join(got, ",") != "0.4.0,0.3.1,0.3.0" {
 		t.Fatalf("agent versions = %v, want the newest three of 0.3.0 and later", got)
 	}
-	if s.repo.masterLatest() != "0.3.0" {
-		t.Fatalf("newer master not downloaded: %q", s.repo.masterLatest())
+	// The newer master is offered, but only downloaded when the update starts.
+	if s.idx.offer == nil || s.idx.offer.Version != "0.3.0" || s.repo.masterLatest() != "" {
+		t.Fatalf("master offer %+v, on disk %q", s.idx.offer, s.repo.masterLatest())
 	}
 
 	// A new release pushes the oldest out of the list and off the disk.
@@ -151,8 +152,8 @@ func TestMasterNeverDowngrades(t *testing.T) {
 	idx.Add("master", release.Release{Version: "0.4.0", Assets: map[string]release.Asset{plat: gh.asset(priv, "master", "0.4.0", plat, []byte("old master"))}})
 	gh.publish(t, priv, idx)
 	s.syncIndex()
-	if v := s.repo.masterLatest(); v != "" {
-		t.Fatalf("older master %s must not be offered", v)
+	if s.idx.offer != nil {
+		t.Fatalf("older master %s must not be offered", s.idx.offer.Version)
 	}
 
 	// apply-update refuses an older version even if one is on disk.

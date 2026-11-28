@@ -203,8 +203,10 @@ more than 90% used for 3 readings, memory more than 90% for 5, and load more tha
 
 ## Updating
 
-**Settings → Updates** shows the available versions. Update the master with
-one button, and the agents per device or per group.
+**Settings → Updates** shows the available versions. Updating the master runs
+three steps you can follow on screen once you click Start: download from
+GitHub, verify the release signature, and install (the master restarts; sign
+in again afterwards). Agents are updated per device or per group.
 
 ## Forgot a password?
 

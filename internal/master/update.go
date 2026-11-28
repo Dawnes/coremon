@@ -10,13 +10,11 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"coremon/internal/release"
 	"coremon/internal/sign"
@@ -25,35 +23,6 @@ import (
 func updateRequestPath(dataDir string) string { return filepath.Join(dataDir, "update", "request") }
 
 func goosArch() string { return runtime.GOOS + "-" + runtime.GOARCH }
-
-func (s *Server) handleMasterUpdate(w http.ResponseWriter, r *http.Request) {
-	v := s.repo.masterLatest()
-	if v == "" || !versionLess(s.cfg.Version, v) {
-		http.Error(w, "no newer master version in the repository", http.StatusBadRequest)
-		return
-	}
-	if s.repo.find("master", v, runtime.GOOS, runtime.GOARCH) == nil {
-		http.Error(w, "no master build for this platform", http.StatusBadRequest)
-		return
-	}
-	p := updateRequestPath(s.cfg.DataDir)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := os.WriteFile(p, []byte(v+"\n"), 0o600); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	s.audit.write(actor(r), clientIP(r), "master.update", v, "from "+s.cfg.Version)
-	go func() {
-		time.Sleep(20 * time.Second)
-		if _, err := os.Stat(p); err == nil {
-			log.Printf("master update request not picked up; is coremon-master-update.path enabled?")
-		}
-	}()
-	writeJSON(w, map[string]string{"requested": v})
-}
 
 func readLimited(p string, max int64) ([]byte, error) {
 	f, err := os.Open(p)

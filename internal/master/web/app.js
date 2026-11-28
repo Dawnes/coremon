@@ -543,6 +543,9 @@ const pwRange = () => `${pwMin()}–${pwMax()} characters`;
 const canChange = () => !!session.can_change;
 const ifChange = (x) => (canChange() ? x : '');
 let refreshTimer = null;
+// pauseRefresh: the page stops refreshing while the master restarts after an
+// update, so the update dialog can finish before the sign-in page shows.
+let pauseRefresh = false;
 let pendingCount = 0;
 
 // Back to the sign-in page: a full reload, which also clears the application code from memory.
@@ -644,7 +647,7 @@ function route() {
   view.mount(el);
   if (view.refresh) {
     view.refresh().catch(fail);
-    refreshTimer = setInterval(() => { if (!document.hidden) view.refresh().catch(() => {}); }, view.interval || 5000);
+    refreshTimer = setInterval(() => { if (!document.hidden && !pauseRefresh) view.refresh().catch(() => {}); }, view.interval || 5000);
   }
 }
 // Leaving a page with changed, unsaved fields asks first. A link is held
@@ -3728,6 +3731,74 @@ function RemoteProbes() {
 }
 
 const outdatedIn = (list) => list.filter((a) => a.status === 'active' && !a.core_is_latest);
+// The master update: Download, Verify, Install, started by the user. The
+// master runs the steps; this dialog polls them, then waits for the master
+// to come back after the restart.
+function masterUpdateDialog(m) {
+  const STEPS = [
+    ['Download', 'Download the new version from GitHub.'],
+    ['Verify', 'Check the release signature, so only a genuine Coremon release is installed.'],
+    ['Install', 'Install it and restart the master. This page then reconnects.'],
+  ];
+  const ui = { j: null, phase: 'ready', timer: null }; // ready, running, installing, back, end
+  const mb = (n) => (n / 1e6).toFixed(1);
+  const stepIcon = (s, i) => (s === 'running' ? html`<span class="spin"></span>`
+    : s === 'done' ? icon('check') : s === 'failed' ? html`<b>✗</b>` : s === 'cancelled' ? html`<b>–</b>` : html`${i + 1}`);
+  function body() {
+    const j = ui.j;
+    return html`<h3>Update the master to ${m.latest}</h3>
+      <div class="muted small" style="margin-top:4px">Now running ${m.version}${m.size ? ` · download ${mb(m.size)} MB` : ''}</div>
+      <ol class="updsteps">${STEPS.map(([title, desc], i) => {
+        let s = j ? j.steps[i].state : 'waiting', detail = j?.steps[i].detail || desc;
+        if (i === 2 && ui.phase === 'back') { s = 'done'; detail = 'The master restarted. Sign in again to continue.'; }
+        else if (i === 2 && ui.phase === 'installing') detail = 'Installing and restarting… the website is away for a moment.';
+        const bar = i === 0 && s === 'running' && j ? html`<div class="updbar"><span style="width:${j.total ? Math.min(100, (j.got / j.total) * 100) : 0}%"></span></div>
+          <div class="dim small">${mb(j.got)}${j.total ? ` of ${mb(j.total)}` : ''} MB</div>` : '';
+        return html`<li class="${s}"><span class="updnum">${stepIcon(s, i)}</span><div><b>${title}</b><div class="small ${s === 'failed' ? 'c-red' : 'muted'}">${detail}</div>${bar}</div></li>`;
+      })}</ol>
+      <div class="actions">${ui.phase === 'ready' ? html`<button class="btn ghost" data-act="no">Do not update</button><button class="btn primary" data-act="start" autofocus>Start</button>`
+        : ui.phase === 'running' ? html`<button class="btn ghost" data-act="stop">Do not update</button>`
+        : ui.phase === 'back' ? html`<button class="btn primary" data-act="reload" autofocus>Sign in</button>`
+        : ui.phase === 'end' ? html`<button class="btn" data-act="no" autofocus>Close</button>` : ''}</div>`;
+  }
+  const draw = () => { if (modal === dlg) dlg.el.querySelector('.modal').innerHTML = r(body()); };
+  const stop = () => { clearTimeout(ui.timer); ui.timer = null; };
+  async function poll() {
+    try {
+      ui.j = await GET('master/update');
+      if (ui.j.end === 'installing') { ui.phase = 'installing'; pauseRefresh = true; draw(); return waitBack(); }
+      if (ui.j.end) { ui.phase = 'end'; draw(); return; }
+      draw();
+    } catch (e) { /* keep trying */ }
+    ui.timer = setTimeout(poll, 400);
+  }
+  // After the restart the master answers again; sessions do not survive it.
+  async function waitBack() {
+    try {
+      const res = await fetch('/api/ui/session', { headers: { 'X-Coremon': '1' }, cache: 'no-store' });
+      if (res.ok) {
+        const s = await res.json();
+        if (!s.authenticated || s.version === m.latest) { ui.phase = 'back'; draw(); return; }
+      }
+    } catch (e) { /* restarting */ }
+    ui.timer = setTimeout(waitBack, 1000);
+  }
+  const dlg = openModal(body(), {
+    acts: {
+      no: () => closeModal(),
+      start: async () => {
+        ui.phase = 'running';
+        try { ui.j = await POST('master/update'); } catch (e) { ui.phase = 'ready'; draw(); throw e; }
+        draw(); poll();
+      },
+      stop: async () => { stop(); ui.j = await POST('master/update/cancel'); ui.phase = 'end'; draw(); },
+      reload: () => location.reload(),
+    },
+    // Leaving the dialog while downloading or verifying stops the update.
+    onClose: () => { if (ui.phase === 'running') POST('master/update/cancel').catch(() => {}); stop(); pauseRefresh = false; },
+  });
+}
+
 function SettingsUpdates() {
   const st = { rel: null, data: null, checking: false };
   function render() {
@@ -3745,7 +3816,7 @@ function SettingsUpdates() {
       ${ix.error ? html`<div class="notice red" style="margin:12px 0 0">${ix.error}</div>` : ''}
       ${repo.errors.length ? html`<div class="notice red" style="margin:12px 0 0"><b>Rejected files</b>${repo.errors.map((e) => html`<div class="mono small">${e}</div>`)}</div>` : ''}
       ${!repo.signing_key ? html`<div class="notice red" style="margin:12px 0 0">The master has no release signing key (/etc/coremon-master/signing.pub). Re-run the installer.</div>` : ''}
-      <div class="dim small" style="margin-top:10px">The master downloads only this one signed file, verifies it, then downloads and verifies the listed binaries. Nothing is rolled out to devices until you choose to.</div>
+      <div class="dim small" style="margin-top:10px">The master downloads only this one signed file, verifies it, then downloads and verifies the listed agent versions. Nothing is rolled out to devices until you choose to. A new master is only downloaded when you start its update.</div>
     </div>`);
     setHTML($('#r-master'), html`<div class="panel panel-pad"><h2>Master (this website)</h2>
       <div class="row"><span class="muted">Installed</span><span class="ver">${m.version}</span>
@@ -3812,12 +3883,7 @@ function SettingsUpdates() {
         try { st.rel = await POST('releases/check'); toast(st.rel.index.error ? 'Check finished with errors' : 'Version index checked', st.rel.index.error ? 'err' : 'ok'); }
         finally { st.checking = false; render(); }
       },
-      'master-update': async () => {
-        const m = st.rel.master;
-        if (!(await confirmBox(`Update the master to ${m.latest}?`, 'The signed binary is verified by a root service, installed, and the master restarts. The page reconnects after a few seconds.', { okText: 'Update master' }))) return;
-        await POST('master/update');
-        toast('Master update requested — restarting shortly', 'ok');
-      },
+      'master-update': () => masterUpdateDialog(st.rel.master),
       set: async (f) => {
         const a = st.data.agents.find((x) => x.id === f.dataset.id);
         const v = f.v.value, cur = a.core_version;

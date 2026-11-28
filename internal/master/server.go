@@ -60,6 +60,7 @@ type Server struct {
 	tlsMu         sync.Mutex
 	https         []*http.Server
 	tlsConns      map[net.Conn]struct{} // open website connections (under tlsMu)
+	mupd          masterUpdState
 	ticketKeys    [][32]byte
 	ticketKeyAt   time.Time
 	tlsCfg        *tls.Config
@@ -434,6 +435,8 @@ func (s *Server) routes() http.Handler {
 	view("GET /api/ui/vulns/queue", s.handleVulnQueue)
 	change("POST /api/ui/releases/check", s.handleReleasesCheck)
 	change("POST /api/ui/master/update", s.handleMasterUpdate)
+	change("GET /api/ui/master/update", s.handleMasterUpdateStatus)
+	change("POST /api/ui/master/update/cancel", s.handleMasterUpdateCancel)
 	change("POST /api/ui/osinfo/check", s.handleOSInfoCheck)
 	change("POST /api/ui/vulns/check", s.handleVulnCheck)
 	change("GET /api/ui/backups", s.handleBackups)

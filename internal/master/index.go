@@ -50,6 +50,9 @@ type indexSync struct {
 	run  sync.Mutex
 	hc   *http.Client
 	kick chan struct{}
+	// offer: the newer master for this system, downloaded only when the
+	// user starts the update (masterupdate.go).
+	offer *masterOffer
 }
 
 func newIndexSync() *indexSync {
@@ -206,16 +209,13 @@ func (s *Server) syncIndex() (err error) {
 			masterLatest = r.Version
 		}
 	}
+	// The master itself is only downloaded when the user starts its update.
+	var offer *masterOffer
 	if masterLatest != "" && versionLess(s.cfg.Version, masterLatest) {
 		plat := runtime.GOOS + "-" + runtime.GOARCH
 		for _, r := range idx.Master {
-			if r.Version != masterLatest {
-				continue
-			}
-			if a, ok := r.Assets[plat]; ok {
-				if err := s.fetchAsset(ctx, "master", r.Version, plat, a); err != nil {
-					errs = append(errs, err.Error())
-				}
+			if a, ok := r.Assets[plat]; ok && r.Version == masterLatest {
+				offer = &masterOffer{Version: r.Version, Plat: plat, Asset: a}
 			}
 		}
 	}
@@ -223,7 +223,7 @@ func (s *Server) syncIndex() (err error) {
 	s.repo.scan()
 
 	s.idx.mu.Lock()
-	s.idx.st.Agents, s.idx.st.MasterLatest = views, masterLatest
+	s.idx.st.Agents, s.idx.st.MasterLatest, s.idx.offer = views, masterLatest, offer
 	s.idx.mu.Unlock()
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))
@@ -293,7 +293,12 @@ func (s *Server) pruneMaster(keep string) {
 }
 
 func (s *Server) releasesView() map[string]any {
-	ml := s.repo.masterLatest()
+	ml, size := "", int64(0)
+	s.idx.mu.Lock()
+	if o := s.idx.offer; o != nil {
+		ml, size = o.Version, o.Asset.Size
+	}
+	s.idx.mu.Unlock()
 	s.st.mu.Lock()
 	min := s.minAgent()
 	s.st.mu.Unlock()
@@ -304,8 +309,10 @@ func (s *Server) releasesView() map[string]any {
 		"master": map[string]any{
 			"version": s.cfg.Version,
 			"latest":  ml,
+			"size":    size,
 			"update":  ml != "" && versionLess(s.cfg.Version, ml),
 		},
+		"master_update": s.mupd.view(),
 	}
 }
 

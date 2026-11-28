@@ -287,6 +287,17 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 
 .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(34, 211, 238, 0.25); border-top-color: var(--cyan); animation: rot .8s linear infinite; display: inline-block; flex: none; }
 @keyframes rot { to { transform: rotate(360deg); } }
+.updsteps { list-style: none; margin: 18px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.updsteps li { display: flex; gap: 12px; align-items: flex-start; opacity: 0.55; }
+.updsteps li.running, .updsteps li.done, .updsteps li.failed, .updsteps li.cancelled { opacity: 1; }
+.updsteps li > div { flex: 1; min-width: 0; }
+.updnum { width: 26px; height: 26px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; border: 1px solid var(--line-hi); background: var(--accent); }
+.updnum svg { width: 15px; height: 15px; }
+.updsteps li.running .updnum { border-color: rgba(34, 211, 238, 0.6); box-shadow: 0 0 0 3px var(--ring); }
+.updsteps li.done .updnum { color: var(--green); border-color: rgba(74, 222, 128, 0.5); }
+.updsteps li.failed .updnum { color: var(--red); border-color: rgba(248, 113, 113, 0.5); }
+.updbar { height: 6px; border-radius: 3px; background: var(--accent); margin: 8px 0 4px; overflow: hidden; }
+.updbar span { display: block; height: 100%; background: var(--cyan); transition: width .2s; }
 
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
 .card {
