@@ -49,6 +49,7 @@ type Agent struct {
 	mode      Mode
 	pr        *prober
 	met       *meter
+	gs        *guestWatch
 }
 
 type Mode struct {
@@ -85,7 +86,7 @@ func (a *Agent) setMode(reportOnly bool) error {
 
 func Run(ctx context.Context, opt Options) (int, error) {
 	a := &Agent{opt: opt, running: map[string]bool{}, exitReq: make(chan int, 1),
-		feats: map[string]feature.Feature{}, locks: map[string]*sync.Mutex{}, heartbeat: 60, pr: newProber(), met: newMeter()}
+		feats: map[string]feature.Feature{}, locks: map[string]*sync.Mutex{}, heartbeat: 60, pr: newProber(), met: newMeter(), gs: newGuestWatch()}
 	for _, f := range features() {
 		info := f.Info()
 		a.feats[info.Name] = f
@@ -126,6 +127,7 @@ func Run(ctx context.Context, opt Options) (int, error) {
 	go a.out.loop(ctx)
 	go a.pr.loop(ctx)
 	go a.met.loop(ctx)
+	go a.gs.loop(ctx)
 	go a.probeSendLoop(ctx)
 	go a.pollLoop(ctx)
 
@@ -194,6 +196,7 @@ func (a *Agent) pollLoop(ctx context.Context) {
 		timeout := time.Duration(a.heartbeat+30) * time.Second
 		rep, taken := a.pr.take(probeBatch, time.Now())
 		met, metTaken := a.met.take(time.Now())
+		guests := a.gs.take(time.Now())
 		err := a.cl.postJSON(ctx, "/api/agent/poll", proto.PollRequest{
 			Protocol:    proto.ProtocolVersion,
 			CoreVersion: a.opt.Version,
@@ -204,6 +207,7 @@ func (a *Agent) pollLoop(ctx context.Context) {
 			Pins:        pinsNow(a.cl),
 			Probe:       &rep,
 			Metrics:     met,
+			Guests:      guests,
 		}, &resp, timeout)
 		if err != nil {
 			a.pr.putBack(taken)
@@ -237,6 +241,7 @@ func (a *Agent) pollLoop(ctx context.Context) {
 			continue
 		}
 		backoff = 2 * time.Second
+		a.gs.sent(guests, time.Now())
 		if resp.Heartbeat >= 5 && resp.Heartbeat <= 600 {
 			a.heartbeat = resp.Heartbeat
 		}
@@ -248,9 +253,12 @@ func (a *Agent) pollLoop(ctx context.Context) {
 			if immediate(c.Type) && a.claim(c.ID) {
 				a.execute(ctx, c)
 			}
+			if slowImmediate(c.Type) && a.claim(c.ID) {
+				go a.execute(ctx, c)
+			}
 		}
 		for _, c := range resp.Commands {
-			if immediate(c.Type) {
+			if immediate(c.Type) || slowImmediate(c.Type) {
 				continue
 			}
 			switch a.claimLimited(c.ID) {
@@ -266,6 +274,10 @@ func (a *Agent) pollLoop(ctx context.Context) {
 func immediate(t string) bool {
 	return t == proto.CmdSetMode || t == proto.CmdSetPins || t == proto.CmdPing || t == proto.CmdProbeList || t == proto.CmdProbeClear
 }
+
+// slowImmediate: answered right away, but in its own goroutine since it may
+// take seconds (reading Proxmox).
+func slowImmediate(t string) bool { return t == proto.CmdGuests }
 
 func (a *Agent) claim(id string) bool {
 	a.mu.Lock()
@@ -394,6 +406,16 @@ func (a *Agent) execute(ctx context.Context, c proto.Command) {
 			data, _ = json.Marshal(proto.ProbeAck{Version: v, Checks: n})
 			logf("check list %s: %d check(s)", shortVer(v), n)
 		}
+	case proto.CmdGuests:
+		// Allowed in report-only mode too: it only reads.
+		r := a.gs.collect(ctx, true, time.Now())
+		if r == nil {
+			err = errors.New("this device is not a Proxmox VE host")
+			break
+		}
+		data, _ = json.Marshal(r)
+		a.gs.sent(r, time.Now())
+		logf("%d container(s) and VM(s) on node %s", len(r.Guests), r.Node)
 	case proto.CmdProbeClear:
 		a.pr.clear()
 		data, _ = json.Marshal(proto.ProbeAck{})

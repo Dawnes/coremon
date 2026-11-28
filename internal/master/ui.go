@@ -73,6 +73,7 @@ type agentView struct {
 	ViaChain     []devRef                   `json:"via_chain,omitempty"`   // device page: every device above it, nearest first
 	Unreach      *devRef                    `json:"unreach,omitempty"`     // down, cut off behind this device (down or in maintenance)
 	Disks        []proto.DiskInfo           `json:"disks,omitempty"`       // agent device page: its filesystems, for a Disk space service
+	Guests       *guestsView                `json:"guests,omitempty"`      // agent device page, Proxmox VE host: its containers and VMs
 }
 
 // setVia fills the network fields of a device's view. down: the device
@@ -139,6 +140,9 @@ func (s *Server) view(a *Agent, full bool) agentView {
 	}
 	if full {
 		v.Disks = a.Disks
+		if p := a.Facts.Platform; p != nil && p.ID == "pve" {
+			v.Guests = s.guestsViewOf(a)
+		}
 	}
 	s.setVia(&v, a.Via, a.Maint == nil && a.Status != StatusPending && !v.Online, full)
 	if s.belowMin(a) {

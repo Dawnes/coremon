@@ -57,7 +57,11 @@ as **agentless** devices: the master itself pings them and checks their services
   9.0.11"), uptime and health, and a Network box with the main network card
   and its MAC address (a bridge, bond or VLAN is followed to the physical card),
   every IP address marked static, DHCP or SLAAC, the gateway and DNS servers.
-  A Proxmox VE host gets its own Proxmox tab.
+  A Proxmox VE host gets its own Proxmox tab listing the node's containers
+  and VMs (ID, name, type, status, uptime, CPUs, memory) and whether each one
+  is also a device in Coremon (same MAC address, or else same IP address). The
+  agent reads them every minute, sends the list when something changed (and
+  every 15 minutes), and Refresh asks for it right away.
 * **Agentless devices**: devices without an agent, checked by the master with a
   ping and per-service checks (heartbeat, retries, timeout): TCP (optionally
   waiting for a greeting, or in reverse mode), HTTPS (hostname, path, accepted

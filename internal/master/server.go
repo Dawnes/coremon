@@ -374,6 +374,7 @@ func (s *Server) routes() http.Handler {
 	view("POST /api/ui/account/2fa/disable", s.handle2FADisable)
 	view("GET /api/ui/overview", s.handleOverview)
 	view("GET /api/ui/agents/{id}", s.handleAgentGet)
+	view("POST /api/ui/agents/{id}/guests", s.handleGuestsRefresh)
 	view("POST /api/ui/agents/{id}/ping", s.handlePing)
 	change("POST /api/ui/agents/{id}", s.handleAgentUpdate)
 	change("POST /api/ui/agents/{id}/approve", s.handleApprove)

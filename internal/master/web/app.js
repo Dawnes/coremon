@@ -430,6 +430,7 @@ function jobTitle(j) {
     case 'agent.pins': return 'master keys';
     case 'probe.list': return 'send check list';
     case 'probe.clear': return 'clear check list';
+    case 'pve.guests': return 'read containers and VMs';
     default: return j.type + (j.action ? ' · ' + j.action : '');
   }
 }
@@ -2298,9 +2299,44 @@ function AgentPage([id, tab]) {
     ];
     return html`<div class="panel panel-pad" style="margin-bottom:16px"><h2 style="margin:0 0 12px">Network</h2><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>`;
   }
+  // Proxmox VE host: its containers and VMs, as its agent last reported them.
   function proxmoxTab(a) {
-    return html`<div class="panel panel-pad"><div class="facts"><div><div class="k">Platform</div><div class="v">${platformLabel(a.facts)}</div></div></div>
-      <div class="dim small" style="margin-top:14px">More Proxmox information will be shown here.</div></div>`;
+    const G = a.guests, list = G?.guests || [];
+    const gb = (n) => (n >= 1 << 30 ? (n / (1 << 30)).toFixed(1).replace(/\.0$/, '') + ' GB' : Math.round(n / (1 << 20)) + ' MB');
+    const live = (g) => g.status === 'running' || g.status === 'paused';
+    const n = (f) => list.filter(f).length;
+    const counts = [`${list.length} guest${list.length === 1 ? '' : 's'}`, `${n((g) => g.status === 'running')} running`];
+    if (n((g) => g.status === 'paused')) counts.push(`${n((g) => g.status === 'paused')} paused`);
+    if (n((g) => g.template)) counts.push(`${n((g) => g.template)} template${n((g) => g.template) === 1 ? '' : 's'}`);
+    counts.push(`${n((g) => g.known)} known`);
+    const head = html`<div class="row" style="margin-bottom:12px">
+      <div><h2 style="margin:0">Containers and VMs</h2><div class="muted small" style="margin-top:2px">${G ? html`${G.node ? html`Node <b>${G.node}</b> · ` : ''}${counts.join(' · ')}` : 'Platform ' + platformLabel(a.facts)}</div></div>
+      <span class="spacer"></span>
+      ${G?.at ? html`<span class="dim small" title="${fmtDate(G.at, true)}">updated ${when(G.at)}</span>` : ''}
+      <button class="btn sm" data-act="guests-refresh" ${st.gBusy || !a.online ? 'disabled' : ''} title="${a.online ? 'Ask the agent for the list now' : 'The device is offline'}">${st.gBusy ? html`<span class="spin" style="width:11px;height:11px"></span>` : icon('refresh')} Refresh</button></div>`;
+    if (!G) return html`<div class="panel panel-pad">${head}<div class="empty" style="padding:24px 0">No list yet. ${a.online ? 'Press Refresh, or wait: the agent sends it within a minute' : 'The device is offline'}.</div></div>`;
+    const stat = (g) => {
+      const c = { running: 'ok', stopped: 'mute', paused: 'upd' }[g.status] || 'mute';
+      return html`<span class="gstat ${c}"><span class="gdot"></span>${g.status}</span>`;
+    };
+    const known = (g) => (g.known
+      ? html`<a class="gknown yes" href="#/device/${g.known.id}" title="Same ${g.by === 'mac' ? 'MAC address as its network card' : 'IP address'}">${icon('check')} ${g.known.name}</a>`
+      : html`<span class="gknown no">no</span>`);
+    const rows = list.map((g) => html`<tr class="${g.status === 'stopped' || g.template ? 'gdim' : ''}">
+      <td class="num mono">${g.id}</td>
+      <td><b>${g.name || '—'}</b>${g.template ? html` <span class="badge mute xs">template</span>` : ''}${g.ips?.length ? html`<div class="dim small mono">${g.ips.slice(0, 2).join(', ')}${g.ips.length > 2 ? ' …' : ''}</div>` : ''}</td>
+      <td><span class="gtype ${g.type}">${g.type === 'lxc' ? 'LXC' : 'VM'}</span></td>
+      <td>${stat(g)}</td>
+      <td class="nowrap">${live(g) && g.started_at ? dur(now() - g.started_at) : html`<span class="dim">—</span>`}</td>
+      <td class="num">${g.cpus || '—'}</td>
+      <td class="nowrap">${g.max_mem ? (live(g) && g.mem ? html`${gb(g.mem)} <span class="dim">of ${gb(g.max_mem)}</span>` : gb(g.max_mem)) : '—'}</td>
+      <td>${known(g)}</td></tr>`);
+    return html`<div class="panel panel-pad">${head}
+      ${G.error ? html`<div class="notice red" style="margin-bottom:12px">The list could not be read: ${G.error}</div>` : ''}
+      ${list.length ? html`<div class="tblwrap"><table class="tbl guests"><thead><tr><th class="num">ID</th><th>Name</th><th>Type</th><th>Status</th><th>Uptime</th><th class="num">CPUs</th><th>Memory</th><th>Known</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+        <div class="dim small" style="margin-top:10px">Known: also a device in Coremon, with the same MAC address as its network card or else the same IP address. Only this node's guests are listed.</div>`
+      : G.error ? '' : html`<div class="empty" style="padding:24px 0">No containers or VMs on this node.</div>`}</div>`;
   }
   // Remote probe: the agentless devices this agent checks for the master.
   function probePanel(a) {
@@ -2369,6 +2405,10 @@ function AgentPage([id, tab]) {
       reject: () => agentReject(a(), toList),
       'checks-edit': () => checksModal(a(), (v) => { st.data.agent = v; render(); }),
       tab: (t) => { st.tab = t.dataset.t; render(); },
+      'guests-refresh': async () => {
+        st.gBusy = true; render();
+        try { st.data.agent.guests = await POST(`agents/${id}/guests`, {}); toast('Containers and VMs refreshed', 'ok'); } finally { st.gBusy = false; render(); }
+      },
       'apps-view': (t) => { st.appsAll = t.dataset.v === '1'; render(); },
       'agent-update': async () => {
         const res = await POST(`agents/${id}/core`, {});

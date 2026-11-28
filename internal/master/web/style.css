@@ -287,6 +287,27 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 
 .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(34, 211, 238, 0.25); border-top-color: var(--cyan); animation: rot .8s linear infinite; display: inline-block; flex: none; }
 @keyframes rot { to { transform: rotate(360deg); } }
+/* Proxmox tab: containers and VMs */
+.tblwrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
+.tbl.guests { margin: 0; }
+.tbl.guests th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); }
+.tbl.guests tbody tr { transition: background .15s; }
+.tbl.guests tbody tr:hover { background: rgba(255, 255, 255, 0.03); }
+.tbl.guests tr.gdim td { color: var(--muted); }
+.tbl.guests tr.gdim b { color: var(--muted); font-weight: 500; }
+.gtype { display: inline-block; min-width: 38px; text-align: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; }
+.gtype.lxc { color: #67e8f9; background: rgba(34, 211, 238, 0.1); border: 1px solid rgba(34, 211, 238, 0.3); }
+.gtype.vm { color: #c4b5fd; background: rgba(167, 139, 250, 0.1); border: 1px solid rgba(167, 139, 250, 0.3); }
+.gstat { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; }
+.gstat .gdot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
+.gstat.ok .gdot { background: var(--green); box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.15), 0 0 8px rgba(74, 222, 128, 0.5); }
+.gstat.upd .gdot { background: var(--amber); box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.15); }
+.gstat.mute { color: var(--muted); }
+.gknown { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+.gknown svg { width: 12px; height: 12px; }
+.gknown.yes { color: #86efac; background: rgba(74, 222, 128, 0.08); border: 1px solid rgba(74, 222, 128, 0.3); text-decoration: none; }
+.gknown.yes:hover { background: rgba(74, 222, 128, 0.16); }
+.gknown.no { color: var(--dim); border: 1px solid var(--line); }
 .updsteps { list-style: none; margin: 18px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 14px; }
 .updsteps li { display: flex; gap: 12px; align-items: flex-start; opacity: 0.55; }
 .updsteps li.running, .updsteps li.done, .updsteps li.failed, .updsteps li.cancelled { opacity: 1; }

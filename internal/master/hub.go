@@ -74,6 +74,9 @@ func jobAllowed(a *Agent, j *Job) bool {
 	case StatusReportOnly:
 		return j.Type != proto.CmdAction || readOnlyAction(j.Feature)
 	}
+	if j.Type == proto.CmdGuests {
+		return false // pending devices are not asked
+	}
 	return j.Type == proto.CmdUninstall
 }
 
@@ -242,6 +245,7 @@ func (s *Server) pollCore(ctx context.Context, agentID string, req proto.PollReq
 			s.probeSync(a, time.Now())
 		}
 		s.metricIntake(a, req.Metrics, time.Now())
+		s.guestIntake(a, req.Guests, time.Now())
 	}
 	s.syncPins(a, "scheduler")
 
@@ -415,6 +419,8 @@ func (s *Server) resultCore(agentID string, res proto.Result, ip string) {
 		}
 	case j.Type == proto.CmdPing:
 		s.pingAnswered(j, res)
+	case j.Type == proto.CmdGuests:
+		s.guestsAnswered(a, j, res, time.Unix(now, 0))
 	case (j.Type == proto.CmdProbeList || j.Type == proto.CmdProbeClear) && res.OK:
 		var ack proto.ProbeAck
 		json.Unmarshal(res.Data, &ack)

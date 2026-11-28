@@ -123,6 +123,34 @@ type PollRequest struct {
 	// Metrics: the agent's own disk, memory and load readings (agent 0.3.12
 	// and later); older agents leave it out.
 	Metrics *Metrics `json:"metrics,omitempty"`
+	// Guests: on a Proxmox VE host, its containers and VMs; sent when
+	// something changed and at least every 15 minutes.
+	Guests *GuestReport `json:"guests,omitempty"`
+}
+
+// CmdGuests: read the containers and VMs right away; result data GuestReport.
+const CmdGuests = "pve.guests"
+
+// GuestReport: the containers and VMs on this Proxmox VE node (not those on
+// other nodes of a cluster).
+type GuestReport struct {
+	Node   string  `json:"node"`
+	Guests []Guest `json:"guests"`
+	Error  string  `json:"error,omitempty"` // the list could not be read
+}
+
+type Guest struct {
+	ID       int      `json:"id"`
+	Name     string   `json:"name"`
+	Type     string   `json:"type"`   // "vm" or "lxc"
+	Status   string   `json:"status"` // "running", "stopped", "paused", …
+	Template bool     `json:"template,omitempty"`
+	CPUs     int      `json:"cpus,omitempty"`
+	MaxMem   uint64   `json:"max_mem,omitempty"` // bytes
+	Mem      uint64   `json:"mem,omitempty"`     // bytes in use
+	Uptime   int64    `json:"uptime,omitempty"`  // seconds, at sending
+	MACs     []string `json:"macs,omitempty"`    // lower case
+	IPs      []string `json:"ips,omitempty"`     // as far as Proxmox knows them
 }
 
 // Metrics: every 60 s the agent reads its filesystems, memory and load;

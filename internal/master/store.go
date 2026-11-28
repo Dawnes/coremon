@@ -154,6 +154,7 @@ type Agent struct {
 	// later), for choosing what a Disk space service watches.
 	Disks []proto.DiskInfo `json:"-"`
 
+	Guests      *guestState                `json:"-"` // Proxmox VE host: its containers and VMs (latest list)
 	ProbeCap    bool                       `json:"-"` // the agent can probe agentless devices
 	ProbeVer    string                     `json:"-"` // the check list the agent runs
 	ProbeAt     int64                      `json:"-"` // when it confirmed that list
