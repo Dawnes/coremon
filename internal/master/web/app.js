@@ -3749,7 +3749,8 @@ function SettingsUpdates() {
     </div>`);
     setHTML($('#r-master'), html`<div class="panel panel-pad"><h2>Master (this website)</h2>
       <div class="row"><span class="muted">Installed</span><span class="ver">${m.version}</span>
-        ${m.update ? html`<span class="badge upd">${m.latest} available</span>${ifChange(html`<button class="btn primary sm" data-act="master-update">${icon('up')} Update master to ${m.latest}</button>`)}` : html`<span class="badge ok">${icon('check')} latest</span>`}</div></div>`);
+        ${m.update ? html`<span class="badge upd">${m.latest} available</span>${ifChange(html`<button class="btn primary sm" data-act="master-update">${icon('up')} Update master to ${m.latest}</button>`)}` : html`<span class="badge ok">${icon('check')} latest</span>`}</div>
+      ${releasedLabel() ? html`<div class="row" style="margin-top:8px"><span class="muted">Released</span><span>${releasedLabel().replace('Released: ', '')}</span></div>` : ''}</div>`);
     const onVer = (v) => agents.filter((a) => a.core_version === v).length;
     setHTML($('#r-agents'), html`<div class="panel panel-pad"><h2>Agent versions <span class="muted small">— last ${repo.core.length || 0} kept on the master</span></h2>
       ${repo.core.length ? html`<table class="tbl"><thead><tr><th>Version</th><th>Published</th><th>Platforms</th><th>Devices</th></tr></thead>
@@ -4813,7 +4814,7 @@ function SettingsIdentity() {
         <div class="keyrow"><span class="klbl">Automatic names</span>${nameList(d.cert_auto)}</div>
         ${canChange() ? html`<form class="form" data-submit="save-names" style="margin-top:14px">
             <div class="field">Extra names<textarea name="names" rows="4" spellcheck="false" placeholder="coremon.example.org&#10;10.20.0.5">${d.cert_names.join('\n')}</textarea></div>
-            <div class="dim small">One per line: DNS names (a wildcard only as the first part, like *.lan.example.org) and IP addresses, at most 20; automatic names are left out. Saving issues the certificate again right away.</div>
+            <div class="dim small">One per line: DNS names (a wildcard only as the first part, like *.lan.example.org) and IP addresses, at most 20. Saving issues the certificate again right away.</div>
             <div class="row"><button class="btn primary">Save</button><span class="spacer"></span>
               <span class="muted small">Renewed automatically ${d.cert_renew_days} days before it expires.</span>
               <button type="button" class="btn" data-act="new-cert">${icon('refresh')} Generate new certificate</button></div>
@@ -4849,8 +4850,7 @@ function SettingsIdentity() {
     mount(el) {
       el.innerHTML = r(html`${settingsHead('identity', 'Identity', 'How agents recognise this master')}
         <div class="stack" style="max-width:1000px"><div id="id-keys"></div><div id="id-cert"></div>
-          <div><h2 style="font-size:15px;margin:6px 0 12px">Keys per device</h2><div id="id-agents"></div></div>
-          <div class="dim small">Coremon v${session.version}${releasedLabel() ? ' · ' + releasedLabel() : ''}</div></div>`);
+          <div><h2 style="font-size:15px;margin:6px 0 12px">Keys per device</h2><div id="id-agents"></div></div></div>`);
     },
     async refresh() { st.d = await GET('identity'); render(); },
     acts: {
