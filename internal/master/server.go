@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -193,7 +194,11 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open state: %w", err)
 	}
-	cert, pin, err := loadOrCreateCert(cfg.DataDir, cfg.SANs)
+	names := append(append([]string{}, cfg.SANs...), st.st.Settings.CertNames...)
+	if u, err := url.Parse(st.st.Settings.MasterURL); err == nil && u.Hostname() != "" {
+		names = append(names, strings.ToLower(u.Hostname()))
+	}
+	cert, pin, err := loadOrCreateCert(cfg.DataDir, names)
 	if err != nil {
 		return nil, fmt.Errorf("tls: %w", err)
 	}
@@ -419,6 +424,8 @@ func (s *Server) routes() http.Handler {
 	view("GET /api/ui/retention", s.handleRetentionPreview)
 	view("GET /api/ui/settings", s.handleSettingsGet)
 	view("GET /api/ui/identity", s.handleIdentity)
+	view("GET /api/ui/identity/ca.crt", s.handleCADownload)
+	change("POST /api/ui/identity/names", s.handleCertNames)
 	change("POST /api/ui/identity/{action}", s.handleIdentityAction)
 	change("POST /api/ui/settings/{block}", s.handleSettingsBlock)
 	view("GET /api/ui/audit", s.handleAudit)

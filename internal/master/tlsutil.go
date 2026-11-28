@@ -11,7 +11,6 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"math/big"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +26,9 @@ func certPaths(dir, slot string) (crt, key string) {
 
 func loadOrCreateCert(dir string, extraSANs []string) (tls.Certificate, string, error) {
 	certPath, keyPath := certPaths(dir, "current")
+	if _, err := ensureCA(dir, extraSANs); err != nil {
+		return tls.Certificate{}, "", err
+	}
 	recoverCert(dir)
 	if _, err := os.Stat(certPath); os.IsNotExist(err) {
 		if err := createCert(certPath, keyPath, extraSANs); err != nil {
@@ -56,7 +58,13 @@ func certCN(host string) string {
 	return "coremon " + host
 }
 
+// createCert: a website certificate for the automatic names plus extra,
+// signed by the Coremon CA of the same directory.
 func createCert(certPath, keyPath string, extra []string) error {
+	ca, err := ensureCA(filepath.Dir(certPath), extra)
+	if err != nil {
+		return err
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return err
@@ -71,26 +79,9 @@ func createCert(certPath, keyPath string, extra []string) error {
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		DNSNames:              []string{"localhost"},
-		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
 	}
-	if host != "" {
-		tpl.DNSNames = append(tpl.DNSNames, host)
-	}
-	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLoopback() && !ipn.IP.IsLinkLocalUnicast() {
-			tpl.IPAddresses = append(tpl.IPAddresses, ipn.IP)
-		}
-	}
-	for _, s := range extra {
-		if ip := net.ParseIP(s); ip != nil {
-			tpl.IPAddresses = append(tpl.IPAddresses, ip)
-		} else if s != "" {
-			tpl.DNSNames = append(tpl.DNSNames, s)
-		}
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	tpl.DNSNames, tpl.IPAddresses = certSANs(extra)
+	der, err := x509.CreateCertificate(rand.Reader, tpl, ca.cert, &key.PublicKey, ca.key)
 	if err != nil {
 		return err
 	}

@@ -36,6 +36,8 @@ type Settings struct {
 	// TimeZone: the time zone of the whole installation (IANA name): the
 	// times on the website, backups and notifications.
 	TimeZone string `json:"time_zone,omitempty"`
+	// CertNames: extra names of the website certificate (Settings → Identity).
+	CertNames []string `json:"cert_names,omitempty"`
 }
 
 var osInfoChoices = []int{3, 14, 30, 90}

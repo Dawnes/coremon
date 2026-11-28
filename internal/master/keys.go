@@ -184,6 +184,7 @@ func (s *Server) identityView(full bool) map[string]any {
 	s.keyMu.Lock()
 	cur, next, nextAt, tlsPin := s.keys.curStr, s.keys.nextStr, s.keys.nextAt, s.keys.tlsPin
 	s.keyMu.Unlock()
+	v := s.certView()
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
 	now := time.Now().Unix()
@@ -200,8 +201,10 @@ func (s *Server) identityView(full bool) map[string]any {
 	s.keyMu.Lock()
 	certFrom, certUntil := certDates(s.keys.cert)
 	s.keyMu.Unlock()
-	v := map[string]any{"rotating": next != "", "next_at": nextAt, "agents": list, "full": full,
-		"cert_from": certFrom.Unix(), "cert_until": certUntil.Unix(), "cert_renew_days": int(certRenewLead / (24 * time.Hour))}
+	for k, x := range map[string]any{"rotating": next != "", "next_at": nextAt, "agents": list, "full": full,
+		"cert_from": certFrom.Unix(), "cert_until": certUntil.Unix(), "cert_renew_days": int(certRenewLead / (24 * time.Hour))} {
+		v[k] = x
+	}
 	if full {
 		v["current"], v["next"], v["https"] = seal.Fingerprint(cur), seal.Fingerprint(next), tlsPin
 	}
@@ -227,6 +230,8 @@ func (s *Server) handleIdentityAction(w http.ResponseWriter, r *http.Request) {
 		}
 	case "cert":
 		err = s.rotateCert(actor(r), clientIP(r))
+	case "ca":
+		err = s.newCA(actor(r), clientIP(r))
 	case "cancel":
 		if err = s.cancelKey(); err == nil {
 			s.audit.write(actor(r), clientIP(r), "identity.cancel", "", "new payload key discarded")

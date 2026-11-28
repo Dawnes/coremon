@@ -154,9 +154,17 @@ curl -fsSL https://github.com/Dawnes/coremon/releases/latest/download/install-ma
 ```
 
 The script prints the website address and an initial password. Open
-`https://<master>:8443`, accept the self-signed certificate, sign in as
+`https://<master>:8443`, accept the certificate warning, sign in as
 `admin` and choose a new password. Running the same command again upgrades
 the master and keeps its data.
+
+The website certificate is signed by a CA of the master itself, the Coremon
+CA. Download it on Settings → Identity and import it once on each computer
+and phone (steps for each system are on that page); browsers then trust the
+website, also after the yearly renewal. The CA only vouches for private
+addresses, the master's own addresses and its names. Extra names for the
+certificate (such as a DNS name pointing at the master) are added on the same
+page.
 
 The master needs outbound HTTPS to GitHub (releases), Debian and
 endoflife.date (support dates) and OSV.dev, NVD, CISA and FIRST

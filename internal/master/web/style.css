@@ -128,6 +128,11 @@ fieldset.plain:disabled input, fieldset.plain:disabled select { opacity: 0.5; cu
 .keyrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
 .keyrow .klbl { color: var(--muted); font-size: 12.5px; min-width: 90px; }
 .keyrow code { background: var(--accent); border-radius: var(--r-sm); padding: 4px 8px; color: var(--text); word-break: break-all; }
+.keyrow .chips, .keyrow .kval { flex: 1; min-width: 0; }
+.keyrow .kval code { display: inline-block; max-width: 100%; }
+.caimport summary { cursor: pointer; color: var(--cyan); font-size: 13px; }
+.caimport ul { margin: 8px 0; padding-left: 20px; line-height: 1.6; }
+.caimport code { background: var(--accent); border-radius: var(--r-sm); padding: 1px 5px; }
 .notice ul { margin: 8px 0; padding-left: 20px; }
 .gsec.dragonly { display: none; }
 .dnd .gsec.dragonly { display: block; }

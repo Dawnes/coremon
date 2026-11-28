@@ -1483,15 +1483,6 @@ function lastReboot(a) {
   return `Last reboot: ${fmtDate(a.last_seen - up)}${a.online ? '' : ' (as last reported)'}`;
 }
 const clipText = (s, n) => (s && s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
-function healthCell(a) {
-  const h = a.facts?.health;
-  if (!h || h.failed_count < 0) return html`<span class="dim">—</span>`;
-  if (a.maint) return html`<span class="dim">maintenance</span>`;
-  const main = h.failed_count > 0
-    ? html`<span class="badge sec xs" title="Failed services: ${(h.failed || []).join(', ')}${h.failed_count > (h.failed || []).length ? ', …' : ''}">${h.failed_count} failed</span>`
-    : html`<span class="badge ok xs">ok</span>`;
-  return html`${main}${h.auto_updates === 'on' ? html` <span class="badge info xs" title="Automatic updates (${autoTool(a.facts)}) are on">auto</span>` : ''}`;
-}
 const osShort = (f) => (f.os_id && f.os_version ? f.os_id.charAt(0).toUpperCase() + f.os_id.slice(1) + ' ' + f.os_version : osLabel(f));
 
 // Dashboard > Devices: every device in a table, plus adding, approving and
@@ -1506,7 +1497,6 @@ function DeviceList([, cmd]) {
     : isVirtual(a) ? (a.unreach ? 'unreachable' : '') : a.maint ? 'maintenance' : a.unreach ? 'unreachable' : isLocal(a) ? (probeOut(a) ? 'unknown' : !a.local.checked ? 'waiting' : a.local.up ? (a.local.svc_down ? `${a.local.svc_down} service${a.local.svc_down === 1 ? '' : 's'} down` : 'online') : 'down')
     : a.status === 'pending' ? 'pending' : a.below_min ? 'update required' : !a.online ? 'offline' : agentChecksDown(a) ? checksDownShort(agentChecksDown(a)) : a.status === 'report_only' ? 'report only' : 'online');
   const lastTs = (a) => (a.upstream ? upLast(a.upstream) : isLocal(a) ? a.local.last_check || 0 : a.online ? a.updates?.checked_at || 0 : a.last_seen || 0);
-  const healthN = (a) => (a.facts?.health?.failed_count > 0 ? 2 : 0) + (a.facts?.health?.auto_updates === 'on' ? 1 : 0);
   const COLS = [
     ['status', '●', (a) => statusText(a), 'dotcol'],
     ['name', 'Name', (a) => a.name, ''],
@@ -1519,7 +1509,6 @@ function DeviceList([, cmd]) {
     ['cve', 'CVE', (a) => a.vulns?.badge ?? -1, 'num'],
     ['reboot', 'Reboot', (a) => (a.updates?.reboot_required ? 1 : 0), ''],
     ['agent', 'Agent', (a) => a.core_version || '', 'opt'],
-    ['health', 'Health', healthN, 'opt'],
     ['last', 'Checked', lastTs, ''],
   ];
   const groupName = (id) => st.data?.groups.find((g) => g.id === id)?.name || '';
@@ -1559,7 +1548,6 @@ function DeviceList([, cmd]) {
       <td class="num">${!a.vulns ? html`<span class="dim">—</span>` : a.vulns.badge ? html`<b class="c-red" title="${CVE_RED}">${a.vulns.badge}</b>` : html`<span class="dim">0</span>`}</td>
       <td>${!u ? html`<span class="dim">—</span>` : u.reboot_required ? html`<span class="badge reboot xs">required</span>` : html`<span class="badge ok xs">no</span>`}</td>
       <td class="opt mono small"><span class="${!a.core_version ? 'dim' : a.core_is_latest ? 'c-green' : 'c-amber'}" title="${a.core_is_latest ? 'latest agent' : a.core_latest ? 'latest is ' + a.core_latest : ''}">${a.core_version || '—'}</span></td>
-      <td class="opt nowrap">${healthCell(a)}</td>
       <td class="small nowrap">${last(a)}</td></tr>`;
   }
   function render() {
@@ -4798,14 +4786,11 @@ function SettingsIdentity() {
         </div>` : ''}
         <div class="dim small" style="margin-top:12px">If this key is ever lost (for example a new master without a backup), agents stop connecting. Run a new install command (Devices → Add device) on each device; it updates the stored key.</div>
       </div>
-      <div class="panel panel-pad" style="margin-top:18px"><h2>Website certificate (HTTPS)</h2>
-        <div class="muted small">Carries the traffic; self-signed for now. Agents do not rely on it.</div>
-        ${d.full ? html`<div class="keyrow"><span class="klbl">Fingerprint</span><code class="mono">sha256//${d.https}</code></div>` : ''}
-        <div class="keyrow"><span class="klbl">Valid</span><span>${fmtDate(d.cert_from)} – ${fmtDate(d.cert_until)}
-          ${d.cert_until - now() < d.cert_renew_days * 86400 ? html` <span class="badge upd xs">renewing soon</span>` : ''}</span></div>
-        ${canChange() ? html`<div class="row" style="margin-top:14px"><span class="muted small">Renewed automatically ${d.cert_renew_days} days before it expires.</span><span class="spacer"></span>
-          <button class="btn" data-act="new-cert">${icon('refresh')} Generate new certificate</button></div>` : ''}
-      </div>`);
+`);
+    // The certificate blocks only on load and after a change: the 5 s refresh
+    // would otherwise wipe what is being typed in Extra names.
+    if (st.certDirty !== false) renderCert(d);
+    st.certDirty = false;
     d.agents = d.agents.filter((a) => !(a.core_version && versionLess(a.core_version, '0.3.0')));
     setHTML($('#id-agents'), d.agents.length ? html`<div class="panel"><table class="tbl">
       <thead><tr><th>Device</th><th>Slot 1</th><th>Slot 2</th><th>Status</th><th>Reported</th></tr></thead>
@@ -4816,15 +4801,58 @@ function SettingsIdentity() {
         <td class="muted small">${a.reported_at ? when(a.reported_at) : '—'}</td></tr>`)}</tbody></table></div>`
       : html`<div class="panel empty">No devices yet.</div>`);
   }
+  function renderCert(d) {
+    const ca = d.ca, unc = ca?.uncovered || [];
+    const nameList = (l) => html`<div class="chips">${l.map((n) => html`<code class="mono certname">${n}</code>`)}</div>`;
+    setHTML($('#id-cert'), html`
+      <div class="panel panel-pad"><h2>Website certificate (HTTPS)</h2>
+        <div class="muted small">Carries the website traffic, signed by the Coremon CA below. Agents do not rely on it.</div>
+        ${d.full ? html`<div class="keyrow"><span class="klbl">Fingerprint</span><code class="mono">sha256//${d.https}</code></div>` : ''}
+        <div class="keyrow"><span class="klbl">Valid</span><span>${fmtDate(d.cert_from)} – ${fmtDate(d.cert_until)}
+          ${d.cert_until - now() < d.cert_renew_days * 86400 ? html` <span class="badge upd xs">renewing soon</span>` : ''}</span></div>
+        <div class="keyrow"><span class="klbl">Automatic names</span>${nameList(d.cert_auto)}</div>
+        ${canChange() ? html`<form class="form" data-submit="save-names" style="margin-top:14px">
+            <div class="field">Extra names<textarea name="names" rows="4" spellcheck="false" placeholder="coremon.example.org&#10;10.20.0.5">${d.cert_names.join('\n')}</textarea></div>
+            <div class="dim small">One per line: DNS names (a wildcard only as the first part, like *.lan.example.org) and IP addresses, at most 20; automatic names are left out. Saving issues the certificate again right away.</div>
+            <div class="row"><button class="btn primary">Save</button><span class="spacer"></span>
+              <span class="muted small">Renewed automatically ${d.cert_renew_days} days before it expires.</span>
+              <button type="button" class="btn" data-act="new-cert">${icon('refresh')} Generate new certificate</button></div>
+          </form>`
+        : html`<div class="keyrow"><span class="klbl">Extra names</span>${d.cert_names.length ? nameList(d.cert_names) : html`<span class="dim">none</span>`}</div>`}
+        ${unc.length ? html`<div class="notice" style="margin:14px 0 0"><div>The Coremon CA does not allow ${unc.map((n, i) => html`${i ? ', ' : ''}<b>${n}</b>`)}: browsers refuse the certificate under ${unc.length === 1 ? 'this name' : 'these names'}. A new CA allows ${unc.length === 1 ? 'it' : 'them'}; everyone who imported the CA then imports the new one.</div>
+          ${ifChange(html`<div style="margin-top:10px"><button class="btn" data-act="new-ca">${icon('refresh')} Generate new CA</button></div>`)}</div>` : ''}
+      </div>
+      ${ca ? html`<div class="panel panel-pad" style="margin-top:18px"><h2>Coremon CA</h2>
+        <div class="muted small">Import this certificate once on each computer and phone that opens this website. Browsers there then trust the website without a warning, also after renewals and name changes.</div>
+        <div class="keyrow"><span class="klbl">Name</span><span>${ca.name}</span></div>
+        <div class="keyrow"><span class="klbl">SHA-256</span><span class="kval"><code class="mono">${ca.fingerprint}</code></span></div>
+        <div class="keyrow"><span class="klbl">Valid</span><span>${fmtDate(ca.from)} – ${fmtDate(ca.until)}</span></div>
+        <div class="keyrow"><span class="klbl">Allows only</span><span class="small kval">${ca.domains.join(', ')} and their subdomains; ${ca.ranges.join(', ')}</span></div>
+        <div class="row" style="margin-top:14px"><button class="btn primary" data-act="ca-download">${icon('download')} Download CA certificate</button><span class="spacer"></span>
+          ${ifChange(html`<button class="btn" data-act="new-ca">${icon('refresh')} Generate new CA</button>`)}</div>
+        <details class="caimport" style="margin-top:14px"><summary>How to import it</summary>
+          <div class="small">Compare the SHA-256 above with what the system shows before trusting it.
+          <ul>
+            <li><b>Windows</b>: open <code>coremon-ca.crt</code> → Install Certificate → Local Machine (or Current User) → Place all certificates in: <i>Trusted Root Certification Authorities</i>. Chrome and Edge use it after a restart.</li>
+            <li><b>macOS</b>: open it in Keychain Access (System keychain), double-click Coremon CA → Trust → <i>When using this certificate: Always Trust</i>.</li>
+            <li><b>Linux</b> (Debian, Ubuntu): <code>sudo cp coremon-ca.crt /usr/local/share/ca-certificates/ &amp;&amp; sudo update-ca-certificates</code>. Chrome on Linux uses its own list: Settings → Privacy and security → Security → Manage certificates → Authorities → Import.</li>
+            <li><b>Firefox</b> (all systems): Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import, tick <i>Trust this CA to identify websites</i>.</li>
+            <li><b>Android</b>: Settings → Security → Encryption &amp; credentials → Install a certificate → CA certificate, then pick the file.</li>
+            <li><b>iPhone, iPad</b>: open the file from the Files app or Safari and allow the profile, install it under Settings → General → VPN &amp; Device Management, then turn on Coremon CA under Settings → General → About → Certificate Trust Settings.</li>
+          </ul>
+          After a new CA, remove the old Coremon CA and import the new one.</div></details>
+      </div>` : ''}`);
+  }
   async function act(action, body = {}) {
     st.d = await POST('identity/' + action, body);
+    st.certDirty = true;
     render();
   }
   return {
     interval: 5000,
     mount(el) {
       el.innerHTML = r(html`${settingsHead('identity', 'Identity', 'How agents recognise this master')}
-        <div class="stack" style="max-width:1000px"><div id="id-keys"></div>
+        <div class="stack" style="max-width:1000px"><div id="id-keys"></div><div id="id-cert"></div>
           <div><h2 style="font-size:15px;margin:6px 0 12px">Keys per device</h2><div id="id-agents"></div></div>
           <div class="dim small">Coremon v${session.version}${releasedLabel() ? ' · ' + releasedLabel() : ''}</div></div>`);
     },
@@ -4835,11 +4863,32 @@ function SettingsIdentity() {
         await act('generate'); toast('New key generated — distributing to devices', 'ok');
       },
       'new-cert': async () => {
-        if (!(await confirmBox('Generate a new HTTPS certificate?', html`The current certificate is replaced by a new self-signed one, valid for 1 year, and the old one is deleted. It is used immediately.
-          <ul style="margin:10px 0 0 18px"><li>Every browser that accepted the old certificate shows the security warning once more (yours too, on the next page load).</li>
+        if (!(await confirmBox('Generate a new HTTPS certificate?', html`The current certificate is replaced by a new one signed by the Coremon CA, valid for 1 year. It is used immediately.
+          <ul style="margin:10px 0 0 18px"><li>Browsers that trust the Coremon CA accept it without a warning; others show the warning once more.</li>
           <li>Agents and install commands are not affected.</li></ul>`, { okText: 'Generate new certificate' }))) return;
         await act('cert');
-        toast('New certificate in use — reload the page and accept it', 'ok');
+        toast('New certificate in use', 'ok');
+      },
+      'save-names': async (f) => {
+        await act('names', { names: [f.names.value] });
+        toast('Names saved; the new certificate is in use', 'ok');
+      },
+      'new-ca': async () => {
+        if (!(await confirmBox('Generate a new Coremon CA?', html`A new CA replaces the current one, for the names the website certificate has now, and the website certificate is issued again, signed by it.
+          <ul style="margin:10px 0 0 18px"><li>Everyone who imported the current CA gets the warning again until they import the new one (and should remove the old one).</li>
+          <li>Do this when the CA key may have leaked, or to allow names in another domain.</li>
+          <li>Agents and install commands are not affected.</li></ul>`, { okText: 'Generate new CA', danger: true }))) return;
+        await act('ca');
+        toast('New Coremon CA in use — download and import it again', 'ok');
+      },
+      'ca-download': async () => {
+        const res = await fetch('/api/ui/identity/ca.crt', { headers: { 'X-Coremon': '1' } });
+        if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(await res.blob());
+        a.download = 'coremon-ca.crt';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
       },
       'cancel-key': async () => {
         if (!(await confirmBox('Cancel the new key?', 'The new key is discarded and devices remove it again. The current key stays in use.', { okText: 'Discard new key', danger: true }))) return;

@@ -53,6 +53,8 @@ var backupFiles = []struct {
 	{"tls.key", false},
 	{"tls-next.crt", false},
 	{"tls-next.key", false},
+	{caCertFile, false},
+	{caKeyFile, false},
 	{"audit.jsonl", false},
 	{"checks.dat", false}, // results of the agentless checks (since 0.3.43)
 	{"agents.dat", false}, // what the agents report (since 0.3.47)

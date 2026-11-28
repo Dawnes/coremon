@@ -8,7 +8,6 @@ import (
 	"crypto/x509"
 	"fmt"
 	"log"
-	"net/url"
 	"os"
 	"time"
 )
@@ -36,12 +35,12 @@ func certDates(c *tls.Certificate) (from, until time.Time) {
 
 func (s *Server) certNames() []string {
 	names := append([]string{}, s.cfg.SANs...)
-	s.st.mu.Lock()
-	mu := s.st.st.Settings.MasterURL
-	s.st.mu.Unlock()
-	if u, err := url.Parse(mu); err == nil && u.Hostname() != "" {
-		names = append(names, u.Hostname())
+	if h := s.masterHost(); h != "" {
+		names = append(names, h)
 	}
+	s.st.mu.Lock()
+	names = append(names, s.st.st.Settings.CertNames...)
+	s.st.mu.Unlock()
 	return names
 }
 
