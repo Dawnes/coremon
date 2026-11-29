@@ -2322,20 +2322,28 @@ function AgentPage([id, tab]) {
     const known = (g) => (g.known
       ? html`<a class="gknown yes" href="#/device/${g.known.id}" title="Same ${g.by === 'mac' ? 'MAC address as its network card' : 'IP address'}">${icon('check')} ${g.known.name}</a>`
       : html`<span class="gknown no">no</span>`);
+    // Watched as a service on this device's Services tab: up while it runs.
+    const monitor = (g) => {
+      if (!canChange()) return g.svc ? html`<span class="badge info xs" title="Watched on the Services tab">monitored</span>` : '';
+      if (g.svc) return html`<button class="btn ghost sm" data-act="guest-unmonitor" data-sid="${g.svc}" data-gid="${g.id}" title="Stop watching it on the Services tab">${icon('trash')} Remove</button>`;
+      if (g.template) return '';
+      return html`<button class="btn sm" data-act="guest-monitor" data-gid="${g.id}" ${st.gMon === g.id ? 'disabled' : ''} title="Watch it on the Services tab: up while it runs">${st.gMon === g.id ? html`<span class="spin" style="width:11px;height:11px"></span>` : icon('pulse')} Monitor</button>`;
+    };
     const rows = list.map((g) => html`<tr class="${g.status === 'stopped' || g.template ? 'gdim' : ''}">
       <td class="num mono">${g.id}</td>
-      <td><b>${g.name || '—'}</b>${g.template ? html` <span class="badge mute xs">template</span>` : ''}${g.ips?.length ? html`<div class="dim small mono">${g.ips.slice(0, 2).join(', ')}${g.ips.length > 2 ? ' …' : ''}</div>` : ''}</td>
+      <td class="gname"><b>${g.name || '—'}</b>${g.template ? html` <span class="badge mute xs">template</span>` : ''}${g.ips?.length ? html`<div class="dim small mono gips" title="${g.ips.join(', ')}">${g.ips.slice(0, 2).join(', ')}${g.ips.length > 2 ? ' …' : ''}</div>` : ''}</td>
       <td><span class="gtype ${g.type}">${g.type === 'lxc' ? 'LXC' : 'VM'}</span></td>
       <td>${stat(g)}</td>
       <td class="nowrap">${live(g) && g.started_at ? dur(now() - g.started_at) : html`<span class="dim">—</span>`}</td>
       <td class="num">${g.cpus || '—'}</td>
       <td class="nowrap">${g.max_mem ? (live(g) && g.mem ? html`${gb(g.mem)} <span class="dim">of ${gb(g.max_mem)}</span>` : gb(g.max_mem)) : '—'}</td>
-      <td>${known(g)}</td></tr>`);
+      <td>${known(g)}</td>
+      <td class="w1 nowrap">${monitor(g)}</td></tr>`);
     return html`<div class="panel panel-pad">${head}
       ${G.error ? html`<div class="notice red" style="margin-bottom:12px">The list could not be read: ${G.error}</div>` : ''}
-      ${list.length ? html`<div class="tblwrap"><table class="tbl guests"><thead><tr><th class="num">ID</th><th>Name</th><th>Type</th><th>Status</th><th>Uptime</th><th class="num">CPUs</th><th>Memory</th><th>Known</th></tr></thead>
+      ${list.length ? html`<div class="tblwrap"><table class="tbl guests"><thead><tr><th class="num">ID</th><th class="gname">Name</th><th>Type</th><th>Status</th><th>Uptime</th><th class="num">CPUs</th><th>Memory</th><th>Known</th><th class="w1">Service</th></tr></thead>
         <tbody>${rows}</tbody></table></div>
-        <div class="dim small" style="margin-top:10px">Known: also a device in Coremon, with the same MAC address as its network card or else the same IP address. Only this node's guests are listed.</div>`
+        <div class="dim small" style="margin-top:10px">Known: also a device in Coremon, with the same MAC address as its network card or else the same IP address. Only this node's guests are listed. Monitor adds a service to this device's Services tab: up while the guest runs, down when it is stopped, paused or gone from this node.</div>`
       : G.error ? '' : html`<div class="empty" style="padding:24px 0">No containers or VMs on this node.</div>`}</div>`;
   }
   // Remote probe: the agentless devices this agent checks for the master.
@@ -2366,7 +2374,7 @@ function AgentPage([id, tab]) {
     const L = a.checks, out = L?.probe && L.probe.state !== 'ok' ? L.probe : null;
     const head = html`<div class="row" style="margin-bottom:12px"><span class="muted small">${L && L.address
       ? html`Checked on <span class="mono">${L.address}</span> ${L.probe ? html`by the agent <a href="#/device/${L.probe.id}"><b>${L.probe.name}</b></a>, on its own schedule` : 'from the master'}.${(L.services || []).some((s) => s.metric) ? ' Disk, memory and load are measured by the agent itself.' : ''} OS support is decided by the master.`
-      : L ? 'OS support is decided by the master from the support dates; disk, memory and load are measured by the agent itself, every minute. Other services are checked from outside, by the master or another agent.'
+      : L ? `OS support is decided by the master from the support dates; disk, memory and load are measured by the agent itself, every minute.${(L.services || []).some((s) => s.method === 'pve_guest') ? ' Proxmox guests follow the list on the Proxmox tab.' : ''} Other services are checked from outside, by the master or another agent.`
       : 'Services of this device checked from outside, by the master or another agent, as for an agentless device. The device\'s own status still comes from its agent.'}</span>
       <span class="spacer"></span>${ifChange(html`<button class="btn sm" data-act="checks-edit">${icon('edit')} Address and checker</button><button class="btn primary sm" data-act="svc-add">${icon('plus')} Add service</button>`)}</div>
       ${out && !a.maint ? html`<div class="notice grey"><b>Unknown – ${out.note}.</b> The shown results are the last ones received from <a href="#/device/${out.id}">${out.name}</a>.</div>` : ''}`;
@@ -2408,6 +2416,23 @@ function AgentPage([id, tab]) {
       'guests-refresh': async () => {
         st.gBusy = true; render();
         try { st.data.agent.guests = await POST(`agents/${id}/guests`, {}); toast('Containers and VMs refreshed', 'ok'); } finally { st.gBusy = false; render(); }
+      },
+      'guest-monitor': async (t) => {
+        st.gMon = +t.dataset.gid; render();
+        try {
+          const a = await POST(`agents/${id}/guests/${t.dataset.gid}/monitor`, {});
+          st.data.agent = a;
+          const s = (a.checks?.services || []).find((x) => x.guest === +t.dataset.gid);
+          toast(`${s ? s.name : 'Guest'} is monitored on the Services tab`, 'ok');
+        } finally { st.gMon = null; render(); }
+      },
+      'guest-unmonitor': async (t) => {
+        const s = (st.data.agent.checks?.services || []).find((x) => x.id === t.dataset.sid);
+        const name = s ? s.name : `guest ${t.dataset.gid}`;
+        if (!(await confirmBox(`Stop monitoring ${name}?`, 'Its service is removed from the Services tab, with its history.', { okText: 'Remove', danger: true }))) return;
+        st.data.agent = await POST(`locals/${id}/services/${t.dataset.sid}/delete`);
+        toast(`${name} is no longer monitored`, 'ok');
+        render();
       },
       'apps-view': (t) => { st.appsAll = t.dataset.v === '1'; render(); },
       'agent-update': async () => {
@@ -2647,7 +2672,7 @@ const addrText = (L) => html`<span class="mono">${L.address}</span>${L.resolved 
 const STEP_LABEL = { lookup: 'Name lookup', connect: 'Connect', greeting: 'Greeting', tls: 'TLS handshake', cert: 'Certificate valid', cert_time: 'Valid in time', cert_days: 'Certificate days', http: 'HTTP status',
   query: 'Query', rcode: 'Server status', records: 'Records', expect: 'Expected value', time: 'Response time' };
 const stepLabel = (k) => STEP_LABEL[k] || k;
-const svcProto = (s) => (s.method === 'os_support' ? 'OS SUPPORT' : s.metric ? { disk: `DISK ${s.mount}`, memory: 'MEMORY', load: 'CPU' }[s.method] || '' : `${(s.method || 'tcp').toUpperCase()} ${s.port}`);
+const svcProto = (s) => (s.method === 'os_support' ? 'OS SUPPORT' : s.method === 'pve_guest' ? `PROXMOX GUEST ${s.guest}` : s.metric ? { disk: `DISK ${s.mount}`, memory: 'MEMORY', load: 'CPU' }[s.method] || '' : `${(s.method || 'tcp').toUpperCase()} ${s.port}`);
 // Disk, memory and load: the limit as text ("> 90% used", "< 10 GB free", "> 1.5 per core").
 const metricLimit = (s) => (s.method === 'disk' && s.limit_kind === 'free' ? `< ${s.limit} GB free` : s.method === 'load' ? `> ${s.limit} per core` : `> ${s.limit}% used`);
 // The disk size or total memory of the last reading: the master's text ends
@@ -2674,7 +2699,7 @@ function svcState(s) {
   if (s.paused) return html`<span class="badge mute xs">paused</span>`;
   if (s.stale) return html`<span class="badge mute xs" title="The agent is offline: no readings come in">unknown</span>`;
   // Measured: readings in a row past the limit, instead of retries.
-  const tries = s.metric ? (n) => `${n} of ${s.readings} past the limit` : (n) => `retry ${n} of ${s.retries}`;
+  const tries = s.metric ? (n) => `${n} of ${s.readings} past the limit` : s.method === 'pve_guest' ? (n) => `${n} of ${s.readings} not running` : (n) => `retry ${n} of ${s.retries}`;
   if (!s.checked) return s.fails ? html`<span class="badge upd xs" title="${s.last_error || ''}">${tries(s.fails)}</span>` : html`<span class="badge mute xs">waiting</span>`;
   // Disk, memory and CPU load are not "up" but within their limit: "ok".
   const up = s.metric ? 'ok' : 'up';
@@ -3112,7 +3137,7 @@ function servicesTable(st, L) {
           ${ifChange(html`${pauseBtn(P.mode === 'paused', 'ping-pause', '')}<button class="btn danger sm iconbtn" data-act="ping-remove" title="Delete">${icon('trash')}</button>`)}</div></td>
       </tr>` : '';
     return html`<div class="panel scrollx"><table class="tbl svctbl"><thead><tr><th>Status</th><th>Service</th><th>Answer</th><th>Response</th><th>Checked</th><th>Last 24 hours</th><th>Check</th><th class="w1"></th></tr></thead>
-      <tbody>${pingRow}${svcs.map((s) => (s.method === 'os_support' ? osSupportRow(st, s) : s.metric ? metricRow(st, s) : html`<tr class="${s.paused ? 'dimrow' : ''}">
+      <tbody>${pingRow}${svcs.map((s) => (s.method === 'os_support' ? osSupportRow(st, s) : s.method === 'pve_guest' ? guestRow(st, s) : s.metric ? metricRow(st, s) : html`<tr class="${s.paused ? 'dimrow' : ''}">
         <td class="nowrap">${svcState(s)}${s.checked && !s.paused ? html`<div class="dim small">${dur(now() - s.since)}</div>` : ''}</td>
         <td class="nowrap"><b>${s.name}</b> ${s.reverse ? html`<span class="badge info xs" title="Reverse mode: reachable counts as down">reverse</span>` : ''}<div class="dim small mono">${svcProto(s)}${svcTarget(s)}</div>${svcSteps(s)}</td>
         <td class="small mono banner">${s.banner ? html`<span title="${s.banner}">${s.banner}</span>` : html`<span class="dim">${s.greeting || s.method === 'https' || s.method === 'dns' ? '—' : 'not waited for'}</span>`}</td>
@@ -3152,6 +3177,34 @@ function osSupportModal(dev, s, done) {
     acts: {
       cancel: () => closeModal(),
       save: async (f) => { const v = await POST(`locals/${dev.id}/services/${s.id}`, { name: f.name.value, days: +f.days.value }); closeModal(); toast('Saved', 'ok'); done(v); },
+    },
+  });
+}
+// A Proxmox container or VM: up while it runs, decided from the guest list
+// the host's agent sends (no Check now: Refresh on the Proxmox tab).
+function guestRow(st, s) {
+  return html`<tr class="${s.paused ? 'dimrow' : ''}">
+    <td class="nowrap">${svcState(s)}${s.checked && !s.paused && !s.stale ? html`<div class="dim small">${dur(now() - s.since)}</div>` : ''}</td>
+    <td class="nowrap"><b>${s.name}</b><div class="dim small mono">${svcProto(s)}</div></td>
+    <td class="small banner">${s.banner && !s.stale ? html`<span title="${s.banner}">${s.banner}</span>` : html`<span class="dim">${s.stale ? 'no list now' : '—'}</span>`}</td>
+    <td class="small nowrap"><span class="dim">—</span></td>
+    <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting for the agent</span>`}${s.last_error && !s.paused && !s.stale && !(s.up && !s.fails) ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}</td>
+    <td style="min-width:150px">${uptimeBar(s.hist, { word: 'reading', compact: true })}<div class="dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} running` : 'no readings yet'}</div></td>
+    <td class="dim small nowrap" title="From the guest list the agent sends: on every change, and at least every 15 minutes">on change<br>down after ${s.readings} reading${s.readings === 1 ? '' : 's'}</td>
+    <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
+      <button class="btn ghost sm iconbtn" disabled title="From the guest list the agent sends: use Refresh on the Proxmox tab">${icon('refresh')}</button>
+      ${ifChange(html`${pauseBtn(s.paused, 'svc-pause', `data-sid="${esc(s.id)}"`)}<button class="btn ghost sm iconbtn" data-act="svc-edit" data-sid="${s.id}" title="Edit">${icon('edit')}</button><button class="btn danger sm iconbtn" data-act="svc-delete" data-sid="${s.id}" title="Delete">${icon('trash')}</button>`)}</div></td>
+  </tr>`;
+}
+function guestSvcModal(dev, s, done) {
+  openModal(html`<h3>Edit ${s.name}</h3><form class="form" data-submit="save">
+    <div class="muted small">Up while guest ${s.guest} runs on ${dev.name}; down when it is stopped, paused or no longer on this node. Decided from the guest list the agent sends, on every change and at least every 15 minutes. The name follows the guest's name in Proxmox.</div>
+    <label class="field">Down after this many readings in a row<input type="number" name="readings" min="1" max="30" value="${s.readings || 1}" required></label>
+    <div class="dim small">1: as soon as it is not running. At most 30.</div>
+    <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">Save</button></div></form>`, {
+    acts: {
+      cancel: () => closeModal(),
+      save: async (f) => { const v = await POST(`locals/${dev.id}/services/${s.id}`, { readings: +f.readings.value }); closeModal(); toast('Saved', 'ok'); done(v); },
     },
   });
 }
@@ -3252,7 +3305,8 @@ function serviceActs(st, id, render) {
       toast('Ping deleted', 'ok');
     },
     'svc-add': () => serviceModal(st.data.agent, null, st.data.presets, st.data.svc_limits, st.data.svc_methods, setAgent),
-    'svc-edit': (t) => (svc(t.dataset.sid)?.method === 'os_support' ? osSupportModal(st.data.agent, svc(t.dataset.sid), setAgent) : serviceModal(st.data.agent, svc(t.dataset.sid), st.data.presets, st.data.svc_limits, st.data.svc_methods, setAgent)),
+    'svc-edit': (t) => (svc(t.dataset.sid)?.method === 'os_support' ? osSupportModal(st.data.agent, svc(t.dataset.sid), setAgent)
+      : svc(t.dataset.sid)?.method === 'pve_guest' ? guestSvcModal(st.data.agent, svc(t.dataset.sid), setAgent) : serviceModal(st.data.agent, svc(t.dataset.sid), st.data.presets, st.data.svc_limits, st.data.svc_methods, setAgent)),
     'svc-cert': (t) => certModal(svc(t.dataset.sid)),
     'svc-pause': async (t) => {
       const s = svc(t.dataset.sid);
@@ -3261,7 +3315,7 @@ function serviceActs(st, id, render) {
     },
     'svc-delete': async (t) => {
       const s = svc(t.dataset.sid);
-      if (!(await confirmBox(`Delete ${s.name}${s.metric ? '' : ` (port ${s.port})`}?`, 'It is no longer checked, and its history is removed.', { okText: 'Delete service', danger: true }))) return;
+      if (!(await confirmBox(`Delete ${s.name}${s.metric || s.method === 'pve_guest' ? '' : ` (port ${s.port})`}?`, 'It is no longer checked, and its history is removed.', { okText: 'Delete service', danger: true }))) return;
       setAgent(await POST(`locals/${id}/services/${s.id}/delete`));
       toast(`${s.name} deleted`, 'ok');
     },

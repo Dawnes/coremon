@@ -64,6 +64,9 @@ type Service struct {
 	LimitKind string  `json:"limit_kind,omitempty"`
 	Readings  int     `json:"readings,omitempty"`
 
+	// pve_guest (guestsvc.go): the Proxmox VE ID of the watched container or VM.
+	Guest int `json:"guest,omitempty"`
+
 	// Results: kept in checks.dat, not in state.dat.
 	Checked   bool            `json:"-"`
 	Up        bool            `json:"-"`
@@ -324,6 +327,7 @@ type serviceView struct {
 	Limit     float64    `json:"limit,omitempty"`
 	LimitKind string     `json:"limit_kind,omitempty"`
 	Readings  int        `json:"readings,omitempty"`
+	Guest     int        `json:"guest,omitempty"` // pve_guest: the container or VM ID
 	Unit      string     `json:"unit,omitempty"`
 	Value     float64    `json:"value,omitempty"`
 	Stale     bool       `json:"stale,omitempty"` // no readings now: the agent is offline (unknown, not down)
@@ -341,6 +345,8 @@ func (s *Server) serviceView(sv *Service, now int64, full bool) serviceView {
 		if full {
 			v.Vals = recentVals(sv.Vals, now)
 		}
+	} else if sv.isGuest() {
+		v.Guest, v.Readings = sv.Guest, sv.Readings
 	} else if !sv.isOSSupport() {
 		v.Steps = probe.Steps(sv.spec())
 	}
@@ -551,6 +557,9 @@ func (req *serviceReq) apply(sv *Service) error {
 	if sv.isOSSupport() {
 		return req.applyOSSupport(sv)
 	}
+	if sv.isGuest() {
+		return req.applyGuest(sv)
+	}
 	if req.Preset != nil {
 		if *req.Preset == "" {
 			sv.Preset = ""
@@ -707,6 +716,9 @@ func (sv *Service) describe() string {
 	if sv.isOSSupport() {
 		return sv.describeOSSupport()
 	}
+	if sv.isGuest() {
+		return sv.describeGuest()
+	}
 	d := fmt.Sprintf("%s port %d, every %ds, %d retries, timeout %ds", sv.Name, sv.Port, sv.Interval, sv.Retries, sv.Timeout)
 	if sv.Method == probe.MethodHTTPS {
 		d += fmt.Sprintf(", HTTPS %s%s status %s", sv.Host, sv.Path, sv.Codes)
@@ -833,7 +845,7 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, msg, http.StatusConflict)
 			return
 		}
-	} else if n.isOSSupport() {
+	} else if n.isOSSupport() || n.isGuest() {
 		// Decided by the master: no address needed.
 	} else if code, err := s.attach(d); err != nil {
 		http.Error(w, err.Error(), code)
@@ -913,6 +925,11 @@ func (s *Server) handleServiceCheck(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "measured by the device's own agent every minute: it cannot be checked now", http.StatusConflict)
 		return
 	}
+	if d.service(sid).isGuest() {
+		s.st.mu.Unlock()
+		http.Error(w, "decided from the guest list the agent sends: use Refresh on the Proxmox tab", http.StatusConflict)
+		return
+	}
 	if d.service(sid).isOSSupport() {
 		defer s.st.mu.Unlock()
 		if d.service(sid).Paused {
@@ -981,7 +998,7 @@ func (s *Server) handleServicePause(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, noCheckMsg, http.StatusConflict)
 		return
 	}
-	if !req.Paused && !sv.isOSSupport() {
+	if !req.Paused && !sv.isOSSupport() && !sv.isGuest() {
 		if err := s.probeRoom(d.Checks); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -990,6 +1007,9 @@ func (s *Server) handleServicePause(w http.ResponseWriter, r *http.Request) {
 	sv.Paused = req.Paused
 	if !sv.Paused {
 		sv.Fails = 0 // resumed: decide afresh from the next checks
+		if a := d.Agent; sv.isGuest() && a != nil && a.Guests != nil && a.Guests.Error == "" && a.Maint == nil {
+			s.decideGuest(a, sv, time.Now()) // from the list the master has now
+		}
 	}
 	s.loc.mu.Lock()
 	delete(s.loc.next, sv.ID)

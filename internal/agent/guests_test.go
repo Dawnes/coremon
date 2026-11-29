@@ -34,13 +34,17 @@ net1: name=eth1,bridge=vmbr1,hwaddr=BC:24:11:5E:0A:18,ip=dhcp,type=veth
 }
 
 func TestGuestIPs(t *testing.T) {
-	lxc := `[{"name":"lo","inet":"127.0.0.1/8"},{"name":"eth0","inet":"192.168.5.77/24","inet6":"fe80::1/64","hwaddr":"bc:24:11:00:00:01"}]`
-	if got := strings.Join(lxcIPs([]byte(lxc)), ","); got != "192.168.5.77" {
+	lxc := `[{"name":"lo","inet":"127.0.0.1/8"},{"name":"eth0","inet":"192.168.5.77/24","inet6":"fe80::1/64","hwaddr":"BC:24:11:00:00:01"},{"name":"docker0","inet":"172.17.0.1/16","hwaddr":"02:42:ac:11:00:01"}]`
+	if got := strings.Join(lxcIPs([]byte(lxc), []string{"bc:24:11:00:00:01"}), ","); got != "192.168.5.77" {
 		t.Errorf("lxc: %s", got)
 	}
-	qga := `[{"name":"lo","ip-addresses":[{"ip-address":"127.0.0.1"}]},{"name":"ens18","ip-addresses":[{"ip-address":"10.0.0.5","ip-address-type":"ipv4"},{"ip-address":"2001:db8::5","ip-address-type":"ipv6"},{"ip-address":"fe80::5","ip-address-type":"ipv6"}]}]`
-	if got := strings.Join(agentIPs([]byte(qga)), ","); got != "10.0.0.5,2001:db8::5" {
+	qga := `[{"name":"lo","ip-addresses":[{"ip-address":"127.0.0.1"}]},{"name":"ens18","hardware-address":"bc:24:11:00:00:05","ip-addresses":[{"ip-address":"10.0.0.5","ip-address-type":"ipv4"},{"ip-address":"2001:db8::5","ip-address-type":"ipv6"},{"ip-address":"fe80::5","ip-address-type":"ipv6"}]},{"name":"hassio","hardware-address":"02:42:9a:00:00:01","ip-addresses":[{"ip-address":"172.30.32.1"},{"ip-address":"fd0c:ac1e:2100::1"}]}]`
+	if got := strings.Join(agentIPs([]byte(qga), []string{"bc:24:11:00:00:05"}), ","); got != "10.0.0.5,2001:db8::5" {
 		t.Errorf("guest agent: %s", got)
+	}
+	// No MACs from the config: every interface counts.
+	if got := strings.Join(agentIPs([]byte(qga), nil), ","); got != "10.0.0.5,2001:db8::5,172.30.32.1,fd0c:ac1e:2100::1" {
+		t.Errorf("guest agent without macs: %s", got)
 	}
 }
 

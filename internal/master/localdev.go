@@ -457,7 +457,7 @@ func (s *Server) checksView(d *Checks, full, noReadings bool) *localView {
 	running := []serviceView{}
 	for _, sv := range d.Services {
 		v := s.serviceView(sv, now, full)
-		if noReadings && sv.isMetric() {
+		if noReadings && (sv.isMetric() || sv.isGuest()) {
 			v.Checked, v.Stale = false, true
 		}
 		svcs = append(svcs, v)

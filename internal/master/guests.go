@@ -92,6 +92,7 @@ func (s *Server) guestIntake(a *Agent, r *proto.GuestReport, now time.Time) {
 	sort.Slice(st.Guests, func(i, j int) bool { return st.Guests[i].ID < st.Guests[j].ID })
 	a.Guests = st
 	s.st.markAgents()
+	s.decideGuests(a, now)
 }
 
 func abs64(x int64) int64 {
@@ -104,7 +105,8 @@ func abs64(x int64) int64 {
 type guestView struct {
 	guestRec
 	Known *devRef `json:"known,omitempty"`
-	By    string  `json:"by,omitempty"` // "mac" or "ip"
+	By    string  `json:"by,omitempty"`  // "mac" or "ip"
+	Svc   string  `json:"svc,omitempty"` // the service watching it on this device (Monitor/Remove)
 }
 
 type guestsView struct {
@@ -143,6 +145,9 @@ func (s *Server) guestsViewOf(a *Agent) *guestsView {
 	v := &guestsView{At: a.Guests.At, Node: a.Guests.Node, Error: a.Guests.Error, Guests: []guestView{}}
 	for _, g := range a.Guests.Guests {
 		gv := guestView{guestRec: g}
+		if sv := a.Checks.guestSvc(g.ID); sv != nil {
+			gv.Svc = sv.ID
+		}
 		for _, m := range g.MACs {
 			if r := macs[m]; r != nil {
 				gv.Known, gv.By = r, "mac"

@@ -64,6 +64,82 @@ func TestGuestsKnown(t *testing.T) {
 	}
 }
 
+// A guest watched as a service on the host: up while running, the name
+// follows the guest, down when stopped or gone; paused services are left alone.
+func TestGuestService(t *testing.T) {
+	pub, _ := keys(t)
+	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
+	now := time.Now()
+	host := &Agent{ID: "a_pve", Name: "pve1", Status: StatusActive, LastSeen: now.Unix(), CoreVersion: "0.3.22",
+		Facts: proto.Facts{Platform: &proto.Platform{ID: "pve", Name: "Proxmox VE", Version: "9.1"}}}
+	s.st.st.Agents["a_pve"] = host
+	s.guestIntake(host, &proto.GuestReport{Node: "pve1", Guests: []proto.Guest{
+		{ID: 100, Name: "ct", Type: "lxc", Status: "running", Uptime: 60},
+		{ID: 101, Name: "old", Type: "qemu", Status: "stopped"},
+		{ID: 9000, Name: "tpl", Type: "qemu", Status: "stopped", Template: true},
+	}}, now)
+	srv := httptest.NewTLSServer(s.routes())
+	defer srv.Close()
+	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
+	c := newUIClient(t, srv.URL)
+	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
+	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcde"}`)
+	ro := newUIClient(t, srv.URL)
+	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
+
+	if code, body := c.do("POST", "/api/ui/agents/a_pve/guests/100/monitor", `{}`); code != 200 || !strings.Contains(body, `"name":"LXC 100 ct"`) {
+		t.Fatalf("monitor: %d %s", code, body)
+	}
+	if code, _ := c.do("POST", "/api/ui/agents/a_pve/guests/101/monitor", `{}`); code != 200 {
+		t.Fatalf("monitor 101: %d", code)
+	}
+	for path, want := range map[string]int{"100": 409, "9000": 409, "555": 404} {
+		if code, _ := c.do("POST", "/api/ui/agents/a_pve/guests/"+path+"/monitor", `{}`); code != want {
+			t.Errorf("monitor %s: %d, want %d", path, code, want)
+		}
+	}
+	if code, _ := ro.do("POST", "/api/ui/agents/a_pve/guests/101/monitor", `{}`); code != 403 {
+		t.Errorf("read-only user could monitor: %d", code)
+	}
+	ct, vm := host.Checks.guestSvc(100), host.Checks.guestSvc(101)
+	if ct == nil || vm == nil || !ct.Checked || !ct.Up || !vm.Checked || vm.Up || vm.LastError != "stopped" {
+		t.Fatalf("first readings: %+v %+v", ct, vm)
+	}
+	if len(host.Checks.outside()) != 0 {
+		t.Error("guest services are not checked from outside")
+	}
+	if v := s.guestsViewOf(host); v.Guests[0].Svc != ct.ID || v.Guests[2].Svc != "" {
+		t.Errorf("svc in the list: %+v", v.Guests)
+	}
+
+	// Renamed and stopped; 101 gone while its service is paused.
+	vm.Paused = true
+	at := vm.LastCheck
+	s.guestIntake(host, &proto.GuestReport{Node: "pve1", Guests: []proto.Guest{
+		{ID: 100, Name: "web", Type: "lxc", Status: "stopped"},
+	}}, now.Add(time.Minute))
+	if ct.Name != "LXC 100 web" || ct.Up || ct.LastError != "stopped" {
+		t.Errorf("stop/rename: %+v", ct)
+	}
+	if vm.LastCheck != at {
+		t.Error("a paused guest service got a reading")
+	}
+	// Resumed: decided at once from the current list.
+	if code, _ := c.do("POST", "/api/ui/locals/a_pve/services/"+vm.ID+"/pause", `{"paused":false}`); code != 200 || vm.Up || vm.LastError != "not on this node" {
+		t.Errorf("resume: %d %+v", code, vm)
+	}
+	if code, _ := c.do("POST", "/api/ui/locals/a_pve/services/"+vm.ID+"/check", ``); code != 409 {
+		t.Errorf("check now: %d", code)
+	}
+	if code, _ := c.do("POST", "/api/ui/locals/a_pve/services/"+ct.ID, `{"readings":3}`); code != 200 || ct.Readings != 3 {
+		t.Errorf("edit readings: %d %d", code, ct.Readings)
+	}
+	// The removed guest's service can still be deleted.
+	if code, _ := c.do("POST", "/api/ui/locals/a_pve/services/"+vm.ID+"/delete", ``); code != 200 || host.Checks.guestSvc(101) != nil {
+		t.Errorf("delete: %d", code)
+	}
+}
+
 func TestGuestsRefresh(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")

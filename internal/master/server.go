@@ -375,6 +375,7 @@ func (s *Server) routes() http.Handler {
 	view("GET /api/ui/overview", s.handleOverview)
 	view("GET /api/ui/agents/{id}", s.handleAgentGet)
 	view("POST /api/ui/agents/{id}/guests", s.handleGuestsRefresh)
+	change("POST /api/ui/agents/{id}/guests/{gid}/monitor", s.handleGuestMonitor)
 	view("POST /api/ui/agents/{id}/ping", s.handlePing)
 	change("POST /api/ui/agents/{id}", s.handleAgentUpdate)
 	change("POST /api/ui/agents/{id}/approve", s.handleApprove)

@@ -259,12 +259,12 @@ func (w *guestWatch) liveIPs(ctx context.Context, node string, g proto.Guest, fo
 	if g.Type == "lxc" {
 		out, err := pveRun(ctx, ipTimeout, "pvesh", "get", fmt.Sprintf("/nodes/%s/lxc/%d/interfaces", node, g.ID), "--output-format", "json")
 		if err == nil {
-			ips = lxcIPs(out)
+			ips = lxcIPs(out, g.MACs)
 		}
 	} else {
 		out, err := pveRun(ctx, ipTimeout, "qm", "guest", "cmd", fmt.Sprint(g.ID), "network-get-interfaces")
 		if err == nil {
-			ips = agentIPs(out)
+			ips = agentIPs(out, g.MACs)
 		}
 	}
 	w.mu.Lock()
@@ -281,18 +281,40 @@ func usableIP(s string) string {
 	return ip.String()
 }
 
-// lxcIPs: from `pvesh get /nodes/N/lxc/ID/interfaces`.
-func lxcIPs(out []byte) []string {
+// ownCard: whether an interface seen inside a guest is one of its own
+// network cards from the Proxmox config. Interfaces made inside the guest
+// (Docker and other bridges) have other MAC addresses and are left out.
+// Without known MACs every interface counts.
+func ownCard(hw string, macs []string) bool {
+	if len(macs) == 0 {
+		return true
+	}
+	hw = strings.ToLower(strings.TrimSpace(hw))
+	for _, m := range macs {
+		if m == hw {
+			return true
+		}
+	}
+	return false
+}
+
+// lxcIPs: from `pvesh get /nodes/N/lxc/ID/interfaces`, only on the
+// container's own network cards (macs).
+func lxcIPs(out []byte, macs []string) []string {
 	var ifs []struct {
-		Name  string `json:"name"`
-		Inet  string `json:"inet"`
-		Inet6 string `json:"inet6"`
+		Name   string `json:"name"`
+		HWAddr string `json:"hwaddr"`
+		Inet   string `json:"inet"`
+		Inet6  string `json:"inet6"`
 	}
 	if json.Unmarshal(out, &ifs) != nil {
 		return nil
 	}
 	var ips []string
 	for _, i := range ifs {
+		if !ownCard(i.HWAddr, macs) {
+			continue
+		}
 		for _, a := range []string{i.Inet, i.Inet6} {
 			ip, _, _ := strings.Cut(a, "/")
 			if u := usableIP(ip); u != "" && i.Name != "lo" {
@@ -303,11 +325,13 @@ func lxcIPs(out []byte) []string {
 	return ips
 }
 
-// agentIPs: from `qm guest cmd ID network-get-interfaces`.
-func agentIPs(out []byte) []string {
+// agentIPs: from `qm guest cmd ID network-get-interfaces`, only on the
+// VM's own network cards (macs).
+func agentIPs(out []byte, macs []string) []string {
 	var ifs []struct {
-		Name  string `json:"name"`
-		Addrs []struct {
+		Name   string `json:"name"`
+		HWAddr string `json:"hardware-address"`
+		Addrs  []struct {
 			IP string `json:"ip-address"`
 		} `json:"ip-addresses"`
 	}
@@ -316,7 +340,7 @@ func agentIPs(out []byte) []string {
 	}
 	var ips []string
 	for _, i := range ifs {
-		if i.Name == "lo" {
+		if i.Name == "lo" || !ownCard(i.HWAddr, macs) {
 			continue
 		}
 		for _, a := range i.Addrs {
