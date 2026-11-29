@@ -393,6 +393,9 @@ type osSupport struct {
 	// MaintUntil: Rocky Linux, AlmaLinux, RHEL in full support: maintenance
 	// until then.
 	MaintUntil string `json:"maint_until,omitempty"`
+	// Released: the release date (YYYY-MM-DD), when known: the start of
+	// the support timeline on the website.
+	Released string `json:"released,omitempty"`
 }
 
 func (s *Server) supportFor(osID, version string, now time.Time) *osSupport {
@@ -433,6 +436,9 @@ func supportStatus(d *osInfoData, osID, version string, now time.Time) *osSuppor
 	}
 	day := func(s string) time.Time { t, _ := time.Parse("2006-01-02", s); return t.Add(24 * time.Hour) }
 	o := &osSupport{}
+	if _, err := time.Parse("2006-01-02", rel.Release); err == nil {
+		o.Released = rel.Release
+	}
 	if isEL(osID) {
 		o.End = rel.EOL
 		switch {

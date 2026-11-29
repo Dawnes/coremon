@@ -156,6 +156,10 @@ type Agent struct {
 	Checks *Checks `json:"checks,omitempty"`
 	// Via: the device it is connected via ("Connected via"); "" = none.
 	Via string `json:"via,omitempty"`
+	// IgnoredUnits: failed systemd services an admin chose to ignore (by
+	// name as shown): they do not make the device a Problem. They stay
+	// ignored, also after they recover, until "Watch again".
+	IgnoredUnits []string `json:"ignored_units,omitempty"`
 	// Disks: the filesystems its agent last reported (agent 0.3.12 and
 	// later), for choosing what a Disk space service watches.
 	Disks []proto.DiskInfo `json:"-"`

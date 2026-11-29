@@ -131,6 +131,25 @@ type PollRequest struct {
 // CmdGuests: read the containers and VMs right away; result data GuestReport.
 const CmdGuests = "pve.guests"
 
+// CmdUnitLog: the status and last log lines of one failed service, asked
+// for by an administrator; params UnitLogParams, result data UnitLog. The
+// agent only answers for a unit that is in its own failed list now.
+const CmdUnitLog = "system.unitlog"
+
+type UnitLogParams struct {
+	Unit string `json:"unit"` // as the master shows it
+}
+
+type UnitLog struct {
+	Unit   string `json:"unit"`
+	Status string `json:"status"` // systemctl status (or rc-service status)
+	Log    string `json:"log"`    // the last log lines since the last boot
+	Lines  int    `json:"lines"`  // how many were asked for
+}
+
+// UnitLogLines: how many log lines CmdUnitLog sends.
+const UnitLogLines = 75
+
 // GuestReport: the containers and VMs on this Proxmox VE node (not those on
 // other nodes of a cluster).
 type GuestReport struct {

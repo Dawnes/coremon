@@ -406,6 +406,16 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 .upx { position: relative; height: 18px; margin-top: 4px; font-size: 11px; color: var(--dim); }
 .upx span { position: absolute; top: 2px; transform: translateX(-50%); white-space: nowrap; }
 .histtools { margin-bottom: 16px; }
+pre.unitlog { margin: 0; max-height: 300px; overflow: auto; padding: 10px 12px; border-radius: var(--r-md); background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
+/* OS support: a timeline from the release date to the end of support. */
+.supl { display: flex; flex-direction: column; gap: 4px; min-width: 150px; }
+.supl-bar { position: relative; height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+.supl-past { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(74, 222, 128, 0.55); }
+.supl.warn .supl-past { background: rgba(251, 191, 36, 0.7); }
+.supl.bad .supl-past { background: rgba(248, 113, 113, 0.8); }
+.supl-warn { position: absolute; right: 0; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, rgba(251, 191, 36, 0.4) 0 4px, rgba(251, 191, 36, 0.15) 4px 8px); }
+.supl-bar i { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); }
+.supl-txt { display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
 .histtools .tabs button.part { color: var(--text); border-color: var(--line-hi); border-style: dashed; }
 .upbar.mini span { min-width: 1px; border-radius: 1px; }
 .checkrow { display: flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer; }

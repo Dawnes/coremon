@@ -53,6 +53,7 @@ type agentView struct {
 	IsMaster     bool                       `json:"is_master"`
 	AgentReport  bool                       `json:"agent_report_only"`
 	OSSupport    *osSupport                 `json:"os_support,omitempty"`
+	IgnoredUnits []string                   `json:"ignored_units,omitempty"` // failed services ignored by an admin
 	BelowMin     bool                       `json:"below_min"`
 	MinAgent     string                     `json:"min_agent,omitempty"`
 	Facts        proto.Facts                `json:"facts"`
@@ -101,6 +102,7 @@ func (s *Server) view(a *Agent, full bool) agentView {
 	v.CoreIsLatest = v.CoreLatest != "" && a.CoreVersion == v.CoreLatest
 	v.AgentReport = a.ReportOnly
 	v.OSSupport = s.supportFor(a.Facts.OSID, a.Facts.OSVersion, time.Now())
+	v.IgnoredUnits = a.IgnoredUnits
 	for _, f := range a.Features {
 		v.Features = append(v.Features, f.Name)
 	}

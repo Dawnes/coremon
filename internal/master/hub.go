@@ -421,6 +421,8 @@ func (s *Server) resultCore(agentID string, res proto.Result, ip string) {
 		s.pingAnswered(j, res)
 	case j.Type == proto.CmdGuests:
 		s.guestsAnswered(a, j, res, time.Unix(now, 0))
+	case j.Type == proto.CmdUnitLog:
+		s.unitLogAnswered(j, res)
 	case (j.Type == proto.CmdProbeList || j.Type == proto.CmdProbeClear) && res.OK:
 		var ack proto.ProbeAck
 		json.Unmarshal(res.Data, &ack)

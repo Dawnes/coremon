@@ -82,7 +82,7 @@ function pos(lat, lon) {
 export function backdrop() {
   return `<div class="radarbg" aria-hidden="true">
     <div class="rb-corner tl rb-log" data-rb-log></div>
-    <div class="rb-corner tr"><span data-rb="utc">UTC --:--:--</span><br><span data-rb="local">LOCAL TIME --:--:--</span><br><span data-rb="date"></span></div>
+    <div class="rb-corner tr"><span data-rb="local">LOCAL TIME --:--:--</span><br><span data-rb="utc">UTC --:--:--</span><br><span data-rb="date"></span></div>
     <div class="rb-corner bl">SYSTEM ONLINE</div>
     <div class="rb-corner br">LINK SECURE</div>
   </div>`;

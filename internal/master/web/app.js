@@ -431,6 +431,7 @@ function jobTitle(j) {
     case 'probe.list': return 'send check list';
     case 'probe.clear': return 'clear check list';
     case 'pve.guests': return 'read containers and VMs';
+    case 'system.unitlog': return 'fetch log of a failed service';
     default: return j.type + (j.action ? ' · ' + j.action : '');
   }
 }
@@ -830,9 +831,19 @@ function agentChecksDown(a) {
 // instead (virtual, maintenance, unreachable, pending, agent update
 // required, unknown or not checked yet).
 //   Problem: a check or service down (including OS support, disk, memory,
-//     load), security updates, a red CVE, failed systemd services.
-//   Attention: other updates, reboot required, a check failing but not yet
-//     down (retrying), a newer agent available.
+//     load), a red CVE, failed systemd services.
+//   Attention: updates (security updates too; their count stays red on the
+//     card), reboot required, a check failing but not yet down (retrying),
+//     a newer agent available.
+// The failed systemd services of an agent device, without those an admin
+// ignores: n (counted, also beyond the names sent), active (names), ignored
+// (failed now but ignored), quiet (ignored, not failing now).
+function failedUnits(a) {
+  const h = a.facts?.health, ign = new Set(a.ignored_units || []), names = h?.failed || [];
+  const active = names.filter((x) => !ign.has(x)), ignored = names.filter((x) => ign.has(x));
+  return { known: !!h && h.failed_count >= 0, n: h && h.failed_count > 0 ? h.failed_count - ignored.length : 0, active, ignored,
+    quiet: [...ign].filter((x) => !names.includes(x)) };
+}
 const STATE = { ok: ['OK', 'zero', 'a-ok'], att: ['Attention', 'some', 'a-upd'], prob: ['Problem', 'sec', 'a-sec'], down: ['Down', 'sec', 'a-off'] };
 const STATE_RANK = { ok: 0, att: 1, prob: 2, down: 3 };
 function devState(a) {
@@ -854,10 +865,10 @@ function devState(a) {
   }
   if (!isLocal(a)) {
     const u = a.updates, h = a.facts?.health;
-    if (u?.security) red.push(`${u.total} update${u.total === 1 ? '' : 's'} (${u.security} security)`);
     if (a.vulns?.badge) red.push(`${a.vulns.badge} serious CVE${a.vulns.badge === 1 ? '' : 's'}`);
-    if (h?.failed_count > 0) red.push(`${h.failed_count} failed systemd service${h.failed_count === 1 ? '' : 's'}${h.failed?.length ? `: ${h.failed.slice(0, 3).join(', ')}` : ''}`);
-    if (u?.total && !u.security) amber.push(`${u.total} update${u.total === 1 ? '' : 's'}`);
+    const fu = failedUnits(a);
+    if (fu.n > 0) red.push(`${fu.n} failed systemd service${fu.n === 1 ? '' : 's'}${fu.active.length ? `: ${fu.active.slice(0, 3).join(', ')}` : ''}`);
+    if (u?.total) amber.push(`${u.total} update${u.total === 1 ? '' : 's'}${u.security ? ` (${u.security} security)` : ''}`);
     if (u?.reboot_required) amber.push('reboot required');
     if (a.core_latest && a.core_version && !a.core_is_latest) amber.push(`agent ${a.core_latest} available`);
   }
@@ -2283,13 +2294,63 @@ function AgentPage([id, tab]) {
       ['Hostname', f.hostname], ['Operating system', osLabel(f)], ['Kernel', f.kernel], ['Architecture', `${f.os}/${f.arch}`],
       ['Virtualization', f.virt], ['Platform', platformLabel(f)], ['Uptime', a.online ? dur(f.uptime_sec) : a.maint ? html`<span class="c-blue">not connected (maintenance)</span>` : html`<span class="flash-off">offline</span>`], ['CPUs', f.cpus], ['Memory (assigned)', bytes(f.mem_total)],
       ['OS support', a.os_support ? osSupportText(a.os_support, f.os_id) : '—'],
-      ['Failed services', !h || h.failed_count < 0 ? '—' : h.failed_count === 0 ? 'none'
-        : html`<span class="badge sec xs">${h.failed_count} failed</span> ${(h.failed || []).join(', ')}${h.failed_count > (h.failed || []).length ? ', …' : ''}`],
+      ['Failed services', (() => {
+        const fu = failedUnits(a);
+        if (!fu.known) return '—';
+        const ig = fu.ignored.length ? html` <span class="dim small">${fu.ignored.length} ignored</span>` : '';
+        return fu.n > 0 ? html`<span class="badge sec xs">${fu.n} failed</span>${ig}` : html`none${ig}`;
+      })()],
       ['Automatic updates', ({ on: html`<span class="badge info xs">on</span> ${autoTool(f)}`, off: 'off', not_installed: 'not installed' })[h?.auto_updates] || '—'],
       ['Package manager', PKG_MGR[upd()?.backend] || '—'],
       ['Last upgrade', h?.last_upgrade ? `${fmtDate(h.last_upgrade.time)} (${ago(h.last_upgrade.time)}, ${h.last_upgrade.packages} package${h.last_upgrade.packages === 1 ? '' : 's'}) · by ${upgradedBy(h.last_upgrade.by)}` : h && upd()?.backend === 'apt' ? 'none recorded' : '—'],
     ];
-    return html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>${networkPanel(f)}${(() => { const ch = checkHistory(a.checks, st.hr, false); return html`${ch}${metricGraphs(a, st.hr, !ch)}`; })()}${agentPanel(a)}${probePanel(a)}`;
+    return html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>${unitsPanel(a)}${networkPanel(f)}${(() => { const ch = checkHistory(a.checks, st.hr, false, a); return html`${ch}${metricGraphs(a, st.hr, !ch)}`; })()}${agentPanel(a)}${probePanel(a)}`;
+  }
+  // Failed systemd services: each with Details (status and log on request)
+  // and, for admins, Ignore / Watch again. Ignored ones do not make the
+  // device a Problem; they stay ignored until Watch again.
+  function unitsPanel(a) {
+    const fu = failedUnits(a);
+    if (!fu.known || (!fu.active.length && !fu.ignored.length && !fu.quiet.length)) return '';
+    const more = fu.n - fu.active.length;
+    const row = (u, state) => html`<tr class="${state === 'failed' ? '' : 'dimrow'}">
+      <td class="mono small">${u}</td>
+      <td>${state === 'failed' ? html`<span class="badge sec xs">failed</span>` : state === 'ignored' ? html`<span class="badge mute xs">failed · ignored</span>` : html`<span class="badge mute xs">ignored · not failing now</span>`}</td>
+      <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
+        ${state !== 'quiet' ? html`<button class="btn sm" data-act="unit-details" data-u="${u}">Details</button>` : ''}
+        ${ifChange(state === 'failed' ? html`<button class="btn ghost sm" data-act="unit-ignore" data-u="${u}" title="Stop counting it: the device is no longer a Problem because of it">Ignore</button>`
+          : html`<button class="btn ghost sm" data-act="unit-watch" data-u="${u}" title="Count it again when it fails">Watch again</button>`)}</div></td></tr>`;
+    return html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Failed services</h2><span class="spacer"></span>
+      <span class="dim small">${fu.n > 0 ? `${fu.n} failed` : 'none failing'}${fu.ignored.length + fu.quiet.length ? ` · ${fu.ignored.length + fu.quiet.length} ignored` : ''}</span></div>
+      <table class="tbl"><tbody>${fu.active.map((u) => row(u, 'failed'))}${fu.ignored.map((u) => row(u, 'ignored'))}${fu.quiet.map((u) => row(u, 'quiet'))}</tbody></table>
+      ${more > 0 ? html`<div class="dim small" style="margin-top:6px">and ${more} more not listed by the agent.</div>` : ''}</div>`;
+  }
+  // The Details popup of a failed service: its status and last log lines,
+  // fetched from the device only when an admin asks; nothing is kept.
+  function unitModal(u) {
+    const a = st.data.agent, ign = (a.ignored_units || []).includes(u);
+    openModal(html`<h3>${u}</h3>
+      <div class="muted small">A failed systemd service on <b>${a.name}</b>${ign ? ' (ignored: it does not make the device a Problem)' : ''}. Coremon gets only its name with the regular reports.
+        ${canChange() ? html`Fetch the status and the last 75 log lines since the last boot from the device: the agent sends them once, for this window only; Coremon does not keep them.` : 'Administrators can fetch its status and log lines from the device.'}</div>
+      <div id="ul-out" style="margin-top:12px"></div>
+      <div class="actions"><button type="button" class="btn ghost" data-act="close">Close</button>${ifChange(html`<button type="button" class="btn primary" data-act="fetch" ${a.online ? '' : raw('disabled title="The agent is not connected"')}>${icon('refresh')} Fetch log from device</button>`)}</div>`, {
+      wide: true,
+      acts: {
+        close: () => closeModal(),
+        fetch: async (t) => {
+          t.disabled = true;
+          setHTML($('#ul-out'), html`<div class="row muted small"><span class="spin"></span> Asking ${a.name}…</div>`);
+          try {
+            const r = await POST(`agents/${id}/units/log`, { unit: u });
+            setHTML($('#ul-out'), html`<div class="dim small" style="margin-bottom:6px">Fetched ${fmtDate(r.at, true)} · last ${r.lines} lines since the last boot</div>
+              <div class="k small" style="margin:8px 0 4px"><b>Status</b></div><pre class="unitlog">${r.status || '(none)'}</pre>
+              <div class="k small" style="margin:12px 0 4px"><b>Log</b></div><pre class="unitlog">${r.log || '(none)'}</pre>`);
+          } catch (e) {
+            setHTML($('#ul-out'), html`<div class="notice red small" style="margin:0">${e.message}</div>`);
+          } finally { t.disabled = false; }
+        },
+      },
+    });
   }
   // Network: the main card, every address and how it was set, gateway and DNS.
   function networkPanel(f) {
@@ -2422,7 +2483,16 @@ function AgentPage([id, tab]) {
     acts: {
       ...serviceActs(st, id, render),
       ...histActs(st.hr),
-      remove: () => agentRemove(a(), toList),
+      'unit-details': (t) => unitModal(t.dataset.u),
+      'unit-ignore': async (t) => {
+        const r = await POST(`agents/${id}/units/ignore`, { unit: t.dataset.u, ignore: true });
+        st.data.agent.ignored_units = r.ignored_units; render(); toast(`${t.dataset.u} is ignored`, 'ok');
+      },
+      'unit-watch': async (t) => {
+        const r = await POST(`agents/${id}/units/ignore`, { unit: t.dataset.u, ignore: false });
+        st.data.agent.ignored_units = r.ignored_units; render(); toast(`${t.dataset.u} is watched again`, 'ok');
+      },
+      remove:() => agentRemove(a(), toList),
       reject: () => agentReject(a(), toList),
       'checks-edit': () => checksModal(a(), (v) => { st.data.agent = v; render(); }),
       tab: (t) => { st.tab = t.dataset.t; render(); },
@@ -3171,10 +3241,11 @@ function VirtualPage([id]) {
 
 // The Ping and Services history of a device's System tab, with the range
 // picker above them; before the first answer, the last 24 hours from the
-// device's own data. L: its checks. An agentless device always shows both
+// device's own data. OS support shows its support timeline instead (dev:
+// the agent device, for its support dates). L: its checks. An agentless device always shows both
 // panels; an agent device only the ping (while pinged, or pinged in the
 // shown period) and its services, when it has any.
-function checkHistory(L, h, agentless) {
+function checkHistory(L, h, agentless, dev) {
   if (!L) return '';
   const P = L.ping_info, on = L.ping, svcs = L.services || [];
   const H = h.data, bw = H ? H.bar : lastDay(900), gw = H ? H.graph : lastDay(300);
@@ -3193,8 +3264,9 @@ function checkHistory(L, h, agentless) {
       ${svcs.length ? html`<div class="svcsum">${svcs.map((s) => html`
         <div class="svcsum-row ${s.paused ? 'paused' : ''}"><div class="svcsum-name">${svcState(s)} <b>${s.name}</b> <span class="dim small mono">${svcProto(s)}</span>${s.reverse ? html` <span class="badge info xs" title="Reverse mode: reachable counts as down">reverse</span>` : ''}
           ${s.last_error && !s.paused && !(s.up && !s.fails) ? html`<span class="svcsum-why c-red" title="${s.last_error}">${s.failed ? `${stepLabel(s.failed)}: ` : ''}${s.last_error}</span>` : ''}</div>
+          ${s.method === 'os_support' ? html`<div class="svcsum-bar">${supportLine(dev?.os_support, s, dev?.enrolled_at)}</div><div class="svcsum-pct"></div></div>` : html`
           <div class="svcsum-bar">${uptimeBar(svcH(s).hist, { word: word(s), compact: true, zoom: true }, bw)}</div>
-          <div class="svcsum-pct dim small">${svcH(s).uptime >= 0 ? `${pctText(svcH(s).uptime)} ${word(s) === 'reading' ? 'ok' : 'up'}` : H ? `no ${word(s)}s in this period` : `no ${word(s)}s yet`}</div></div>`)}</div>`
+          <div class="svcsum-pct dim small">${svcH(s).uptime >= 0 ? `${pctText(svcH(s).uptime)} ${word(s) === 'reading' ? 'ok' : 'up'}` : H ? `no ${word(s)}s in this period` : `no ${word(s)}s yet`}</div></div>`}`)}</div>`
         : html`<div class="dim small">No services</div>`}</div>`;
   return html`${histTools(h)}${showPing ? ping : ''}${agentless || svcs.length ? services : ''}`;
 }
@@ -3329,14 +3401,37 @@ function servicesTable(st, L) {
 }
 // OS support: decided by the master from the support dates; on every agent
 // device, it can be paused (muted) but not deleted.
+// OS support as a timeline instead of a 24-hour bar: from the release date
+// (or, when unknown, the day Coremon first saw the device) to the end of
+// support, the time passed filled, today marked, and the last days before
+// the service goes down ("down N days before") shaded amber. o: the
+// device's support dates (os_support), s: the service.
+function supportLine(o, s, since) {
+  if (!o) return html`<span class="dim small">no support dates known</span>`;
+  if (!o.end) return html`<span class="small c-green">Supported, no end date announced</span>`;
+  const dayT = (d) => Date.parse(`${d}T00:00:00Z`) / 1000, dmy = (d) => d.split('-').reverse().join('-');
+  const end = dayT(o.end) + 86400, t = now(), start = Math.min(o.released ? dayT(o.released) : since || t, end - 86400);
+  const span = end - start, pos = Math.min(1, Math.max(0, (t - start) / span));
+  const left = Math.floor((end - t) / 86400), ended = t >= end, inWarn = !ended && s.days > 0 && left < s.days;
+  const warn = s.days > 0 ? Math.min(1, (s.days * 86400) / span) : 0;
+  const cls = ended ? 'bad' : inWarn ? 'warn' : 'ok';
+  const tip = [o.released ? `Released ${dmy(o.released)}` : since ? `First seen ${fmtDate(since).split(' ')[0]} (release date unknown)` : '',
+    o.maint_until ? `Full support until ${dmy(o.until)}, maintenance until ${dmy(o.maint_until)}` : o.lts_until ? `Security support until ${dmy(o.until)}, LTS until ${dmy(o.lts_until)}` : `Supported until ${dmy(o.end)}`,
+    o.esm_until ? `Paid extended support (ESM) until ${dmy(o.esm_until)}` : '',
+    s.days > 0 ? `Down ${s.days} days before the end (amber part)` : 'Down once support has ended'].filter(Boolean).join('\n');
+  const ago = Math.floor((t - end) / 86400) + 1;
+  return html`<div class="supl ${cls}" title="${tip}"><div class="supl-bar"><span class="supl-past" style="width:${pos * 100}%"></span>${warn ? html`<span class="supl-warn" style="width:${warn * 100}%"></span>` : ''}<i style="left:${pos * 100}%"></i></div>
+    <div class="supl-txt small"><span class="${ended ? 'c-red' : inWarn ? 'c-amber' : 'c-green'}">${ended ? `ended ${dmy(o.end)} (${ago} day${ago === 1 ? '' : 's'} ago)` : `${left} day${left === 1 ? '' : 's'} left`}</span><span class="dim">${ended ? '' : `ends ${dmy(o.end)}`}</span></div></div>`;
+}
 function osSupportRow(st, s) {
+  const a = st.data?.agent;
   return html`<tr class="${s.paused ? 'dimrow' : ''}">
     <td class="nowrap">${s.checked || s.paused ? svcState(s) : html`<span class="badge mute xs" title="${s.banner || ''}">unknown</span>`}${s.checked && !s.paused ? html`<div class="dim small">${dur(now() - s.since)}</div>` : ''}</td>
     <td class="nowrap"><b>${s.name}</b><div class="dim small mono">OS SUPPORT</div></td>
     <td class="small banner">${s.banner ? html`<span title="${s.banner}">${s.banner}</span>` : html`<span class="dim">—</span>`}</td>
     <td class="small nowrap"><span class="dim">—</span></td>
     <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting</span>`}${s.last_error && !s.paused && !s.up ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}</td>
-    <td style="min-width:150px">${uptimeBar(s.hist, { word: 'check', compact: true })}<div class="dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} supported` : 'no checks yet'}</div></td>
+    <td style="min-width:150px">${supportLine(a?.os_support, s, a?.enrolled_at)}</td>
     <td class="dim small nowrap" title="Decided by the master from the OS support dates (Settings → Updates)">every 24 h<br>${s.days ? `down ${s.days} days before the end` : 'down once support ended'}</td>
     <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
       <button class="btn ghost sm iconbtn" data-act="svc-check" data-sid="${s.id}" title="Check now" ${st.checking.has(s.id) || s.paused ? 'disabled' : ''}>${st.checking.has(s.id) ? html`<span class="spin"></span>` : icon('refresh')}</button>
@@ -4546,7 +4641,7 @@ function SettingsGeneral() {
     const p = await GET('checkhistory?days=' + days).catch(() => null);
     if (!p || +f.chist.value !== days) return;
     const day = (t) => fmtDate(t).split(' ')[0];
-    const stored = p.stored ? html`Stored now: ${p.stored} full day${p.stored === 1 ? '' : 's'} (${bytes(p.bytes)}) since ${day(p.oldest)}, plus the last two days in memory.` : 'Stored now: the last two days, in memory; full days are written to disk after that.';
+    const stored = p.stored ? html`Oldest information in a history file: <b>${day(p.oldest)}</b> (${p.stored} day${p.stored === 1 ? '' : 's'}, ${bytes(p.bytes)}).` : '';
     const what = p.remove ? html`removes <b>${p.remove}</b> day${p.remove === 1 ? '' : 's'} of history from before ${day(p.cutoff)}` : 'removes nothing';
     setHTML(info, days !== st.savedCh
       ? html`<div class="notice" style="margin:0">After saving, the first cleanup with ${days} days runs at <b>${fmtDate(p.at)}</b> and ${what}.</div>`
@@ -4660,7 +4755,7 @@ function SettingsGeneral() {
         ${block('history', 'History & display', 'What is kept, and what is shown in addition', html`
             <label class="field">Keep audit log and job history<span class="range"><input type="range" name="ret" min="${L.retention_min}" max="${L.retention_max}" step="1" value="${s.retention_days}"><b id="ret-val"></b></span></label>
             <div class="dim small" id="ret-info"></div>
-            <label class="field">Keep check history (ping and services)<span class="range"><input type="range" name="chist" min="${L.check_history_min}" max="${L.check_history_max}" step="1" value="${s.check_history_days}"><b id="chist-val"></b></span></label>
+            <label class="field">Keep services history<span class="range"><input type="range" name="chist" min="${L.check_history_min}" max="${L.check_history_max}" step="1" value="${s.check_history_days}"><b id="chist-val"></b></span></label>
             <div class="dim small">The up/down history, round-trip times and disk, memory and load readings shown on the device pages, in full detail. ${L.check_history_min}–${L.check_history_max} days, default 7. Not part of backups.</div>
             <div class="dim small" id="chist-info"></div>
             <label class="checkrow"><input type="checkbox" name="proberesults" ${s.probe_results_shown ? 'checked' : ''}> Show received probe results on Remote Probes</label>

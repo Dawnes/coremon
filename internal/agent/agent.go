@@ -277,7 +277,7 @@ func immediate(t string) bool {
 
 // slowImmediate: answered right away, but in its own goroutine since it may
 // take seconds (reading Proxmox).
-func slowImmediate(t string) bool { return t == proto.CmdGuests }
+func slowImmediate(t string) bool { return t == proto.CmdGuests || t == proto.CmdUnitLog }
 
 func (a *Agent) claim(id string) bool {
 	a.mu.Lock()
@@ -416,6 +416,16 @@ func (a *Agent) execute(ctx context.Context, c proto.Command) {
 		data, _ = json.Marshal(r)
 		a.gs.sent(r, time.Now())
 		logf("%d container(s) and VM(s) on node %s", len(r.Guests), r.Node)
+	case proto.CmdUnitLog:
+		// Allowed in report-only mode too: it only reads. The lines go into
+		// the result only, not into the job output.
+		var p proto.UnitLogParams
+		var l *proto.UnitLog
+		if err = json.Unmarshal(c.Params, &p); err == nil {
+			if l, err = unitLog(p.Unit); err == nil {
+				data, _ = json.Marshal(l)
+			}
+		}
 	case proto.CmdProbeClear:
 		a.pr.clear()
 		data, _ = json.Marshal(proto.ProbeAck{})
