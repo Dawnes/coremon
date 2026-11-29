@@ -1,6 +1,6 @@
 // The backdrop of the sign-in screens: a turning wireframe globe in phosphor
 // green with the continents (Natural Earth coastlines, public domain, in
-// coast.txt), a few decorative blips, corner read-outs, a faint grid with
+// coast.txt), a few decorative blips over cities, corner read-outs, a faint grid with
 // edge ticks and scanlines. Nothing on it is real data. It stops by itself
 // once its canvas leaves the page, and stands still with "reduce motion".
 
@@ -42,18 +42,27 @@ function graticule() {
   return { mer, par };
 }
 
+// Where blips show up: 40 cities, all on land (no Antarctica or Greenland).
+const SPOTS = [
+  [4.9, 52.37], [-74.0, 40.71], [-0.13, 51.51], [2.35, 48.86], [13.4, 52.52], [-3.7, 40.42], [12.5, 41.9], [18.07, 59.33],
+  [37.62, 55.75], [28.98, 41.01], [31.24, 30.04], [3.38, 6.52], [36.82, -1.29], [28.05, -26.2], [15.27, -4.32], [55.27, 25.2],
+  [72.88, 19.08], [77.2, 28.61], [100.5, 13.75], [103.82, 1.35], [106.85, -6.2], [116.4, 39.9], [121.47, 31.23], [139.69, 35.69],
+  [126.98, 37.57], [120.98, 14.6], [151.21, -33.87], [115.86, -31.95], [174.76, -36.85], [-118.24, 34.05], [-122.42, 37.77], [-87.63, 41.88],
+  [-79.38, 43.65], [-99.13, 19.43], [-74.07, 4.71], [-77.04, -12.05], [-46.63, -23.55], [-58.38, -34.6], [-70.67, -33.45], [-149.9, 61.22],
+];
+
 // The backdrop: grid, ticks, scanlines and the corner read-outs (HTML).
 export function backdrop() {
   return `<div class="radarbg" aria-hidden="true">
-    <div class="rb-corner tl"><b>COREMON</b><br>SCAN 360&deg;<br><span data-rb="trk">TRK 00</span></div>
-    <div class="rb-corner tr"><span data-rb="utc">UTC --:--:--</span><br><span data-rb="date"></span></div>
-    <div class="rb-corner bl"><span data-rb="lon">LON ---.-&deg;</span><br><span data-rb="lat">LAT --.-&deg;</span></div>
-    <div class="rb-corner br">SYS READY<br>LINK SECURE</div>
+    <div class="rb-corner tr"><span data-rb="utc">UTC --:--:--</span><br><span data-rb="local">LOCAL TIME --:--:--</span><br><span data-rb="date"></span></div>
+    <div class="rb-corner bl">SYSTEM ONLINE</div>
+    <div class="rb-corner br">LINK SECURE</div>
   </div>`;
 }
 
-// globe starts drawing on the canvas, and the read-outs in root.
-export async function globe(canvas, root) {
+// globe starts drawing on the canvas, and the read-outs in root. offset:
+// the master's time zone as seconds east of UTC, for LOCAL TIME.
+export async function globe(canvas, root, offset = 0) {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const lines = await loadCoast();
   const { mer, par } = graticule();
@@ -72,9 +81,17 @@ export async function globe(canvas, root) {
     }
   }
 
-  // A new blip at a random spot on (or just turning into) the near side.
+  // A new blip at a city on (or just turning onto) the near side; the globe
+  // turns west to east, so spots west of the centre come into view.
   function spawn(lon0, now) {
-    blips.push({ lon: lon0 + (Math.random() * 120 - 70), lat: Math.random() * 120 - 60, born: now, life: 6 + Math.random() * 4 });
+    const free = SPOTS.filter(([lon, lat]) => {
+      const d = ((lon - lon0 + 540) % 360) - 180;
+      return d > -110 && d < 40 && !blips.some((b) => b.lon === lon && b.lat === lat);
+    });
+    if (!free.length) return false;
+    const [lon, lat] = free[Math.floor(Math.random() * free.length)];
+    blips.push({ lon, lat, born: now, life: 6 + Math.random() * 4 });
+    return true;
   }
 
   function draw(now) {
@@ -139,13 +156,11 @@ export async function globe(canvas, root) {
     // Blips: fade in, turn with the globe, pulse, fade out.
     if (!still || !blips.length) {
       for (let i = blips.length - 1; i >= 0; i--) if (sec - blips[i].born > blips[i].life) blips.splice(i, 1);
-      while (blips.length < 3 || (blips.length < 5 && Math.random() < 0.005)) spawn(still ? lon0 : lon0, sec);
+      while (blips.length < 3 || (blips.length < 5 && Math.random() < 0.005)) if (!spawn(lon0, sec)) break;
     }
-    let shown = 0;
     for (const b of blips) {
       const p = proj(b.lon, b.lat);
       if (p[2] < 0.05) continue;
-      shown++;
       const age = sec - b.born, env = still ? 1 : Math.min(1, age / 0.8, (b.life - age) / 1.2);
       const ph = still ? 0.3 : (age % 1.4) / 1.4;
       ctx.shadowColor = `rgba(${GREEN}, 0.9)`;
@@ -163,14 +178,12 @@ export async function globe(canvas, root) {
     }
 
     // The read-outs.
-    const d = new Date();
+    const d = new Date(), l = new Date(d.getTime() + offset * 1000);
     const two = (n) => String(n).padStart(2, '0');
-    set('utc', `UTC ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())}`);
-    set('date', `${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`);
-    const lon = ((lon0 + 540) % 360) - 180;
-    set('lon', `LON ${Math.abs(lon).toFixed(1).padStart(5, '0')}°${lon < 0 ? 'W' : 'E'}`);
-    set('lat', `LAT ${TILT.toFixed(1)}°N`);
-    set('trk', `TRK ${two(shown)}`);
+    const hms = (x) => `${two(x.getUTCHours())}:${two(x.getUTCMinutes())}:${two(x.getUTCSeconds())}`;
+    set('utc', `UTC ${hms(d)}`);
+    set('local', `LOCAL TIME ${hms(l)}`);
+    set('date', `${l.getUTCFullYear()}-${two(l.getUTCMonth() + 1)}-${two(l.getUTCDate())}`);
   }
 
   function frame(now) {

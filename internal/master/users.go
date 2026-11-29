@@ -107,6 +107,10 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	_, statErr := os.Stat(s.initialPwPath())
 	s.st.mu.Lock()
 	out["initial_setup"] = statErr == nil && s.st.userByID(s.st.st.InitialUser) != nil
+	// For the "LOCAL TIME" clock on the sign-in page: only the current offset
+	// from UTC in seconds, not the name of the time zone.
+	_, off := time.Now().In(s.zone()).Zone()
+	out["utc_offset"] = off
 	s.st.mu.Unlock()
 	if c, err := r.Cookie(cookieName); err == nil {
 		if uid := s.sess.userOf(c.Value); uid != "" {

@@ -1,6 +1,7 @@
 package master
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -38,6 +39,11 @@ func TestTimeZone(t *testing.T) {
 	defer srv.Close()
 	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
 	c := newUIClient(t, srv.URL)
+	// Before sign-in: only the offset from UTC, for the sign-in page clock.
+	_, off := time.Now().In(s.zoneNow()).Zone()
+	if _, body := c.do("GET", "/api/ui/session", ""); strings.Contains(body, "time_zone") || !strings.Contains(body, fmt.Sprintf(`"utc_offset":%d`, off)) {
+		t.Errorf("session before sign-in: %s", body)
+	}
 	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
 	if _, body := c.do("GET", "/api/ui/session", ""); !strings.Contains(body, `"time_zone":"Europe/Amsterdam"`) {
 		t.Errorf("session: %s", body)

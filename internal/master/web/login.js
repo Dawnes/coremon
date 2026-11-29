@@ -40,7 +40,7 @@ function showForm(s) {
       </form>
       ${s.initial_setup ? '<div class="hint">First start? Sign in as <code>admin</code>; the initial password is in <code>/var/lib/coremon-master/initial-password.txt</code> on the master.</div>' : ''}
     </div><div class="globewrap"><canvas class="globe" aria-hidden="true"></canvas></div></div>`;
-  globe($('.login canvas.globe'), $('.login'));
+  globe($('.login canvas.globe'), $('.login'), s.utc_offset || 0);
   const form = $('#login-form');
   form.addEventListener('submit', async (e) => {
     e.preventDefault();

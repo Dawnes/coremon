@@ -713,7 +713,7 @@ function showMustChange() {
     const el = $('#app .login');
     if (!el) return;
     el.insertAdjacentHTML('afterbegin', R.backdrop());
-    R.globe(el.querySelector('canvas.globe'), el);
+    R.globe(el.querySelector('canvas.globe'), el, session.utc_offset || 0);
   }).catch(() => {});
   view = {
     acts: {
