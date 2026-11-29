@@ -50,6 +50,9 @@ type masterUpd struct {
 	cancel context.CancelFunc
 }
 
+// installPause: the wait before the install is handed to the root service.
+var installPause = 1500 * time.Millisecond
+
 type masterUpdState struct {
 	mu  sync.Mutex
 	job *masterUpd
@@ -206,6 +209,9 @@ func (s *Server) runMasterUpdate(ctx context.Context, o masterOffer, who, ip str
 	j.Steps[1] = updStep{State: "done", Detail: "signature valid, SHA-256 " + got[:12] + "…"}
 	j.Step, j.Steps[2] = 2, updStep{State: "running"}
 	s.mupd.mu.Unlock()
+	// Download and verify often take less than a second: give the dialog a
+	// moment to show them before the master goes away for the restart.
+	time.Sleep(installPause)
 
 	p := updateRequestPath(s.cfg.DataDir)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {

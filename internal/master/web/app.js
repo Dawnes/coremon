@@ -3857,14 +3857,28 @@ function masterUpdateDialog(m) {
   }
   const draw = () => { if (modal === dlg) dlg.el.querySelector('.modal').innerHTML = r(body()); };
   const stop = () => { clearTimeout(ui.timer); ui.timer = null; };
+  // The dialog reads the status itself: when the master has restarted, the
+  // session is gone (401), which must not send the page to the sign-in page.
+  async function status() {
+    const res = await fetch('/api/ui/master/update', { headers: { 'X-Coremon': '1' }, cache: 'no-store' });
+    if (res.status === 401) return { gone: true };
+    if (!res.ok) throw new Error(res.statusText);
+    return res.json();
+  }
+  const installing = () => { ui.phase = 'installing'; draw(); waitBack(); };
   async function poll() {
     try {
-      ui.j = await GET('master/update');
-      if (ui.j.end === 'installing') { ui.phase = 'installing'; pauseRefresh = true; draw(); return waitBack(); }
-      if (ui.j.end) { ui.phase = 'end'; draw(); return; }
+      const j = await status();
+      if (j.gone) { ui.phase = 'back'; draw(); return; } // already restarted
+      ui.j = j;
+      if (j.end === 'installing') return installing();
+      if (j.end) { ui.phase = 'end'; pauseRefresh = false; draw(); return; }
       draw();
-    } catch (e) { /* keep trying */ }
-    ui.timer = setTimeout(poll, 400);
+    } catch (e) {
+      // No answer once the install was handed over: the master is restarting.
+      if (ui.j?.step === 2) return installing();
+    }
+    ui.timer = setTimeout(poll, 300);
   }
   // After the restart the master answers again; sessions do not survive it.
   async function waitBack() {
@@ -3881,11 +3895,13 @@ function masterUpdateDialog(m) {
     acts: {
       no: () => closeModal(),
       start: async () => {
-        ui.phase = 'running';
-        try { ui.j = await POST('master/update'); } catch (e) { ui.phase = 'ready'; draw(); throw e; }
+        // The page itself stops refreshing: after the restart its requests
+        // would find no session and jump to the sign-in page.
+        ui.phase = 'running'; pauseRefresh = true;
+        try { ui.j = await POST('master/update'); } catch (e) { ui.phase = 'ready'; pauseRefresh = false; draw(); throw e; }
         draw(); poll();
       },
-      stop: async () => { stop(); ui.j = await POST('master/update/cancel'); ui.phase = 'end'; draw(); },
+      stop: async () => { stop(); ui.j = await POST('master/update/cancel'); ui.phase = 'end'; pauseRefresh = false; draw(); },
       reload: () => location.reload(),
     },
     // Leaving the dialog while downloading or verifying stops the update.
