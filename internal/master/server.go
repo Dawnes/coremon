@@ -215,7 +215,7 @@ func New(cfg Config) (*Server, error) {
 	if pubPath == "" {
 		pubPath = "/etc/coremon-master/signing.pub"
 	}
-	s.repo = &repo{dir: cfg.ReleaseDir}
+	s.repo = &repo{dir: cfg.ReleaseDir, testDir: filepath.Join(cfg.DataDir, "testbuilds")}
 	if b, err := os.ReadFile(pubPath); err == nil {
 		pub, err := sign.ParsePublic(string(b))
 		if err != nil {

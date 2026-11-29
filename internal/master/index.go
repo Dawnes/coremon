@@ -293,12 +293,10 @@ func (s *Server) pruneMaster(keep string) {
 }
 
 func (s *Server) releasesView() map[string]any {
-	ml, size := "", int64(0)
-	s.idx.mu.Lock()
-	if o := s.idx.offer; o != nil {
-		ml, size = o.Version, o.Asset.Size
+	ml, size, test := "", int64(0), false
+	if o := s.currentOffer(); o != nil {
+		ml, size, test = o.Version, o.Asset.Size, o.Path != ""
 	}
-	s.idx.mu.Unlock()
 	s.st.mu.Lock()
 	min := s.minAgent()
 	s.st.mu.Unlock()
@@ -310,6 +308,7 @@ func (s *Server) releasesView() map[string]any {
 			"version": s.cfg.Version,
 			"latest":  ml,
 			"size":    size,
+			"test":    test, // the offered version is a test build
 			"update":  ml != "" && versionLess(s.cfg.Version, ml),
 		},
 		"master_update": s.mupd.view(),
@@ -317,6 +316,7 @@ func (s *Server) releasesView() map[string]any {
 }
 
 func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
+	s.repo.rescanTests()
 	writeJSON(w, s.releasesView())
 }
 

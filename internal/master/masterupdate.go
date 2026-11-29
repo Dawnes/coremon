@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,21 @@ type masterOffer struct {
 	Version string
 	Plat    string
 	Asset   release.Asset
+	Path    string // a test build: the file on this system (nothing to download)
+}
+
+// currentOffer: the newer master for this system, from the version index or
+// a test build, whichever is newer; nil when there is none.
+func (s *Server) currentOffer() *masterOffer {
+	s.idx.mu.Lock()
+	o := s.idx.offer
+	s.idx.mu.Unlock()
+	plat := runtime.GOOS + "-" + runtime.GOARCH
+	if e := s.repo.testMaster(plat); e != nil && versionLess(s.cfg.Version, e.Version) && (o == nil || versionLess(o.Version, e.Version)) {
+		return &masterOffer{Version: e.Version, Plat: plat, Path: e.Path,
+			Asset: release.Asset{SHA256: e.SHA256, Signature: e.Signature, Size: e.Size}}
+	}
+	return o
 }
 
 type updStep struct {
@@ -76,9 +92,8 @@ func (u *masterUpdState) set(f func(j *masterUpd)) {
 
 // handleMasterUpdate: POST /api/ui/master/update starts the three steps.
 func (s *Server) handleMasterUpdate(w http.ResponseWriter, r *http.Request) {
-	s.idx.mu.Lock()
-	offer := s.idx.offer
-	s.idx.mu.Unlock()
+	s.repo.rescanTests()
+	offer := s.currentOffer()
 	if offer == nil || !versionLess(s.cfg.Version, offer.Version) {
 		http.Error(w, "no newer master version for this system in the version index", http.StatusBadRequest)
 		return
@@ -140,30 +155,40 @@ func (s *Server) runMasterUpdate(ctx context.Context, o masterOffer, who, ip str
 		log.Printf("master update to %s failed: %s", o.Version, msg)
 	}
 
-	// 1. Download.
+	// 1. Download (a test build is already on this system: read it).
 	a := o.Asset
-	if !strings.HasPrefix(a.URL, "https://") && s.cfg.IndexURL == "" {
-		fail(0, "the download address is not https")
-		return
-	}
-	body, err := s.download(ctx, a.URL, 256<<20, func(n, total int64) {
-		s.mupd.set(func(j *masterUpd) {
-			j.Got = n
-			if total > 0 {
-				j.Total = total
-			}
+	var body []byte
+	var err error
+	host := "GitHub"
+	if o.Path != "" {
+		host = "the test builds on this system"
+		body, err = os.ReadFile(o.Path)
+		if err == nil {
+			s.mupd.set(func(j *masterUpd) { j.Got, j.Total = int64(len(body)), int64(len(body)) })
+		}
+	} else {
+		if !strings.HasPrefix(a.URL, "https://") && s.cfg.IndexURL == "" {
+			fail(0, "the download address is not https")
+			return
+		}
+		body, err = s.download(ctx, a.URL, 256<<20, func(n, total int64) {
+			s.mupd.set(func(j *masterUpd) {
+				j.Got = n
+				if total > 0 {
+					j.Total = total
+				}
+			})
 		})
-	})
+		if u, err := url.Parse(a.URL); err == nil && !strings.HasSuffix(u.Hostname(), "github.com") && !strings.HasSuffix(u.Hostname(), "githubusercontent.com") {
+			host = u.Hostname()
+		}
+	}
 	if stopped() {
 		return
 	}
 	if err != nil {
 		fail(0, err.Error())
 		return
-	}
-	host := "GitHub"
-	if u, err := url.Parse(a.URL); err == nil && !strings.HasSuffix(u.Hostname(), "github.com") && !strings.HasSuffix(u.Hostname(), "githubusercontent.com") {
-		host = u.Hostname()
 	}
 	s.mupd.set(func(j *masterUpd) {
 		j.Steps[0] = updStep{State: "done", Detail: fmt.Sprintf("%.1f MB from %s", float64(len(body))/1e6, host)}

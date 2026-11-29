@@ -3837,7 +3837,7 @@ const outdatedIn = (list) => list.filter((a) => a.status === 'active' && !a.core
 // to come back after the restart.
 function masterUpdateDialog(m) {
   const STEPS = [
-    ['Download', 'Download the new version from GitHub.'],
+    ['Download', m.test ? 'Take the test build that is already on this system.' : 'Download the new version from GitHub.'],
     ['Verify', 'Check the release signature, so only a genuine Coremon release is installed.'],
     ['Install', 'Install it and restart the master. This page then reconnects.'],
   ];
@@ -3847,8 +3847,8 @@ function masterUpdateDialog(m) {
     : s === 'done' ? icon('check') : s === 'failed' ? html`<b>✗</b>` : s === 'cancelled' ? html`<b>–</b>` : html`${i + 1}`);
   function body() {
     const j = ui.j;
-    return html`<h3>Update the master to ${m.latest}</h3>
-      <div class="muted small" style="margin-top:4px">Now running ${m.version}${m.size ? ` · download ${mb(m.size)} MB` : ''}</div>
+    return html`<h3>Update the master to ${m.latest}${m.test ? html` <span class="badge info">test build</span>` : ''}</h3>
+      <div class="muted small" style="margin-top:4px">Now running ${m.version}${m.size ? ` · ${m.test ? '' : 'download '}${mb(m.size)} MB` : ''}</div>
       <ol class="updsteps">${STEPS.map(([title, desc], i) => {
         let s = j ? j.steps[i].state : 'waiting', detail = j?.steps[i].detail || desc;
         if (i === 2 && ui.phase === 'back') { s = 'done'; detail = 'The master restarted. Sign in again to continue.'; }
@@ -3937,13 +3937,13 @@ function SettingsUpdates() {
     </div>`);
     setHTML($('#r-master'), html`<div class="panel panel-pad"><h2>Master (this website)</h2>
       <div class="row"><span class="muted">Installed</span><span class="ver">${m.version}</span>
-        ${m.update ? html`<span class="badge upd">${m.latest} available</span>${ifChange(html`<button class="btn primary sm" data-act="master-update">${icon('up')} Update master to ${m.latest}</button>`)}` : html`<span class="badge ok">${icon('check')} latest</span>`}</div>
+        ${m.update ? html`<span class="badge upd">${m.latest} available</span>${m.test ? html`<span class="badge info" title="Built and signed for testing; not published on GitHub">test build</span>` : ''}${ifChange(html`<button class="btn primary sm" data-act="master-update">${icon('up')} Update master to ${m.latest}</button>`)}` : html`<span class="badge ok">${icon('check')} latest</span>`}</div>
       ${releasedLabel() ? html`<div class="row" style="margin-top:8px"><span class="muted">Released</span><span>${releasedLabel().replace('Released: ', '')}</span></div>` : ''}</div>`);
     const onVer = (v) => agents.filter((a) => a.core_version === v).length;
     setHTML($('#r-agents'), html`<div class="panel panel-pad"><h2>Agent versions <span class="muted small">— last ${repo.core.length || 0} kept on the master</span></h2>
       ${repo.core.length ? html`<table class="tbl"><thead><tr><th>Version</th><th>Published</th><th>Platforms</th><th>Devices</th></tr></thead>
-        <tbody>${repo.core.map((v, i) => html`<tr><td><span class="verpill ${i === 0 ? 'ok' : 'old'}">${v.version}</span> ${i === 0 ? html`<span class="badge ok">latest</span>` : ''}</td>
-          <td class="muted">${fmtDate(published.get(v.version))}</td><td>${v.platforms.map((p) => html`<span class="tag mono">${p}</span> `)}</td><td class="muted">${onVer(v.version)}</td></tr>`)}</tbody></table>`
+        <tbody>${repo.core.map((v, i) => html`<tr><td><span class="verpill ${i === 0 ? 'ok' : 'old'}">${v.version}</span> ${i === 0 ? html`<span class="badge ok">latest</span>` : ''}${v.test ? html` <span class="badge info" title="Built and signed for testing; not published on GitHub">test build</span>` : ''}</td>
+          <td class="muted">${v.test ? '—' : fmtDate(published.get(v.version))}</td><td>${v.platforms.map((p) => html`<span class="tag mono">${p}</span> `)}</td><td class="muted">${onVer(v.version)}</td></tr>`)}</tbody></table>`
         : html`<div class="muted">No agent versions downloaded yet.</div>`}</div>`);
     const groups = d.groups || [];
     const known = new Set(groups.map((g) => g.id));

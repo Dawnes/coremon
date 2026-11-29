@@ -217,6 +217,13 @@ three steps you can follow on screen once you click Start: download from
 GitHub, verify the release signature, and install (the master restarts; sign
 in again afterwards). Agents are updated per device or per group.
 
+**Test builds**: signed versions placed by hand in
+`/var/lib/coremon-master/testbuilds/<core|master>/<version>/<os>-<arch>/`
+(binary plus `.sig`, signed with the same release key) are offered there too,
+marked "test build". The signature is checked as for any release, they are
+never removed by the version index, and a master test build is installed
+without a download.
+
 ## Forgot a password?
 
 As root on the master:
