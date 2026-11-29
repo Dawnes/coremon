@@ -1,8 +1,8 @@
 package master
 
 // checks.dat: the results of the ping and service checks of agentless and
-// agent devices (latest result and the
-// 24-hour history of the ping and every service). They change with every
+// agent devices (latest result and the history of the last days of the ping
+// and every service; older days are in the day files, historyfile.go). They change with every
 // check, so they live apart from state.dat, which then only changes when
 // the configuration or an agent's data does. Written once a minute and at
 // shutdown; if the file is lost or damaged only check results are lost.
@@ -158,6 +158,7 @@ func (s *Server) checksLoop(stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-t.C:
+			s.archiveHistory(time.Now())
 			s.saveChecks()
 		}
 	}

@@ -398,6 +398,15 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 .upbar span.unr, .lg.unr { background: rgba(129, 140, 248, 0.8); }
 .upbar span:hover { filter: brightness(1.4); }
 .upbar.mini { height: 16px; gap: 1px; }
+.upbar.dense { gap: 1px; }
+.upbar.dense span { border-radius: 1px; min-width: 1px; }
+/* History that zooms: drag to select, click to zoom in, right-click to zoom out. */
+[data-zf] { position: relative; cursor: zoom-in; user-select: none; -webkit-user-select: none; }
+.zsel { position: absolute; top: 0; bottom: 0; background: rgba(34, 211, 238, 0.14); border: 1px solid rgba(34, 211, 238, 0.6); border-radius: 3px; pointer-events: none; z-index: 2; }
+.upx { position: relative; height: 18px; margin-top: 4px; font-size: 11px; color: var(--dim); }
+.upx span { position: absolute; top: 2px; transform: translateX(-50%); white-space: nowrap; }
+.histtools { margin-bottom: 16px; }
+.histtools .tabs button.part { color: var(--text); border-color: var(--line-hi); border-style: dashed; }
 .upbar.mini span { min-width: 1px; border-radius: 1px; }
 .checkrow { display: flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer; }
 .checkrow input { width: auto; margin: 0; }
@@ -459,7 +468,7 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 .rttg-x { position: absolute; left: 0; right: 0; top: 100%; height: 20px; font-size: 11px; color: var(--dim); }
 .rttg-x span { position: absolute; top: 5px; transform: translateX(-50%); white-space: nowrap; }
 .rttg-unit { position: absolute; left: 0; top: -18px; font-size: 11px; color: var(--dim); }
-@media (max-width: 700px) { .rttg-x span:nth-child(odd) { display: none; } }
+@media (max-width: 700px) { .rttg-x span:nth-child(odd), .upx span:nth-child(odd) { display: none; } }
 .lg { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; background: rgba(255, 255, 255, 0.06); }
 
 .gsec { margin-bottom: 22px; border-radius: var(--radius); transition: box-shadow .1s; }
@@ -708,7 +717,7 @@ pre.legal { white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; lin
 
 /* Sign-in screens: the box near the top, the globe below it (cut off at the
    bottom edge on short screens), over a radar-like backdrop (radar.js). */
-.login { --phos: 51, 255, 102; position: relative; height: 100vh; height: 100dvh; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding: max(20px, 7vh) 20px 0; }
+.login { --phos: 34, 211, 238; position: relative; height: 100vh; height: 100dvh; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding: max(20px, 7vh) 20px 0; }
 .login > .panel { position: relative; z-index: 1; flex: none; }
 .login .panel { width: min(380px, 100%); padding: 30px 28px; text-align: center; }
 .login .brand { justify-content: center; font-size: 33px; padding: 0 0 6px; gap: 13px; }
@@ -735,6 +744,14 @@ pre.legal { white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; lin
 .radarbg::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.16) 2px 3px); }
 .rb-corner { position: absolute; white-space: nowrap; }
 .rb-corner.tr { top: 22px; right: 24px; text-align: right; }
+/* The contact log: typed lines, the oldest sliding away at the top. */
+.rb-corner.tl { top: 22px; left: 24px; }
+.rb-log { color: rgba(167, 139, 250, 0.85); text-shadow: 0 0 6px rgba(167, 139, 250, 0.5); }
+.rb-line { white-space: pre; max-height: 1.6em; overflow: hidden; transition: opacity .6s ease, max-height .6s ease; }
+.rb-line.out { opacity: 0 !important; max-height: 0; }
+.rb-cur { animation: rb-blink 1s steps(1) infinite; }
+@keyframes rb-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .rb-cur { animation: none; } .rb-line { transition: none; } }
 .rb-corner.bl { bottom: 22px; left: 24px; }
 .rb-corner.br { bottom: 22px; right: 24px; text-align: right; }
 @media (max-width: 700px) { .rb-corner { display: none; } }

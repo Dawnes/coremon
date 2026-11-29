@@ -90,6 +90,7 @@ type Server struct {
 	probeWant     map[string]string // check list version per probe agent; guarded by st.mu
 	probeRecv     []probeDelivery   // recent result deliveries (memory only); guarded by st.mu
 	checksMu      sync.Mutex        // one write of checks.dat at a time
+	histMu        sync.RWMutex      // the day files of the check history (historyfile.go)
 
 	handler http.Handler
 
@@ -209,6 +210,9 @@ func New(cfg Config) (*Server, error) {
 	s.loc.next, s.loc.busy = map[string]time.Time{}, map[string]bool{}
 	s.up.kick = make(chan struct{}, 1)
 	s.loadChecks()
+	// Days that became final while the master was stopped go to their day
+	// files before new results start trimming the oldest slots.
+	s.archiveHistory(time.Now())
 	s.loadNotify()
 
 	pubPath := cfg.SigningKeyPath
@@ -374,6 +378,8 @@ func (s *Server) routes() http.Handler {
 	view("POST /api/ui/account/2fa/disable", s.handle2FADisable)
 	view("GET /api/ui/overview", s.handleOverview)
 	view("GET /api/ui/agents/{id}", s.handleAgentGet)
+	view("GET /api/ui/history/{id}", s.handleHistory)
+	view("GET /api/ui/checkhistory", s.handleCheckHistoryPreview)
 	view("POST /api/ui/agents/{id}/guests", s.handleGuestsRefresh)
 	change("POST /api/ui/agents/{id}/guests/{gid}/monitor", s.handleGuestMonitor)
 	view("POST /api/ui/agents/{id}/ping", s.handlePing)

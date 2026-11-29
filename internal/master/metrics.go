@@ -103,7 +103,7 @@ func addVal(vs []valSlot, v float64, t int64) []valSlot {
 	x.Sum += v
 	x.Min, x.Max = math.Min(x.Min, v), math.Max(x.Max, v)
 	cut := 0
-	for cut < len(vs) && vs[cut].T <= t-histSpan {
+	for cut < len(vs) && vs[cut].T <= t-histKeep {
 		cut++
 	}
 	if cut > 0 {

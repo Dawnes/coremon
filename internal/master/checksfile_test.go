@@ -30,8 +30,12 @@ func TestRTTSlots(t *testing.T) {
 		t.Fatalf("unanswered slot: %+v", p[1])
 	}
 	rs = addRTT(rs, true, 1000, base+histSpan+400)
-	if len(rs) != 1 || rs[0].Min != 1000 {
-		t.Fatalf("older than 24 hours must go: %+v", rs)
+	if len(rs) != 3 {
+		t.Fatalf("memory keeps three days: %+v", rs)
+	}
+	rs = addRTT(rs, true, 1000, base+histKeep+400)
+	if len(rs) != 2 || rs[0].T != base+histSpan+300 {
+		t.Fatalf("older than three days must go: %+v", rs)
 	}
 }
 

@@ -61,7 +61,8 @@ type rttPoint struct {
 
 const rttSlotSec = 300
 
-// addRTT counts one ping in its five minutes and drops what is older than 24 hours.
+// addRTT counts one ping in its five minutes and drops what is older than
+// three days (the day files keep it by then).
 func addRTT(rs []rttSlot, ok bool, us int64, t int64) []rttSlot {
 	slot := t - t%rttSlotSec
 	if n := len(rs); n == 0 || rs[n-1].T != slot {
@@ -81,7 +82,7 @@ func addRTT(rs []rttSlot, ok bool, us int64, t int64) []rttSlot {
 		r.F++
 	}
 	cut := 0
-	for cut < len(rs) && rs[cut].T <= t-histSpan {
+	for cut < len(rs) && rs[cut].T <= t-histKeep {
 		cut++
 	}
 	if cut > 0 {
@@ -587,7 +588,7 @@ func (s *Server) record(d *Checks, rtt time.Duration, err error, now time.Time) 
 }
 
 // addHist counts one result in its quarter of an hour and drops what is
-// older than 24 hours. failed: the sub-probe that failed (services), kept
+// older than three days. failed: the sub-probe that failed (services), kept
 // as the slot's latest failure.
 func addHist(hist []histSlot, ok bool, failed string, t int64) []histSlot {
 	slot := t - t%histSlotSec
@@ -608,7 +609,7 @@ func addHist(hist []histSlot, ok bool, failed string, t int64) []histSlot {
 		hist = append(hist, h)
 	}
 	cut := 0
-	for cut < len(hist) && hist[cut].T <= t-histSpan {
+	for cut < len(hist) && hist[cut].T <= t-histKeep {
 		cut++
 	}
 	if cut > 0 {
@@ -969,6 +970,7 @@ func (s *Server) handleLocalDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delete(s.st.st.Locals, d.ID)
+	s.dropHistory(d.ID)
 	s.dropVia(d.ID)
 	s.st.markDirty()
 	s.markChecks()

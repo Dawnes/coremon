@@ -76,8 +76,9 @@ as **agentless** devices: the master itself pings them and checks their services
   Validity**: the TLS certificate of a web address (name and optional port), on
   the device's address, with a valid chain, valid in time and not expiring within N days (default 10), checked
   once an hour; "Show" lists the full certificate, its chain and every valid
-  name. Each check shows which step failed. With a 24-hour history and a graph of the
-  ping's round-trip time. For a network
+  name. Each check shows which step failed. With an up/down history and a graph of the
+  ping's round-trip time, kept 7 to 90 days in full detail (default 7; see Check
+  history below). For a network
   the master cannot reach, an agent there can do the checks instead ("Checked by").
   The address is an IP address or a name, such as a website or a server known
   only by its name: the system that checks looks the name up before every
@@ -91,9 +92,19 @@ as **agentless** devices: the master itself pings them and checks their services
 * **Disk, memory and load**: optional services of an agent device, measured by
   its own agent every minute: disk space per mount point (% used or GB free),
   memory in use and the 1-minute load per core, each down after a set number of
-  readings in a row past its limit. Each one has a 24-hour graph on the
+  readings in a row past its limit. Each one has a graph on the
   device's System tab, and a D, M or C letter on its dashboard tile and on the
   Devices page (green, red, or grey when unknown).
+* **Check history**: the ping and service history, round-trip times and disk,
+  memory and load readings are kept 7 to 90 days (Settings → General → History
+  & display, default 7), in full detail. A device's System tab has a range
+  picker (24 hours, 7, 30 or 90 days, within the setting) for all its graphs
+  and bars at once: drag across a graph or bar to zoom into that part, click to
+  zoom in, right-click to zoom out, Reset for the whole range. Graphs never get
+  more points than pixels; zooming in shows every five-minute or quarter-hour
+  slot. The last days are kept in checks.dat; each finished day is written once
+  to its own file per device under history/ in the data folder (not part of
+  backups) and removed whole by the hourly cleanup.
 * **Network dependencies**: each device can be **connected via** another device,
   such as a switch or the host of a VM. When that device is down or in
   maintenance, the devices behind it show as unreachable instead of down: the

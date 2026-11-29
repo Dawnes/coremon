@@ -98,7 +98,7 @@ func TestTrustedSignIn(t *testing.T) {
 	for _, c := range []struct{ block, body string }{
 		{"agents", `{"heartbeat_sec":45,"check_interval_hours":12}`},
 		{"lookups", `{"os_info_days":30,"vuln_days":7,"github_repo":"owner/name"}`},
-		{"history", `{"retention_days":5,"probe_results_shown":true}`},
+		{"history", `{"retention_days":5,"check_history_days":30,"probe_results_shown":true}`},
 	} {
 		if code, b := admin.do("POST", "/api/ui/settings/"+c.block, c.body); code != 200 {
 			t.Fatalf("%s: %d %s", c.block, code, b)
@@ -106,7 +106,7 @@ func TestTrustedSignIn(t *testing.T) {
 	}
 	set := s.st.st.Settings
 	if set.TFAMode != tfaUntrusted || len(set.TFATrusted) != 1 || set.UIPort != 8443 || set.HeartbeatSec != 45 || set.CheckIntervalHours != 12 ||
-		set.OSInfoDays != 30 || set.VulnDays != 7 || set.GitHubRepo != "owner/name" || set.RetentionDays != 5 || !set.ProbeResultsShown {
+		set.OSInfoDays != 30 || set.VulnDays != 7 || set.GitHubRepo != "owner/name" || set.RetentionDays != 5 || set.CheckHistDays != 30 || !set.ProbeResultsShown {
 		t.Errorf("blocks mixed up: %+v", set)
 	}
 	if code, _ := admin.do("POST", "/api/ui/settings/nothing", `{}`); code != 404 {

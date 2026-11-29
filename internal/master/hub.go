@@ -433,6 +433,7 @@ func (s *Server) resultCore(agentID string, res proto.Result, ip string) {
 	case j.Type == proto.CmdUninstall && res.OK:
 		s.audit.writeAgent("agent", ip, "agent.uninstalled", a, "")
 		delete(s.st.st.Agents, a.ID)
+		s.dropHistory(a.ID)
 		delete(s.wakes, a.ID)
 		s.dropVia(a.ID)
 		s.markChecks()
@@ -656,7 +657,11 @@ func (s *Server) purge() {
 	days := s.st.st.Settings.RetentionDays
 	cutoff := retentionCutoff(time.Now(), days)
 	jobs := s.st.purgeJobs(cutoff)
+	histDays := s.st.st.Settings.CheckHistDays
 	s.st.mu.Unlock()
+	if n := s.purgeHistory(histDays, time.Now()); n > 0 {
+		log.Printf("check history (%d days): removed %d day(s)", histDays, n)
+	}
 	entries, err := s.audit.purge(cutoff)
 	if err != nil {
 		log.Printf("audit purge: %v", err)

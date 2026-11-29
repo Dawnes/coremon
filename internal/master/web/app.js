@@ -2094,6 +2094,7 @@ async function maintEnd(a, done) {
 
 function AgentPage([id, tab]) {
   const st = { tab: ['updates', 'jobs', 'system', 'apps', 'services', 'proxmox'].includes(tab) ? tab : 'system', sel: new Set(), data: null, appsAll: false, pinging: false, checking: new Set() };
+  st.hr = histState(id, () => render());
   const upd = () => st.data?.agent?.state?.updates || null;
   // A security update: as the package manager marks it, or (apk, Tumbleweed)
   // when it fixes a known CVE of the device.
@@ -2288,7 +2289,7 @@ function AgentPage([id, tab]) {
       ['Package manager', PKG_MGR[upd()?.backend] || '—'],
       ['Last upgrade', h?.last_upgrade ? `${fmtDate(h.last_upgrade.time)} (${ago(h.last_upgrade.time)}, ${h.last_upgrade.packages} package${h.last_upgrade.packages === 1 ? '' : 's'}) · by ${upgradedBy(h.last_upgrade.by)}` : h && upd()?.backend === 'apt' ? 'none recorded' : '—'],
     ];
-    return html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>${networkPanel(f)}${metricGraphs(a)}${agentPanel(a)}${probePanel(a)}`;
+    return html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>${networkPanel(f)}${(() => { const ch = checkHistory(a.checks, st.hr, false); return html`${ch}${metricGraphs(a, st.hr, !ch)}`; })()}${agentPanel(a)}${probePanel(a)}`;
   }
   // Network: the main card, every address and how it was set, gateway and DNS.
   function networkPanel(f) {
@@ -2389,7 +2390,7 @@ function AgentPage([id, tab]) {
   }
   function render() {
     const d = st.data;
-    if (!d) return;
+    if (!d || st.hr.drag) return;
     const a = d.agent;
     setHTML($('#a-head'), header(a, d.groups));
     const tabs = a.below_min ? [['system', 'System']] : [['system', 'System'], ['updates', 'Updates'], ['jobs', 'Jobs'], ['apps', 'Applications']];
@@ -2409,13 +2410,18 @@ function AgentPage([id, tab]) {
     menu: () => (st.data ? agentMenu(a()) : []),
     mount(el) {
       el.innerHTML = '<div id="a-head"></div><div class="tabs" id="a-tabs"></div><div id="a-body"></div>';
+      st.hr.bind(el);
     },
+    unmount() { st.hr.unbind(); },
     async refresh() {
       try { st.data = await GET('agents/' + id); } catch (e) { if (/not found/.test(e.message)) { location.hash = '#/'; return; } throw e; }
+      const C = st.data.agent.checks;
+      if (st.tab === 'system' && C && (C.ping_info || (C.services || []).length)) await st.hr.load().catch(() => {});
       render();
     },
     acts: {
       ...serviceActs(st, id, render),
+      ...histActs(st.hr),
       remove: () => agentRemove(a(), toList),
       reject: () => agentReject(a(), toList),
       'checks-edit': () => checksModal(a(), (v) => { st.data.agent = v; render(); }),
@@ -2614,63 +2620,204 @@ async function localDelete(a, done) {
   done?.();
   return true;
 }
-// The last 24 hours in 96 quarters of an hour; word: 'ping' or 'check'.
-function uptimeBar(hist, { word = 'ping', compact = false } = {}) {
-  const slot = 900, end = Math.floor(now() / slot) * slot, by = new Map((hist || []).map((h) => [h.t, h]));
+// ---- check history: bars, graphs, range picker and zoom ----
+
+// A window of history cells: from (start of the first cell), to (end), bw
+// (cell width in seconds). Without a picked window: the last 24 hours.
+const lastDay = (slot) => { const end = Math.floor(now() / slot) * slot; return { from: end - (86400 / slot - 1) * slot, to: end + slot, bw: slot }; };
+const cellsOf = (w) => Math.max(1, Math.round((w.to - w.from) / w.bw));
+// The time span of one cell; with the date when the window is longer than a day.
+function cellRange(t, w) {
+  const [ad, at] = fmtDate(t).split(' '), [bd, bt] = fmtDate(t + w.bw).split(' ');
+  if (w.to - w.from <= 86400 + w.bw) return `${at}–${bt}`;
+  const dm = (d) => d.slice(0, 5);
+  return ad === bd || bt === '00:00' ? `${dm(ad)} ${at}–${bt}` : `${dm(ad)} ${at} – ${dm(bd)} ${bt}`;
+}
+// Time labels along a window: at most about 12, on whole local hours or days.
+const tickCache = new Map();
+function timeTicks(from, to) {
+  const k = `${from}|${to}|${session.time_zone || ''}`;
+  if (tickCache.has(k)) return tickCache.get(k);
+  const span = to - from;
+  const step = [1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800, 1209600].find((s) => span / s <= 13) || 2419200;
+  const inc = step < 3600 ? 1800 : 3600, out = [];
+  let days = 0;
+  for (let t = Math.ceil(from / inc) * inc; t < to; t += inc) {
+    const o = zparts(new Date(t * 1000)), mins = +o.hour * 60 + +o.minute;
+    if (step < 86400) {
+      if (mins % (step / 60) === 0) out.push({ t, label: mins === 0 && span > 86400 ? `${o.day}-${o.month}` : `${o.hour}:${o.minute}` });
+    } else if (mins === 0 && days++ % (step / 86400) === 0) out.push({ t, label: `${o.day}-${o.month}` });
+  }
+  if (tickCache.size > 60) tickCache.clear();
+  tickCache.set(k, out);
+  return out;
+}
+// The width of a bucket in words: "5-minute", "2.5-hour", "1-day".
+const bwText = (bw) => (bw < 3600 ? `${bw / 60}-minute` : bw < 86400 ? `${+(bw / 3600).toFixed(1)}-hour` : `${+(bw / 86400).toFixed(1)}-day`);
+// The same as "5 minutes", "2.5 hours", "1 day".
+const bwPer = (bw) => { const [v, u] = bwText(bw).split('-'); return `${v} ${u}${v === '1' ? '' : 's'}`; };
+
+// Up/down history as a bar of cells (quarters of an hour or more); word:
+// 'ping', 'check' or 'reading'. zoom: the bar zooms (System tab).
+function uptimeBar(hist, { word = 'ping', compact = false, zoom = false } = {}, w = lastDay(900)) {
+  const by = new Map((hist || []).map((h) => [h.t, h])), n = cellsOf(w);
   const cells = [];
-  for (let i = 95; i >= 0; i--) {
-    const t = end - i * slot, h = by.get(t);
+  for (let i = 0; i < n; i++) {
+    const t = w.from + i * w.bw, h = by.get(t);
     // Unreachable: every failure of the slot happened while a device above it was down.
     const unr = h && h.ok < h.n && (h.u || 0) >= h.n - h.ok;
     const cls = !h ? 'none' : h.ok === h.n ? 'ok' : unr ? 'unr' : h.ok === 0 ? 'bad' : 'part';
-    const range = `${fmtDate(t).split(' ')[1]}–${fmtDate(t + slot).split(' ')[1]}`;
     const why = (h && h.f && h.ok < h.n ? `, failed: ${stepLabel(h.f)}` : '') + (h?.u ? `, ${h.u} while unreachable behind a device that was down or in maintenance` : '');
-    cells.push(html`<span class="${cls}" title="${range}: ${!h ? `no ${word}s` : `${h.ok} of ${h.n} ${word}${h.n === 1 ? '' : 's'} ${word === 'ping' ? 'answered' : word === 'reading' ? 'within the limit' : 'up'}${why}`}"></span>`);
+    cells.push(html`<span class="${cls}" title="${cellRange(t, w)}: ${!h ? `no ${word}s` : `${h.ok} of ${h.n} ${word}${h.n === 1 ? '' : 's'} ${word === 'ping' ? 'answered' : word === 'reading' ? 'within the limit' : 'up'}${why}`}"></span>`);
   }
-  return compact ? html`<div class="upbar mini">${cells}</div>` : html`<div class="upbar">${cells}</div><div class="upaxis"><span>24 hours ago</span><span>now</span></div>`;
+  const bar = html`<div class="upbar ${compact ? 'mini' : ''} ${n > 120 ? 'dense' : ''}">${cells}</div>`;
+  const zb = zoom ? html`<div class="hbar" data-zf="${w.from}" data-zt="${w.to}">${bar}</div>` : bar;
+  if (compact) return zb;
+  if (!zoom) return html`${bar}<div class="upaxis"><span>24 hours ago</span><span>now</span></div>`;
+  const ticks = timeTicks(w.from, w.to);
+  return html`${zb}<div class="upx">${ticks.map((k) => html`<span style="left:${((k.t - w.from) / (w.to - w.from)) * 100}%">${k.label}</span>`)}</div>`;
 }
-// Round-trip times of the last 24 hours in 288 five-minute slots: the
-// average as a line, red where no ping was answered, gaps where none ran.
-function rttGraph(rtt) {
-  const slot = 300, n = 288, end = Math.floor(now() / slot) * slot, by = new Map((rtt || []).map((r) => [r.t, r]));
+// A line graph over a window of buckets: the average as a line (gaps where
+// there is none), red bands where o.bad, the lowest and highest on hover.
+function lineGraph(w, pts, o) {
+  const n = cellsOf(w), by = new Map((pts || []).map((r) => [r.t, r]));
   const slots = [];
-  for (let i = 0; i < n; i++) { const t = end - (n - 1 - i) * slot; slots.push({ i, t, r: by.get(t) }); }
-  const top0 = Math.max(0, ...slots.map((s) => (s.r && s.r.n ? s.r.avg / 1000 : 0)));
-  if (!top0 && !slots.some((s) => s.r)) return html`<div class="dim small">No round-trip times yet: the graph fills as pings are answered.</div>`;
+  for (let i = 0; i < n; i++) { const t = w.from + i * w.bw; slots.push({ i, t, r: by.get(t) }); }
+  if (!slots.some((s) => s.r)) return html`<div class="dim small">${o.empty}</div>`;
   const nice = (v) => { const p = 10 ** Math.floor(Math.log10(v)); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return 10 * p; };
-  const step = nice(Math.max(top0, 0.1) / 5), top = Math.max(step, Math.ceil(top0 / step) * step);
-  const H = 100, y = (us) => (H - (us / 1000 / top) * H).toFixed(2);
+  const top0 = Math.max(o.limit ?? 0, ...slots.map((s) => (s.r ? o.top(s.r) : 0)));
+  const step = o.pct ? 20 : nice(Math.max(top0, 0.1) / 5), top = o.pct ? 100 : Math.max(step, Math.ceil((top0 * (o.pad || 1)) / step) * step);
+  const H = 100, y = (v) => (H - (Math.min(v, top) / top) * H).toFixed(2);
   let line = '', area = '', run = [];
   const flush = () => {
     if (!run.length) return;
-    const pts = run.map((s) => `${s.i + 0.5},${y(s.r.avg)}`);
-    line += `M${pts.join('L')}${run.length === 1 ? 'h0.01' : ''}`;
-    area += `M${run[0].i + 0.5},${H}L${pts.join('L')}L${run[run.length - 1].i + 0.5},${H}Z`;
+    const p = run.map((s) => `${s.i + 0.5},${y(o.val(s.r))}`);
+    line += `M${p.join('L')}${run.length === 1 ? 'h0.01' : ''}`;
+    area += `M${run[0].i + 0.5},${H}L${p.join('L')}L${run[run.length - 1].i + 0.5},${H}Z`;
     run = [];
   };
-  for (const s of slots) { if (s.r && s.r.n) run.push(s); else flush(); }
+  for (const s of slots) { if (s.r && o.val(s.r) != null) run.push(s); else flush(); }
   flush();
-  const hhmm = (t) => fmtDate(t).split(' ')[1];
   let bands = '', hits = '', grid = '';
   for (const s of slots) {
-    const r = s.r, range = `${hhmm(s.t)}–${hhmm(s.t + slot)}`;
-    if (r && !r.n && r.fail) bands += `<rect x="${s.i}" y="0" width="1" height="${H}" class="bad"/>`;
-    const tip = !r ? 'no pings' : !r.n ? `no answer (${r.fail} ping${r.fail === 1 ? '' : 's'})`
-      : `average ${rttText(r.avg)}, lowest ${rttText(r.min)}, highest ${rttText(r.max)} · ${r.n} answered${r.fail ? `, ${r.fail} unanswered` : ''}`;
-    hits += `<rect x="${s.i}" y="0" width="1" height="${H}" class="hit"><title>${esc(`${range}: ${tip}`)}</title></rect>`;
+    if (s.r && o.bad(s.r)) bands += `<rect x="${s.i}" y="0" width="1" height="${H}" class="bad"/>`;
+    hits += `<rect x="${s.i}" y="0" width="1" height="${H}" class="hit"><title>${esc(`${cellRange(s.t, w)}: ${o.tip(s.r)}`)}</title></rect>`;
   }
   const ticks = [];
   for (let v = 0; v <= top + 1e-9; v += step) ticks.push(v);
-  for (const v of ticks) grid += `<line x1="0" x2="${n}" y1="${y(v * 1000)}" y2="${y(v * 1000)}"/>`;
-  const xl = slots.filter((s) => { const o = zparts(new Date(s.t * 1000)); return +o.minute === 0 && +o.hour % 2 === 0; });
-  for (const s of xl) grid += `<line x1="${s.i}" x2="${s.i}" y1="0" y2="${H}"/>`;
+  for (const v of ticks) grid += `<line x1="0" x2="${n}" y1="${y(v)}" y2="${y(v)}"/>`;
+  const xl = timeTicks(w.from, w.to), xi = (t) => (t - w.from) / w.bw;
+  for (const k of xl) grid += `<line x1="${xi(k.t)}" x2="${xi(k.t)}" y1="0" y2="${H}"/>`;
+  const lim = o.limit != null ? `<line class="limit" x1="0" x2="${n}" y1="${y(o.limit)}" y2="${y(o.limit)}"/>` : '';
   const fmtV = (v) => (step < 1 ? v.toFixed(step < 0.5 ? 2 : 1).replace(/\.?0+$/, '') || '0' : String(+v.toFixed(1)));
   return html`<div class="rttg">
     <div class="rttg-y">${ticks.map((v) => html`<span style="top:${100 - (v / top) * 100}%">${fmtV(v)}</span>`)}</div>
-    <div class="rttg-plot">${raw(`<svg viewBox="0 0 ${n} ${H}" preserveAspectRatio="none"><g class="grid">${grid}</g><g class="bands">${bands}</g><path class="area" d="${area}"/><path class="line" d="${line}"/><g>${hits}</g></svg>`)}
-      <div class="rttg-x">${xl.map((s) => html`<span style="left:${(s.i / n) * 100}%">${hhmm(s.t)}</span>`)}</div></div>
-    <div class="rttg-unit">ms</div></div>`;
+    <div class="rttg-plot hplot" ${o.zoom ? raw(`data-zf="${w.from}" data-zt="${w.to}"`) : ''}>${raw(`<svg viewBox="0 0 ${n} ${H}" preserveAspectRatio="none"><g class="grid">${grid}</g><g class="bands">${bands}</g><path class="area" d="${area}"/><path class="line" d="${line}"/>${lim}<g>${hits}</g></svg>`)}
+      <div class="rttg-x">${xl.map((k) => html`<span style="left:${((k.t - w.from) / (w.to - w.from)) * 100}%">${k.label}</span>`)}</div></div>
+    <div class="rttg-unit">${o.unit}</div></div>`;
 }
+// Round-trip times: the average per bucket, red where no ping was answered.
+function rttGraph(rtt, w = lastDay(300), zoom = false) {
+  return lineGraph(w, rtt, {
+    zoom, unit: 'ms', empty: zoom ? 'No round-trip times in this period.' : 'No round-trip times yet: the graph fills as pings are answered.',
+    top: (r) => (r.n ? r.avg / 1000 : 0), val: (r) => (r.n ? r.avg / 1000 : null), bad: (r) => !r.n && r.fail,
+    tip: (r) => (!r ? 'no pings' : !r.n ? `no answer (${r.fail} ping${r.fail === 1 ? '' : 's'})`
+      : `average ${rttText(r.avg)}, lowest ${rttText(r.min)}, highest ${rttText(r.max)} · ${r.n} answered${r.fail ? `, ${r.fail} unanswered` : ''}`),
+  });
+}
+
+// The history of a device page (System tab): the range picked (24 hours by
+// default), the part zoomed into, and the buckets the master sent for it.
+// Drag across a graph or bar to zoom into that part, click to zoom in 2×,
+// right-click to zoom out 2× (never beyond the picked range); Reset goes
+// back to the whole range. All graphs and bars of the page follow along.
+const MIN_ZOOM = 3600;
+function histState(id, rerender) {
+  const h = { range: 86400, zoom: null, data: null, key: '', at: 0, days: 7, drag: false, ac: null };
+  h.win = () => (h.zoom ? { ...h.zoom } : { from: now() - h.range, to: now() });
+  // Fetch when the window or the graph width changed, or each minute while it ends now.
+  h.load = async (force = false) => {
+    const w0 = (sel) => [...document.querySelectorAll(`#a-body ${sel}`)].map((e) => e.clientWidth).filter((x) => x > 50);
+    const g = w0('.hplot'), b = w0('.hbar');
+    const px = Math.round(g.length ? Math.min(...g) : b.length ? Math.max(...b) : 900);
+    const key = `${h.range}|${h.zoom ? `${h.zoom.from}-${h.zoom.to}` : ''}|${px}`;
+    if (!force && key === h.key && (h.zoom || now() - h.at < 60)) return;
+    const w = h.win();
+    h.data = await GET(`history/${id}?from=${Math.floor(w.from)}&to=${Math.ceil(w.to)}&px=${px}`);
+    h.key = key; h.at = now(); h.days = h.data.days;
+  };
+  h.apply = async (z) => { h.zoom = z; try { await h.load(true); } finally { rerender(); } };
+  h.reset = () => h.apply(null);
+  h.pick = (days) => { h.range = days * 86400; return h.apply(null); };
+  h.zoomTo = (a, b) => {
+    if (b - a < MIN_ZOOM) { const c = (a + b) / 2; a = c - MIN_ZOOM / 2; b = c + MIN_ZOOM / 2; }
+    if (b - a >= h.range * 0.999) return h.reset();
+    const lo = now() - h.range, hi = now();
+    if (a < lo) { b += lo - a; a = lo; }
+    if (b > hi) { a -= b - hi; b = hi; }
+    return h.apply({ from: Math.round(a), to: Math.round(b) });
+  };
+  h.zoomAt = (t, f) => { const w = h.win(), span = (w.to - w.from) * f; return h.zoomTo(t - span / 2, t + span / 2); };
+  // The title of the window: "last 7 days", or the zoomed-in part.
+  h.label = () => (h.zoom ? `${fmtDate(h.zoom.from)} – ${fmtDate(h.zoom.to)}` : h.range === 86400 ? 'last 24 hours' : `last ${h.range / 86400} days`);
+  // The mouse on the graphs and bars ([data-zf]: start, [data-zt]: end of what they show).
+  h.bind = (root) => {
+    h.ac?.abort();
+    h.ac = new AbortController();
+    const o = { signal: h.ac.signal };
+    let drag = null;
+    const at = (z, x) => { const r = z.getBoundingClientRect(), f = Math.min(1, Math.max(0, (x - r.left) / r.width)); return +z.dataset.zf + f * (+z.dataset.zt - +z.dataset.zf); };
+    root.addEventListener('mousedown', (e) => {
+      const z = e.button === 0 && e.target.closest?.('[data-zf]');
+      if (!z) return;
+      e.preventDefault();
+      drag = { z, x0: e.clientX, sel: null };
+      h.drag = true;
+    }, o);
+    window.addEventListener('mousemove', (e) => {
+      if (!drag || (!drag.sel && Math.abs(e.clientX - drag.x0) < 5)) return;
+      const r = drag.z.getBoundingClientRect();
+      if (!drag.sel) { drag.sel = document.createElement('div'); drag.sel.className = 'zsel'; drag.z.appendChild(drag.sel); }
+      const a = Math.max(r.left, Math.min(drag.x0, e.clientX)), b = Math.min(r.right, Math.max(drag.x0, e.clientX));
+      drag.sel.style.left = `${a - r.left}px`;
+      drag.sel.style.width = `${b - a}px`;
+    }, o);
+    window.addEventListener('mouseup', (e) => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      h.drag = false;
+      d.sel?.remove();
+      const t0 = at(d.z, d.x0), t1 = at(d.z, e.clientX);
+      if (d.sel) h.zoomTo(Math.min(t0, t1), Math.max(t0, t1));
+      else h.zoomAt(t0, 0.5);
+    }, o);
+    root.addEventListener('contextmenu', (e) => {
+      const z = e.target.closest?.('[data-zf]');
+      if (!z) return;
+      e.preventDefault();
+      h.zoomAt(at(z, e.clientX), 2);
+    }, o);
+  };
+  h.unbind = () => h.ac?.abort();
+  return h;
+}
+// The range picker above the history of a device page.
+function histTools(h) {
+  const opts = [1, 7, 30, 90].filter((d) => d <= h.days);
+  if (!opts.includes(h.days)) opts.push(h.days);
+  return html`<div class="panel panel-pad histtools"><div class="row" style="gap:12px">
+    <h2 style="margin:0">History</h2>
+    <div class="tabs" style="margin:0">${opts.map((d) => html`<button class="${!h.zoom && h.range === d * 86400 ? 'on' : h.range === d * 86400 ? 'part' : ''}" data-act="hist-range" data-d="${d}">${d === 1 ? '24 hours' : `${d} days`}</button>`)}</div>
+    ${h.zoom ? html`<span class="small"><span class="dim">zoomed in:</span> ${h.label()}</span>` : ''}
+    <span class="spacer"></span>
+    <button class="btn sm" data-act="hist-reset" ${h.zoom ? '' : 'disabled'} title="Show the whole range again">${icon('refresh')} Reset</button></div>
+    <div class="dim small" style="margin-top:6px">Drag across a graph or bar to zoom into that part, click to zoom in, right-click to zoom out. Kept ${h.days} days (Settings → General).</div></div>`;
+}
+const histActs = (h) => ({
+  'hist-range': (t) => h.pick(+t.dataset.d),
+  'hist-reset': () => h.reset(),
+});
 // An agentless device's address, in the Add and Edit forms.
 const ADDR_HINT = 'IPv4 or IPv6, or a name: the system that checks the device (Checked by) looks it up in DNS before every check, IPv4 first; IPv6 only when the name has no IPv4 address and that system has IPv6 connectivity. An IP address can belong to one device only, per checking system; several devices may use the same name.';
 // The address as shown: a name with the address its last check went to.
@@ -3022,8 +3169,39 @@ function VirtualPage([id]) {
   };
 }
 
+// The Ping and Services history of a device's System tab, with the range
+// picker above them; before the first answer, the last 24 hours from the
+// device's own data. L: its checks. An agentless device always shows both
+// panels; an agent device only the ping (while pinged, or pinged in the
+// shown period) and its services, when it has any.
+function checkHistory(L, h, agentless) {
+  if (!L) return '';
+  const P = L.ping_info, on = L.ping, svcs = L.services || [];
+  const H = h.data, bw = H ? H.bar : lastDay(900), gw = H ? H.graph : lastDay(300);
+  const pingH = H ? H.ping : P, svcH = (s) => (H ? H.services?.[s.id] || { hist: [], uptime: -1 } : s);
+  const showPing = agentless || P || (pingH?.hist || []).length;
+  if (!showPing && !svcs.length) return '';
+  const title = h.label();
+  const word = (s) => (s.metric || s.method === 'pve_guest' ? 'reading' : 'check');
+  const ping = html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Ping, ${title}</h2><span class="spacer"></span>
+      ${!P ? html`<span class="dim small">not pinged</span>` : pingH.uptime >= 0 ? html`<span class="muted small">${pctText(pingH.uptime)} of the pings answered${on ? '' : ' (paused)'}</span>` : html`<span class="dim small">${on ? (H ? 'no pings in this period' : 'no pings yet') : 'paused'}</span>`}</div>
+      ${uptimeBar(pingH ? pingH.hist : [], { zoom: true }, bw)}
+      <div class="row dim small" style="margin-top:10px;gap:14px"><span><i class="lg ok"></i>all answered</span><span><i class="lg part"></i>some answered</span><span><i class="lg bad"></i>none answered</span><span><i class="lg unr"></i>unreachable</span><span><i class="lg none"></i>no pings</span></div>
+      ${pingH ? html`<div class="row" style="margin:22px 0 10px"><h3 style="margin:0">Round-trip time</h3><span class="spacer"></span><span class="dim small">average per ${bwPer(gw.bw)} · point at the graph for lowest and highest</span></div>${rttGraph(pingH.rtt, gw, true)}` : ''}</div>`;
+  const services = html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Services, ${title}</h2><span class="spacer"></span>
+      <button class="btn sm" data-act="tab" data-t="services">${canChange() ? 'Configure' : 'Details'}</button></div>
+      ${svcs.length ? html`<div class="svcsum">${svcs.map((s) => html`
+        <div class="svcsum-row ${s.paused ? 'paused' : ''}"><div class="svcsum-name">${svcState(s)} <b>${s.name}</b> <span class="dim small mono">${svcProto(s)}</span>${s.reverse ? html` <span class="badge info xs" title="Reverse mode: reachable counts as down">reverse</span>` : ''}
+          ${s.last_error && !s.paused && !(s.up && !s.fails) ? html`<span class="svcsum-why c-red" title="${s.last_error}">${s.failed ? `${stepLabel(s.failed)}: ` : ''}${s.last_error}</span>` : ''}</div>
+          <div class="svcsum-bar">${uptimeBar(svcH(s).hist, { word: word(s), compact: true, zoom: true }, bw)}</div>
+          <div class="svcsum-pct dim small">${svcH(s).uptime >= 0 ? `${pctText(svcH(s).uptime)} ${word(s) === 'reading' ? 'ok' : 'up'}` : H ? `no ${word(s)}s in this period` : `no ${word(s)}s yet`}</div></div>`)}</div>`
+        : html`<div class="dim small">No services</div>`}</div>`;
+  return html`${histTools(h)}${showPing ? ping : ''}${agentless || svcs.length ? services : ''}`;
+}
+
 function LocalPage([id, tab]) {
   const st = { data: null, pinging: false, tab: tab === 'services' ? 'services' : 'system', checking: new Set() };
+  st.hr = histState(id, () => render());
   const pingNote = (L) => (L.ping_mode === 'paused' ? 'Ping is paused for this device.' : 'This device is not pinged.');
   function systemTab(a, L) {
     const P = L.ping_info, on = L.ping, out = probeOut(a);
@@ -3045,19 +3223,7 @@ function LocalPage([id, tab]) {
     return html`
       ${on ? '' : html`<div class="notice blue">${pingNote(L)} Its status comes from its running services: up while at least one is up.${canChange() ? html` ${L.ping_mode === 'paused' ? 'Resume' : 'Add'} the ping on the <a href="#" data-act="tab" data-t="services">Services</a> tab.` : ''}</div>`}
       <div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v}</div></div>`)}</div></div>
-      <div class="panel panel-pad"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Ping, last 24 hours</h2><span class="spacer"></span>
-        ${!P ? html`<span class="dim small">not pinged</span>` : P.uptime >= 0 ? html`<span class="muted small">${pctText(P.uptime)} of the pings answered${on ? '' : ' (paused)'}</span>` : html`<span class="dim small">${on ? 'no pings yet' : 'paused'}</span>`}</div>
-        ${uptimeBar(P ? P.hist : [])}
-        <div class="row dim small" style="margin-top:10px;gap:14px"><span><i class="lg ok"></i>all answered</span><span><i class="lg part"></i>some answered</span><span><i class="lg bad"></i>none answered</span><span><i class="lg unr"></i>unreachable</span><span><i class="lg none"></i>no pings</span></div>
-        ${P ? html`<div class="row" style="margin:22px 0 10px"><h3 style="margin:0">Round-trip time</h3><span class="spacer"></span><span class="dim small">average per 5 minutes · point at the graph for lowest and highest</span></div>${rttGraph(P.rtt)}` : ''}</div>
-      <div class="panel panel-pad" style="margin-top:16px"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Services, last 24 hours</h2><span class="spacer"></span>
-        <button class="btn sm" data-act="tab" data-t="services">${canChange() ? 'Configure' : 'Details'}</button></div>
-        ${svcs.length ? html`<div class="svcsum">${svcs.map((s) => html`
-          <div class="svcsum-row ${s.paused ? 'paused' : ''}"><div class="svcsum-name">${svcState(s)} <b>${s.name}</b> <span class="dim small mono">${svcProto(s)}</span>${s.reverse ? html` <span class="badge info xs" title="Reverse mode: reachable counts as down">reverse</span>` : ''}
-            ${s.last_error && !s.paused && !(s.up && !s.fails) ? html`<span class="svcsum-why c-red" title="${s.last_error}">${s.failed ? `${stepLabel(s.failed)}: ` : ''}${s.last_error}</span>` : ''}</div>
-            <div class="svcsum-bar">${uptimeBar(s.hist, { word: 'check', compact: true })}</div>
-            <div class="svcsum-pct dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} up` : 'no checks yet'}</div></div>`)}</div>`
-          : html`<div class="dim small">No services</div>`}</div>`;
+      ${checkHistory(L, st.hr, true)}`;
   }
   function servicesTab(a, L) {
     const head = html`<div class="row" style="margin-bottom:12px"><span class="muted small">The ping and the services are checked ${L.probe ? html`by the agent <b>${L.probe.name}</b>, on its own schedule` : 'from the master'}.</span>
@@ -3066,7 +3232,7 @@ function LocalPage([id, tab]) {
   }
   function render() {
     const d = st.data;
-    if (!d) return;
+    if (!d || st.hr.drag) return;
     const a = d.agent, L = a.local;
     const g = d.groups.find((x) => x.id === a.group_id);
     const out = probeOut(a);
@@ -3105,13 +3271,16 @@ function LocalPage([id, tab]) {
   return {
     interval: 5000,
     menu: () => (st.data ? lmenu(st.data.agent) : []),
-    mount(el) { el.innerHTML = '<div id="a-head"></div><div class="tabs" id="a-tabs"></div><div id="a-body"></div>'; },
+    mount(el) { el.innerHTML = '<div id="a-head"></div><div class="tabs" id="a-tabs"></div><div id="a-body"></div>'; st.hr.bind(el); },
+    unmount() { st.hr.unbind(); },
     async refresh() {
       try { st.data = await GET('agents/' + id); } catch (e) { if (/not found/.test(e.message)) { location.hash = '#/'; return; } throw e; }
+      if (st.tab === 'system') await st.hr.load().catch(() => {});
       render();
     },
     acts: {
       ...sacts,
+      ...histActs(st.hr),
       ping: sacts['svc-ping'],
       tab: (t) => { st.tab = t.dataset.t; render(); },
       'maint-start': () => maintStart(st.data.agent, refresh),
@@ -3232,58 +3401,29 @@ function metricRow(st, s) {
 }
 // The 24-hour graph of a disk, memory or load service: five-minute
 // averages (lowest and highest on hover), with the limit as a dashed line.
-function valGraph(s) {
-  const slot = 300, n = 288, end = Math.floor(now() / slot) * slot, by = new Map((s.vals || []).map((r) => [r.t, r]));
-  const slots = [];
-  for (let i = 0; i < n; i++) { const t = end - (n - 1 - i) * slot; slots.push({ i, t, r: by.get(t) }); }
-  if (!slots.some((x) => x.r)) return html`<div class="dim small">No readings yet: the graph fills as the agent sends them (every minute).</div>`;
+function valGraph(s, vals = s.vals, w = lastDay(300), zoom = false) {
   const pct = s.method !== 'load' && s.limit_kind !== 'free';
-  const nice = (v) => { const p = 10 ** Math.floor(Math.log10(v)); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return 10 * p; };
-  const top0 = Math.max(s.limit, ...slots.map((x) => (x.r ? x.r.max : 0)));
-  const step = pct ? 20 : nice(Math.max(top0, 0.1) / 5), top = pct ? 100 : Math.max(step, Math.ceil((top0 * 1.05) / step) * step);
-  const H = 100, y = (v) => (H - (Math.min(v, top) / top) * H).toFixed(2);
-  let line = '', area = '', run = [];
-  const flush = () => {
-    if (!run.length) return;
-    const pts = run.map((x) => `${x.i + 0.5},${y(x.r.avg)}`);
-    line += `M${pts.join('L')}${run.length === 1 ? 'h0.01' : ''}`;
-    area += `M${run[0].i + 0.5},${H}L${pts.join('L')}L${run[run.length - 1].i + 0.5},${H}Z`;
-    run = [];
-  };
-  for (const x of slots) { if (x.r) run.push(x); else flush(); }
-  flush();
-  const hh = (t) => fmtDate(t).split(' ')[1];
   // Past the limit: above it, or for free space below it.
   const past = (v) => (s.limit_kind === 'free' ? v < s.limit : v > s.limit);
-  let bands = '', hits = '', grid = '';
-  for (const x of slots) {
-    const r = x.r, range = `${hh(x.t)}–${hh(x.t + slot)}`;
-    if (r && past(r.avg)) bands += `<rect x="${x.i}" y="0" width="1" height="${H}" class="bad"/>`;
-    const tip = !r ? 'no readings' : `average ${metricVal(s, r.avg)}, lowest ${metricVal(s, r.min)}, highest ${metricVal(s, r.max)} · ${r.n} reading${r.n === 1 ? '' : 's'}`;
-    hits += `<rect x="${x.i}" y="0" width="1" height="${H}" class="hit"><title>${esc(`${range}: ${tip}`)}</title></rect>`;
-  }
-  const ticks = [];
-  for (let v = 0; v <= top + 1e-9; v += step) ticks.push(v);
-  for (const v of ticks) grid += `<line x1="0" x2="${n}" y1="${y(v)}" y2="${y(v)}"/>`;
-  const xl = slots.filter((x) => { const o = zparts(new Date(x.t * 1000)); return +o.minute === 0 && +o.hour % 2 === 0; });
-  for (const x of xl) grid += `<line x1="${x.i}" x2="${x.i}" y1="0" y2="${H}"/>`;
-  const lim = `<line class="limit" x1="0" x2="${n}" y1="${y(s.limit)}" y2="${y(s.limit)}"/>`;
-  const fmtV = (v) => (step < 1 ? v.toFixed(step < 0.5 ? 2 : 1).replace(/\.?0+$/, '') || '0' : String(+v.toFixed(1)));
-  return html`<div class="rttg">
-    <div class="rttg-y">${ticks.map((v) => html`<span style="top:${100 - (v / top) * 100}%">${fmtV(v)}</span>`)}</div>
-    <div class="rttg-plot">${raw(`<svg viewBox="0 0 ${n} ${H}" preserveAspectRatio="none"><g class="grid">${grid}</g><g class="bands">${bands}</g><path class="area" d="${area}"/><path class="line" d="${line}"/>${lim}<g>${hits}</g></svg>`)}
-      <div class="rttg-x">${xl.map((x) => html`<span style="left:${(x.i / n) * 100}%">${hh(x.t)}</span>`)}</div></div>
-    <div class="rttg-unit">${s.method === 'load' ? 'per core' : pct ? '%' : 'GB'}</div></div>`;
+  return lineGraph(w, vals, {
+    zoom, pct, pad: 1.05, limit: s.limit, unit: s.method === 'load' ? 'per core' : pct ? '%' : 'GB',
+    empty: zoom ? 'No readings in this period.' : 'No readings yet: the graph fills as the agent sends them (every minute).',
+    top: (r) => r.max, val: (r) => r.avg, bad: (r) => past(r.avg),
+    tip: (r) => (!r ? 'no readings' : `average ${metricVal(s, r.avg)}, lowest ${metricVal(s, r.min)}, highest ${metricVal(s, r.max)} · ${r.n} reading${r.n === 1 ? '' : 's'}`),
+  });
 }
-// The graphs of an agent device's active disk, memory and load services (System tab).
-function metricGraphs(a) {
+// The graphs of an agent device's active disk, memory and load services
+// (System tab), over the page's history window; tools: with the range
+// picker (when no Ping or Services history above has it).
+function metricGraphs(a, h, tools) {
   const list = (a.checks?.services || []).filter((s) => s.metric && !s.paused);
   if (!list.length) return '';
-  return html`<div class="setgrid" style="margin-bottom:16px">${list.map((s) => html`<div class="panel panel-pad">
+  const H = h?.data, w = H ? H.graph : lastDay(300);
+  return html`${tools ? histTools(h) : ''}<div class="setgrid" style="margin-bottom:16px">${list.map((s) => html`<div class="panel panel-pad">
     <div class="row" style="margin-bottom:14px"><h2 style="margin:0">${s.name}</h2><span class="dim small mono">${svcProto(s)}</span><span class="spacer"></span>
       ${svcState(s)}${s.last_check && !s.stale ? html` <span class="small"><b>${metricVal(s, s.value)}</b>${s.method === 'load' ? ' per core' : s.limit_kind === 'free' ? ' free' : ' used'}${metricTotal(s) ? html` <span class="dim">of ${metricTotal(s)}</span>` : ''}</span>` : ''}</div>
-    ${valGraph(s)}
-    <div class="dim small" style="margin-top:4px">Last 24 hours, five-minute averages; the dashed line is the limit (down ${metricLimit(s)} for ${s.readings} reading${s.readings === 1 ? '' : 's'} in a row).</div></div>`)}</div>`;
+    ${valGraph(s, H ? H.services?.[s.id]?.vals : s.vals, w, true)}
+    <div class="dim small" style="margin-top:4px">${h.label()[0].toUpperCase() + h.label().slice(1)}, ${bwText(w.bw)} averages; the dashed line is the limit (down ${metricLimit(s)} for ${s.readings} reading${s.readings === 1 ? '' : 's'} in a row).</div></div>`)}</div>`;
 }
 // The actions of the Services tab, on both device pages. The answers are
 // the device's own view; its checks are chk(device).
@@ -4399,6 +4539,19 @@ function SettingsGeneral() {
       ? html`<div class="notice" style="margin:0">After saving, the first cleanup with ${days} day${days === 1 ? '' : 's'} runs at <b>${fmtDate(p.at)}</b> and removes ${what}.</div>`
       : html`Cleanup runs every full hour. Next cleanup: <b>${fmtDate(p.at)}</b>, removing ${what}.`);
   }
+  // Check history: what is stored, and what a new setting would remove.
+  async function chPreview(f) {
+    const days = +f.chist.value, info = $('#chist-info');
+    if (!info) return;
+    const p = await GET('checkhistory?days=' + days).catch(() => null);
+    if (!p || +f.chist.value !== days) return;
+    const day = (t) => fmtDate(t).split(' ')[0];
+    const stored = p.stored ? html`Stored now: ${p.stored} full day${p.stored === 1 ? '' : 's'} (${bytes(p.bytes)}) since ${day(p.oldest)}, plus the last two days in memory.` : 'Stored now: the last two days, in memory; full days are written to disk after that.';
+    const what = p.remove ? html`removes <b>${p.remove}</b> day${p.remove === 1 ? '' : 's'} of history from before ${day(p.cutoff)}` : 'removes nothing';
+    setHTML(info, days !== st.savedCh
+      ? html`<div class="notice" style="margin:0">After saving, the first cleanup with ${days} days runs at <b>${fmtDate(p.at)}</b> and ${what}.</div>`
+      : html`${stored} Next cleanup: <b>${fmtDate(p.at)}</b>, ${what}.`);
+  }
   function osInfoBox(o) {
     if (!o) return;
     const hostOf = (u) => (u || '').replace(/^https?:\/\//, '').split('/')[0];
@@ -4455,6 +4608,7 @@ function SettingsGeneral() {
       // The ping of every pinged device (agentless, and agent devices with a ping on their Services tab).
       const ps = lp.settings, PL = lp.limits, pg = lp.ping || {};
       st.saved = s.retention_days;
+      st.savedCh = s.check_history_days;
       el.innerHTML = r(html`${settingsHead('general', 'General', 'How the master checks, cleans up and is reached')}
         ${canChange() ? '' : html`<div class="notice blue">Your account is read-only: you can see these settings but not change them.</div>`}
         <div class="setgrid">
@@ -4506,6 +4660,9 @@ function SettingsGeneral() {
         ${block('history', 'History & display', 'What is kept, and what is shown in addition', html`
             <label class="field">Keep audit log and job history<span class="range"><input type="range" name="ret" min="${L.retention_min}" max="${L.retention_max}" step="1" value="${s.retention_days}"><b id="ret-val"></b></span></label>
             <div class="dim small" id="ret-info"></div>
+            <label class="field">Keep check history (ping and services)<span class="range"><input type="range" name="chist" min="${L.check_history_min}" max="${L.check_history_max}" step="1" value="${s.check_history_days}"><b id="chist-val"></b></span></label>
+            <div class="dim small">The up/down history, round-trip times and disk, memory and load readings shown on the device pages, in full detail. ${L.check_history_min}–${L.check_history_max} days, default 7. Not part of backups.</div>
+            <div class="dim small" id="chist-info"></div>
             <label class="checkrow"><input type="checkbox" name="proberesults" ${s.probe_results_shown ? 'checked' : ''}> Show received probe results on Remote Probes</label>
             <div class="dim small">Activity › Remote Probes then also lists each batch of check results a remote probe sends, for 20 seconds, with the checks that failed. For all users.</div>`)}
         ${block('time', 'Time zone', 'The times on the website, of backups and of notifications', html`
@@ -4531,6 +4688,9 @@ function SettingsGeneral() {
       };
       const retVal = () => { const days = +fh.ret.value; $('#ret-val').textContent = `${days} day${days === 1 ? '' : 's'}`; };
       fh.ret.addEventListener('input', () => { retVal(); clearTimeout(st.timer); st.timer = setTimeout(() => preview(fh), 250); });
+      const chVal = () => { $('#chist-val').textContent = `${fh.chist.value} days`; };
+      fh.chist.addEventListener('input', () => { chVal(); clearTimeout(st.chTimer); st.chTimer = setTimeout(() => chPreview(fh), 250); });
+      chVal(); chPreview(fh);
       fg.hb.addEventListener('input', hbHint);
       const fp = form('ping');
       const pingHint = () => {
@@ -4542,7 +4702,7 @@ function SettingsGeneral() {
       hbHint(); retVal(); pingHint();
       preview(fh);
     },
-    unmount() { clearTimeout(st.timer); },
+    unmount() { clearTimeout(st.timer); clearTimeout(st.chTimer); },
     acts: {
       'osinfo-check': async () => {
         st.osChecking = true; osInfoBox(st.d.os_info);
@@ -4606,10 +4766,12 @@ function SettingsGeneral() {
         toast('Online lookups saved', 'ok');
       },
       'save-history': async (f) => {
-        const res = await POST('settings/history', { retention_days: +f.ret.value, probe_results_shown: f.proberesults.checked });
+        const res = await POST('settings/history', { retention_days: +f.ret.value, check_history_days: +f.chist.value, probe_results_shown: f.proberesults.checked });
         st.saved = res.settings.retention_days;
+        st.savedCh = res.settings.check_history_days;
         toast('History & display saved', 'ok');
         preview(f);
+        chPreview(f);
       },
       'save-time': async (f) => {
         const res = await POST('settings/time', { time_zone: f.tz.value });

@@ -26,6 +26,8 @@ type Settings struct {
 	MinAgentVersion    string `json:"min_agent_version"`
 	VulnDays           int    `json:"vuln_days"`
 	BackupSchedule     string `json:"backup_schedule"`
+	// CheckHistDays: how long the ping and service history is kept (7-90 days).
+	CheckHistDays int `json:"check_history_days"`
 	// ProbeResultsShown: Remote Probes also lists result deliveries.
 	ProbeResultsShown bool `json:"probe_results_shown,omitempty"`
 	// TFAMode: "" always ask the 2FA code, "untrusted" not from TFATrusted.
@@ -74,6 +76,10 @@ func (s *Settings) normalize() {
 		s.RetentionDays = defaultRetention
 	}
 	s.RetentionDays = clamp(s.RetentionDays, minRetention, maxRetention)
+	if s.CheckHistDays == 0 {
+		s.CheckHistDays = defaultCheckHistDays
+	}
+	s.CheckHistDays = clamp(s.CheckHistDays, minCheckHistDays, maxCheckHistDays)
 	if s.UIPort != 443 {
 		s.UIPort = 8443
 	}

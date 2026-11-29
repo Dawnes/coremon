@@ -410,6 +410,7 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delete(s.st.st.Agents, a.ID)
+	s.dropHistory(a.ID)
 	delete(s.wakes, a.ID)
 	s.dropVia(a.ID)
 	s.st.markDirty()
@@ -764,7 +765,8 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		"vuln_choices":   vulnChoices,
 		"agent_versions": s.repo.coreVersions(), "min_agent": s.minAgent(),
 		"next_purge": s.nextPurgeAt().Unix(), "agent_port": s.agentPort(), "ui_port_error": s.uiPortError(),
-		"limits": map[string]int{"heartbeat_min": minHeartbeat, "heartbeat_max": maxHeartbeat, "retention_min": minRetention, "retention_max": maxRetention}})
+		"limits": map[string]int{"heartbeat_min": minHeartbeat, "heartbeat_max": maxHeartbeat, "retention_min": minRetention, "retention_max": maxRetention,
+			"check_history_min": minCheckHistDays, "check_history_max": maxCheckHistDays}})
 }
 
 func (s *Server) handleRetentionPreview(w http.ResponseWriter, r *http.Request) {

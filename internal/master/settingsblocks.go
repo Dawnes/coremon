@@ -6,7 +6,7 @@ package master
 //   - agents:  heartbeat, update check interval, lowest allowed agent version
 //   - access:  website port, master URL, 2FA code and trusted networks
 //   - lookups: OS support dates, vulnerability checks, GitHub repository
-//   - history: audit log and job history retention, received probe results
+//   - history: audit log, job history and check history retention, received probe results
 //   - time:    the time zone of the installation
 
 import (
@@ -29,6 +29,7 @@ type settingsBlock struct {
 	VulnDays           int    `json:"vuln_days"`
 	GitHubRepo         string `json:"github_repo"`
 	RetentionDays      int    `json:"retention_days"`
+	CheckHistDays      int    `json:"check_history_days"`
 	ProbeResultsShown  bool   `json:"probe_results_shown"`
 	TimeZone           string `json:"time_zone"`
 }
@@ -97,6 +98,10 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 			bad(fmt.Sprintf("retention must be %d-%d days", minRetention, maxRetention))
 			return
 		}
+		if req.CheckHistDays < minCheckHistDays || req.CheckHistDays > maxCheckHistDays {
+			bad(fmt.Sprintf("check history must be %d-%d days", minCheckHistDays, maxCheckHistDays))
+			return
+		}
 	case "time":
 		if !tzNameRe.MatchString(req.TimeZone) {
 			bad("choose a time zone")
@@ -135,8 +140,8 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 		set.OSInfoDays, set.VulnDays, set.GitHubRepo, set.GitHubSeeded = req.OSInfoDays, req.VulnDays, req.GitHubRepo, true
 		detail = fmt.Sprintf("os-info=%dd vulns=%dd repo=%q", set.OSInfoDays, set.VulnDays, set.GitHubRepo)
 	case "history":
-		set.RetentionDays, set.ProbeResultsShown = req.RetentionDays, req.ProbeResultsShown
-		detail = fmt.Sprintf("retention=%dd", set.RetentionDays)
+		set.RetentionDays, set.CheckHistDays, set.ProbeResultsShown = req.RetentionDays, req.CheckHistDays, req.ProbeResultsShown
+		detail = fmt.Sprintf("retention=%dd check-history=%dd", set.RetentionDays, set.CheckHistDays)
 	case "time":
 		set.TimeZone = req.TimeZone
 		detail = "time zone " + old.TimeZone + " → " + set.TimeZone
@@ -162,7 +167,7 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 	if old.GitHubRepo != now.GitHubRepo {
 		s.kickIndex()
 	}
-	if old.RetentionDays != now.RetentionDays {
+	if old.RetentionDays != now.RetentionDays || old.CheckHistDays != now.CheckHistDays {
 		s.setNextPurge(purgeAfterChange(time.Now()))
 	}
 	if old.UIPort != now.UIPort && s.handler != nil {
