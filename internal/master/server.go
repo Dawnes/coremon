@@ -458,7 +458,7 @@ func (s *Server) routes() http.Handler {
 	sub, _ := fs.Sub(webFS, "web")
 	files := http.FileServer(http.FS(sub))
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" || r.URL.Path == "/index.html" || r.URL.Path == "/login.js" {
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" || r.URL.Path == "/login.js" || r.URL.Path == "/radar.js" {
 			w.Header().Set("Cache-Control", "no-cache")
 			files.ServeHTTP(w, r)
 			return

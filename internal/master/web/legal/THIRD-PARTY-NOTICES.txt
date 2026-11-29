@@ -5,6 +5,9 @@ Coremon is written in Go and uses only the Go standard library, which is
 compiled into every Coremon binary. The website includes the fonts Poppins,
 Geist and Geist Mono. Their licenses follow.
 
+The coastlines on the sign-in page come from Natural Earth
+(https://www.naturalearthdata.com), which is in the public domain.
+
 --- Go (https://go.dev) ---
 
 Copyright 2009 The Go Authors.

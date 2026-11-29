@@ -706,10 +706,40 @@ pre.legal { white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; lin
 .toast .tclose:hover { color: var(--text); }
 #toasts.open .toast:not(.behind) .tclose, .toast .tclose:focus-visible { opacity: 1; }
 
-.login { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+/* Sign-in screens: the box near the top, the globe below it (cut off at the
+   bottom edge on short screens), over a radar-like backdrop (radar.js). */
+.login { --phos: 51, 255, 102; position: relative; height: 100vh; height: 100dvh; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding: max(20px, 7vh) 20px 0; }
+.login > .panel { position: relative; z-index: 1; flex: none; }
 .login .panel { width: min(380px, 100%); padding: 30px 28px; text-align: center; }
-.login .brand { justify-content: center; font-size: 22px; padding: 0 0 6px; }
-.login .brand img { width: 38px; height: 38px; }
+.login .brand { justify-content: center; font-size: 33px; padding: 0 0 6px; gap: 13px; }
+.login .brand img { width: 57px; height: 57px; }
+.login .globewrap { position: relative; z-index: 1; flex: 1 1 0; min-height: 0; width: 100%; overflow: hidden; display: flex; justify-content: center; padding-top: 30px; }
+.login canvas.globe { flex: none; width: min(304px, 80vw); height: min(304px, 80vw); }
+.radarbg { position: fixed; inset: 0; z-index: 0; pointer-events: none; font-family: var(--mono); color: rgba(var(--phos), 0.55); font-size: 11px; line-height: 1.6; letter-spacing: 0.08em; text-shadow: 0 0 6px rgba(var(--phos), 0.5);
+  background:
+    linear-gradient(rgba(var(--phos), 0.035) 1px, transparent 1px) 0 0 / 64px 64px,
+    linear-gradient(90deg, rgba(var(--phos), 0.035) 1px, transparent 1px) 0 0 / 64px 64px,
+    radial-gradient(ellipse at 50% 70%, rgba(var(--phos), 0.05), transparent 60%); }
+/* Tick marks along the edges: small every 16 px, longer every 64 px. */
+.radarbg::before { content: ""; position: absolute; inset: 0;
+  background:
+    repeating-linear-gradient(90deg, rgba(var(--phos), 0.35) 0 1px, transparent 1px 16px) top left / 100% 5px no-repeat,
+    repeating-linear-gradient(90deg, rgba(var(--phos), 0.5) 0 1px, transparent 1px 64px) top left / 100% 10px no-repeat,
+    repeating-linear-gradient(90deg, rgba(var(--phos), 0.35) 0 1px, transparent 1px 16px) bottom left / 100% 5px no-repeat,
+    repeating-linear-gradient(90deg, rgba(var(--phos), 0.5) 0 1px, transparent 1px 64px) bottom left / 100% 10px no-repeat,
+    repeating-linear-gradient(rgba(var(--phos), 0.35) 0 1px, transparent 1px 16px) top left / 5px 100% no-repeat,
+    repeating-linear-gradient(rgba(var(--phos), 0.5) 0 1px, transparent 1px 64px) top left / 10px 100% no-repeat,
+    repeating-linear-gradient(rgba(var(--phos), 0.35) 0 1px, transparent 1px 16px) top right / 5px 100% no-repeat,
+    repeating-linear-gradient(rgba(var(--phos), 0.5) 0 1px, transparent 1px 64px) top right / 10px 100% no-repeat; }
+/* Faint scanlines over the backdrop (the box and globe stay crisp above it). */
+.radarbg::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.16) 2px 3px); }
+.rb-corner { position: absolute; white-space: nowrap; }
+.rb-corner b { font-weight: 600; color: rgba(var(--phos), 0.8); }
+.rb-corner.tl { top: 22px; left: 24px; }
+.rb-corner.tr { top: 22px; right: 24px; text-align: right; }
+.rb-corner.bl { bottom: 22px; left: 24px; }
+.rb-corner.br { bottom: 22px; right: 24px; text-align: right; }
+@media (max-width: 700px) { .rb-corner { display: none; } }
 .login .panel { box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.8), 0 0 60px -30px rgba(34, 211, 238, 0.35); }
 .login form { display: flex; flex-direction: column; gap: 12px; margin-top: 22px; text-align: left; }
 .login .hint { margin-top: 18px; font-size: 12.5px; color: var(--dim); text-align: left; }

@@ -1,4 +1,6 @@
 // Coremon sign-in page. The application code is loaded after signing in.
+import { backdrop, globe } from './radar.js';
+
 const $ = (sel) => document.querySelector(sel);
 
 async function call(path, body) {
@@ -28,9 +30,8 @@ async function start() {
 
 function showForm(s) {
   $('#app').innerHTML = `
-    <div class="login"><div class="panel">
+    <div class="login">${backdrop()}<div class="panel">
       <div class="brand"><img src="favicon.svg" alt=""><span>Coremon</span></div>
-      <div class="muted">Fleet update control</div>
       <form id="login-form">
         <label class="field">User name<input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required></label>
         <label class="field">Password<input type="password" name="password" autocomplete="current-password" required></label>
@@ -38,7 +39,8 @@ function showForm(s) {
         <button class="btn primary" type="submit">Sign in</button>
       </form>
       ${s.initial_setup ? '<div class="hint">First start? Sign in as <code>admin</code>; the initial password is in <code>/var/lib/coremon-master/initial-password.txt</code> on the master.</div>' : ''}
-    </div></div>`;
+    </div><div class="globewrap"><canvas class="globe" aria-hidden="true"></canvas></div></div>`;
+  globe($('.login canvas.globe'), $('.login'));
   const form = $('#login-form');
   form.addEventListener('submit', async (e) => {
     e.preventDefault();

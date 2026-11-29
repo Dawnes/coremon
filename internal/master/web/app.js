@@ -707,7 +707,14 @@ function showMustChange() {
         <button class="btn primary" type="submit">Change password and continue</button>
       </form>
       <div class="hint"><a href="#" data-act="logout">Sign out</a></div>
-    </div></div>`);
+    </div><div class="globewrap"><canvas class="globe" aria-hidden="true"></canvas></div></div>`);
+  // The same backdrop as the sign-in page.
+  import('/radar.js').then((R) => {
+    const el = $('#app .login');
+    if (!el) return;
+    el.insertAdjacentHTML('afterbegin', R.backdrop());
+    R.globe(el.querySelector('canvas.globe'), el);
+  }).catch(() => {});
   view = {
     acts: {
       change: async (f) => {
