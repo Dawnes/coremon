@@ -144,15 +144,17 @@ func (s *Server) runMasterUpdate(ctx context.Context, o masterOffer, who, ip str
 		defer s.mupd.mu.Unlock()
 		return s.mupd.job.End == "cancelled"
 	}
+	// Written to the audit log before the job shows "failed", so the job
+	// has done everything once it shows an end.
 	fail := func(step int, msg string) {
+		s.audit.write(who, ip, "master.update_failed", o.Version, msg)
+		log.Printf("master update to %s failed: %s", o.Version, msg)
 		s.mupd.set(func(j *masterUpd) {
 			if j.End == "cancelled" {
 				return
 			}
 			j.End, j.Steps[step] = "failed", updStep{State: "failed", Detail: msg}
 		})
-		s.audit.write(who, ip, "master.update_failed", o.Version, msg)
-		log.Printf("master update to %s failed: %s", o.Version, msg)
 	}
 
 	// 1. Download (a test build is already on this system: read it).

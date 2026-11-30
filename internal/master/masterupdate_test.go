@@ -187,7 +187,11 @@ func TestMasterUpdateBadSignature(t *testing.T) {
 	}
 	// After a failure it can be started again.
 	if code, _ := c.do("POST", "/api/ui/master/update", `{}`); code != 200 {
-		t.Error("restart after failure refused")
+		t.Fatal("restart after failure refused")
+	}
+	// Let the second run end before the data folder is removed.
+	if j := waitUpd(t, c); j.End != "failed" {
+		t.Fatalf("second run: %+v", j)
 	}
 }
 
