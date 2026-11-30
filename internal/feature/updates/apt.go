@@ -122,7 +122,7 @@ func rebootRequired() (bool, []string) {
 	if !inContainer() {
 		if running, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
 			r := strings.TrimSpace(string(running))
-			if latest := latestKernel(); latest != "" && latest != r {
+			if latest := newestKernel(kernelFiles(), r); latest != "" && latest != r {
 				flag = true
 				pkgs = append(pkgs, "kernel "+latest+" (running "+r+")")
 			}
@@ -141,11 +141,33 @@ func inContainer() bool {
 	return false
 }
 
-func latestKernel() string {
+func kernelFiles() []string {
 	files, _ := filepath.Glob("/boot/vmlinuz-*")
 	var vers []string
 	for _, f := range files {
 		vers = append(vers, strings.TrimPrefix(filepath.Base(f), "vmlinuz-"))
+	}
+	return vers
+}
+
+// kernelKind is the part after the last dash: amd64, generic, pve, or on a
+// Raspberry Pi 2712 (Pi 5) and v8 (Pi 4), which are installed side by side.
+func kernelKind(v string) string {
+	if i := strings.LastIndex(v, "-"); i >= 0 {
+		return v[i+1:]
+	}
+	return ""
+}
+
+// newestKernel is the newest installed kernel of the same kind as the
+// running one ("" when there is none).
+func newestKernel(installed []string, running string) string {
+	kind := kernelKind(running)
+	var vers []string
+	for _, v := range installed {
+		if kernelKind(v) == kind {
+			vers = append(vers, v)
+		}
 	}
 	if len(vers) == 0 {
 		return ""

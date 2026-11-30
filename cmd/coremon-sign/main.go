@@ -79,6 +79,11 @@ func main() {
 		if err := index(loadKey(*key), *track, *version, *dir, *base, *in, *out); err != nil {
 			log.Fatal(err)
 		}
+	case "unindex":
+		// Takes a version published by mistake out of the index again.
+		if err := unindex(loadKey(*key), *track, *version, *in, *out); err != nil {
+			log.Fatal(err)
+		}
 	default:
 		usage()
 	}
@@ -167,6 +172,38 @@ func index(priv ed25519.PrivateKey, track, version, dir, base, in, out string) e
 	return nil
 }
 
+func unindex(priv ed25519.PrivateKey, track, version, in, out string) error {
+	b, err := os.ReadFile(in)
+	if err != nil {
+		return err
+	}
+	sig, err := os.ReadFile(in + ".sig")
+	if err != nil {
+		return fmt.Errorf("%s.sig is missing", in)
+	}
+	idx, err := release.VerifyIndex(priv.Public().(ed25519.PublicKey), b, string(sig))
+	if err != nil {
+		return fmt.Errorf("current index: %w", err)
+	}
+	if err := idx.Remove(track, version); err != nil {
+		return err
+	}
+	idx.Generated = time.Now().UTC().Format(time.RFC3339)
+	nb, err := json.MarshalIndent(idx, "", "  ")
+	if err != nil {
+		return err
+	}
+	nb = append(nb, '\n')
+	if err := os.WriteFile(out, nb, 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(out+".sig", []byte(release.SignIndex(priv, nb)+"\n"), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("index: removed %s %s\n", track, version)
+	return nil
+}
+
 func loadKey(path string) ed25519.PrivateKey {
 	s := os.Getenv("COREMON_SIGNING_KEY")
 	if s == "" {
@@ -202,6 +239,6 @@ func signFile(priv ed25519.PrivateKey, file, kind, name string) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: coremon-sign keygen|pubkey|release|index [flags]")
+	fmt.Fprintln(os.Stderr, "usage: coremon-sign keygen|pubkey|release|index|unindex [flags]")
 	os.Exit(2)
 }

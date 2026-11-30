@@ -351,6 +351,8 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 .card .selbox { margin-left: auto; }
 .card .tcorner { margin-left: auto; align-self: flex-start; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .card .tcorner .selbox { margin-left: 0; }
+/* The letter row keeps its height without letters, so the checkbox sits at the same place on every card. */
+.card .tcorner .tlet { height: 16px; display: flex; }
 .stl { display: inline-flex; gap: 3px; }
 .stl span { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; font: 700 10.5px/1 var(--mono); color: var(--bg); background: var(--green); }
 .stl span.down { background: var(--red); }

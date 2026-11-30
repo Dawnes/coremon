@@ -56,6 +56,29 @@ func TestVersionLess(t *testing.T) {
 	}
 }
 
+func TestNewestKernel(t *testing.T) {
+	pi := []string{"6.18.60+rpt-rpi-2712", "6.18.60+rpt-rpi-v8"}
+	for _, c := range []struct {
+		installed []string
+		running   string
+		want      string
+	}{
+		{pi, "6.18.60+rpt-rpi-2712", "6.18.60+rpt-rpi-2712"}, // Pi 5: the Pi 4 kernel does not count
+		{pi, "6.18.60+rpt-rpi-v8", "6.18.60+rpt-rpi-v8"},
+		{append(pi, "6.18.70+rpt-rpi-2712"), "6.18.60+rpt-rpi-2712", "6.18.70+rpt-rpi-2712"},
+		{[]string{"6.1.0-9-amd64", "6.1.0-23-amd64"}, "6.1.0-9-amd64", "6.1.0-23-amd64"},
+		{[]string{"6.12.43+deb13-amd64", "6.12.48+deb13-amd64"}, "6.12.48+deb13-amd64", "6.12.48+deb13-amd64"},
+		{[]string{"6.8.12-4-pve", "6.8.12-9-pve"}, "6.8.12-4-pve", "6.8.12-9-pve"},
+		{[]string{"6.8.0-45-generic"}, "6.8.0-45-generic", "6.8.0-45-generic"},
+		{[]string{"6.1.0-23-amd64"}, "6.1.0-23-cloud-amd64", "6.1.0-23-amd64"},
+		{nil, "6.1.0-23-amd64", ""},
+	} {
+		if got := newestKernel(c.installed, c.running); got != c.want {
+			t.Errorf("newestKernel(%v, %s) = %q, want %q", c.installed, c.running, got, c.want)
+		}
+	}
+}
+
 func TestPkgNameRe(t *testing.T) {
 	for _, ok := range []string{"libssl3", "libc6:i386", "g++-12", "linux-image-6.1.0-23-amd64", "NetworkManager", "perl-Data-Dumper", "python3-PyYAML"} {
 		if !PackageNameRe.MatchString(ok) {

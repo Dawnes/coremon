@@ -329,7 +329,7 @@ type serviceView struct {
 	Readings  int        `json:"readings,omitempty"`
 	Guest     int        `json:"guest,omitempty"` // pve_guest: the container or VM ID
 	Unit      string     `json:"unit,omitempty"`
-	Value     float64    `json:"value,omitempty"`
+	Value     float64    `json:"value"`           // also 0 (a load of 0.00 is a reading)
 	Stale     bool       `json:"stale,omitempty"` // no readings now: the agent is offline (unknown, not down)
 	Vals      []valPoint `json:"vals,omitempty"`
 }

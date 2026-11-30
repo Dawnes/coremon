@@ -105,6 +105,27 @@ func (idx *Index) Add(track string, r Release) error {
 	return nil
 }
 
+// Remove takes a version out of a track (a release published by mistake).
+func (idx *Index) Remove(track, version string) error {
+	list := &idx.Agent
+	if track == "master" {
+		list = &idx.Master
+	} else if track != "agent" {
+		return fmt.Errorf("unknown track %q", track)
+	}
+	out := (*list)[:0:0]
+	for _, e := range *list {
+		if e.Version != version {
+			out = append(out, e)
+		}
+	}
+	if len(out) == len(*list) {
+		return fmt.Errorf("%s %s is not in the index", track, version)
+	}
+	*list = out
+	return nil
+}
+
 var verSegRe = regexp.MustCompile(`\d+|[^\d]+`)
 
 func VersionLess(a, b string) bool {
