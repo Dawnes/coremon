@@ -5,24 +5,27 @@ package agent
 import (
 	"context"
 	"io"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
 
+// ConsoleExec is the sandbox step of the console on Linux only.
+func ConsoleExec(args []string) { os.Exit(126) }
+
 // consoleStart on a development build (Windows, macOS): the line runs with
 // the system's own shell, without a sandbox; for trying the console out.
-func consoleStart(ctx context.Context, id string, args []string, shell bool, out io.Writer) (int, error) {
-	argv := args
-	if shell {
-		if runtime.GOOS == "windows" {
-			argv = []string{"cmd.exe", "/C", args[0]}
-		} else {
-			argv = []string{"/bin/sh", "-c", args[0]}
-		}
+func consoleStart(ctx context.Context, id, cwd string, args []string, shell bool, out io.Writer) (int, error) {
+	line := strings.Join(args, " ")
+	argv := []string{"/bin/sh", "-c", line}
+	if runtime.GOOS == "windows" {
+		argv = []string{"cmd.exe", "/C", line}
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = cwd
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {

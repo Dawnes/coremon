@@ -2,9 +2,9 @@ package master
 
 // Remote console: a popup on an agent device page where a user types command
 // lines that run on the device (Settings → General → Remote commands). The
-// master only passes them on: the agent decides what may run (its fixed list
-// of forbidden commands, and the allowed lists), and refuses everything in
-// report-only mode. Nothing of it is stored: the lines and their output live
+// master only passes them on, with the session's current directory: the
+// agent decides what may run (its fixed list of forbidden commands, and the
+// read-only list), and refuses everything in report-only mode. Nothing of it is stored: the lines and their output live
 // in memory for a few minutes; the audit log records who opened a console on
 // which device, not the commands.
 
@@ -33,6 +33,7 @@ type consoleSession struct {
 	UserID  string
 	Last    int64
 	Run     string // the line running now
+	Cwd     string // the current directory, as the agent last said ("" = its start)
 }
 
 type consoleRun struct {
@@ -53,10 +54,8 @@ func consoleMode(u *User, set Settings) string {
 	switch {
 	case u == nil || !set.RemoteCmds:
 		return ""
-	case u.Role == RoleAdmin && set.RemoteFull:
-		return proto.ConsoleFull
 	case u.Role == RoleAdmin:
-		return proto.ConsoleList
+		return proto.ConsoleFull
 	case set.RemoteRO:
 		return proto.ConsoleReadOnly
 	}
@@ -130,7 +129,7 @@ func (s *Server) handleConsoleOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	c := &consoleSession{ID: "cs_" + randHex(8), AgentID: a.ID, UserID: u.ID, Last: now}
 	s.cons[c.ID] = c
-	what := map[string]string{proto.ConsoleFull: "full access", proto.ConsoleList: "allowed commands", proto.ConsoleReadOnly: "read-only commands"}[mode]
+	what := map[string]string{proto.ConsoleFull: "administrator", proto.ConsoleReadOnly: "read-only commands"}[mode]
 	s.audit.writeAgent(actor(r), clientIP(r), "agent.console", a, "console opened ("+what+")")
 	writeJSON(w, map[string]any{"session": c.ID})
 }
@@ -178,7 +177,7 @@ func (s *Server) handleConsoleRun(w http.ResponseWriter, r *http.Request) {
 	run := &consoleRun{ID: "c_" + randHex(8), AgentID: a.ID, Session: c.ID, Created: now}
 	s.conRuns[run.ID] = run
 	c.Run = run.ID
-	params, _ := json.Marshal(proto.ConsoleParams{Line: line, Mode: mode})
+	params, _ := json.Marshal(proto.ConsoleParams{Line: line, Mode: mode, Cwd: c.Cwd})
 	s.consoleSend(a.ID, proto.Command{ID: run.ID, Type: proto.CmdConsole, Params: params, Timeout: consoleNoAnswer})
 	writeJSON(w, map[string]any{"run": run.ID})
 }
@@ -241,6 +240,9 @@ func (s *Server) consoleResult(agentID string, res proto.Result) bool {
 	} else if json.Unmarshal(res.Data, &r.End) != nil {
 		r.Err = "the agent sent no readable answer"
 	}
+	if c := s.cons[r.Session]; c != nil && r.End.Cwd != "" {
+		c.Cwd = r.End.Cwd
+	}
 	return true
 }
 
@@ -270,6 +272,9 @@ func (s *Server) handleConsoleOut(w http.ResponseWriter, r *http.Request) {
 		res["code"], res["denied"], res["timeout"], res["stopped"], res["clipped"] = run.End.Code, run.End.Denied, run.End.Timeout, run.End.Stopped, run.End.Clipped
 		if run.Err != "" {
 			res["error"] = run.Err
+		}
+		if c := s.cons[run.Session]; c != nil && c.Cwd != "" {
+			res["cwd"] = c.Cwd
 		}
 	}
 	writeJSON(w, res)

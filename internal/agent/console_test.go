@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -35,27 +38,66 @@ func TestConsoleArgs(t *testing.T) {
 	if a, sh := consoleArgs(proto.ConsoleFull, "  df -h | head  "); !sh || len(a) != 1 || a[0] != "df -h | head" {
 		t.Errorf("full: %v %v", a, sh)
 	}
+	if a, sh := consoleArgs(proto.ConsoleFull, "exit 3"); !sh || len(a) != 1 {
+		t.Errorf("full, plain words: %v %v", a, sh)
+	}
+	for _, l := range []string{"ps aux", "ps -ef --forest", "ls -la /var/log", "uname -a", "uptime", "pwd", "cd /tmp", "cd"} {
+		if a, sh := consoleArgs(proto.ConsoleReadOnly, l); a == nil || sh {
+			t.Errorf("read-only %q: should run directly, got %v %v", l, a, sh)
+		}
+	}
 	for _, c := range []struct{ mode, line string }{
 		{proto.ConsoleFull, "mkfs /dev/sdb"}, {proto.ConsoleFull, ""}, {proto.ConsoleFull, strings.Repeat("x", proto.ConsoleMaxLine+1)},
-		{proto.ConsoleList, "df -h"}, {proto.ConsoleReadOnly, "uptime"}, {"", "uptime"}, {"other", "uptime"},
+		{proto.ConsoleFull, "cat /etc/shadow"}, {proto.ConsoleReadOnly, "cat /etc/os-release"}, {proto.ConsoleReadOnly, "df -h"},
+		{proto.ConsoleReadOnly, "ls; id"}, {proto.ConsoleReadOnly, "ls $(id)"}, {proto.ConsoleReadOnly, "ls /etc/*"}, {proto.ConsoleReadOnly, "ls ~"},
+		{proto.ConsoleReadOnly, "ls /etc/sudoers.d"}, {"", "uptime"}, {"list", "uptime"},
 	} {
 		if a, _ := consoleArgs(c.mode, c.line); a != nil {
 			t.Errorf("%s %q: should not run, got %v", c.mode, c.line, a)
 		}
 	}
-	// The lists, once they have commands: plain words only, started directly.
-	consoleAllowList = []string{"df"}
-	defer func() { consoleAllowList = []string{} }()
-	if a, sh := consoleArgs(proto.ConsoleList, "df -h"); sh || len(a) != 2 || a[0] != "df" {
-		t.Errorf("list: %v %v", a, sh)
-	}
-	for _, l := range []string{"df -h; ls", "df $(id)", "uptime"} {
-		if a, _ := consoleArgs(proto.ConsoleList, l); a != nil {
-			t.Errorf("list %q: should not run", l)
+}
+
+func TestConsoleOffLimits(t *testing.T) {
+	for _, l := range []string{
+		"cat /etc/shadow", "cat /etc/'sha'dow", `cat /etc/sha\dow`, "grep root /etc/passwd", "passwd root", "chpasswd",
+		"cat /etc/sudoers", "ls /etc/sudoers.d", "visudo", "echo x >> /etc/SUDOERS", "getent shadow", "cp /var/backups/shadow.bak /tmp",
+	} {
+		if !consoleDenied(l) {
+			t.Errorf("%q should be denied", l)
 		}
 	}
 }
 
+func TestConsoleCd(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "file"), nil, 0o644)
+	cwd := filepath.ToSlash(dir)
+	if to, msg := consoleCd(cwd, []string{"sub"}); msg != "" || to != cwd+"/sub" {
+		t.Errorf("cd sub: %q %q", to, msg)
+	}
+	if to, msg := consoleCd(cwd+"/sub", []string{".."}); msg != "" || to != cwd {
+		t.Errorf("cd ..: %q %q", to, msg)
+	}
+	if to, msg := consoleCd(cwd, []string{"nope"}); msg == "" || to != cwd {
+		t.Errorf("cd nope: %q %q", to, msg)
+	}
+	if to, msg := consoleCd(cwd, []string{"file"}); msg == "" || to != cwd {
+		t.Errorf("cd file: %q %q", to, msg)
+	}
+	if _, msg := consoleCd(cwd, []string{"a", "b"}); msg == "" {
+		t.Error("cd a b: no error")
+	}
+	if to, _ := consoleCd(cwd, nil); to != consoleHome() {
+		t.Errorf("cd: %q", to)
+	}
+	if runtime.GOOS != "windows" && (consoleDir(cwd) != cwd || consoleDir(cwd+"/gone") != consoleHome() || consoleDir("rel") != consoleHome()) {
+		t.Error("consoleDir")
+	}
+}
 func TestConsoleOut(t *testing.T) {
 	var got strings.Builder
 	o := &consoleOut{send: func(s string) { got.WriteString(s) }}

@@ -2338,7 +2338,7 @@ function AgentPage([id, tab]) {
     let hpos = 0, run = null, closed = false, timer = null;
     const m = openModal(html`<h3>Console · ${a.name}</h3>
       <div class="dim small" style="margin-bottom:8px">Each command stops after 15 seconds and gets no keyboard input. Type <b>exit</b> to end the session.</div>
-      <div class="console"><pre id="con-out"></pre><div class="conline"><span>console&gt;</span><input id="con-in" autocomplete="off" spellcheck="false" autofocus></div></div>
+      <div class="console"><pre id="con-out"></pre><div class="conline"><span>console&gt;</span><input id="con-in" autocomplete="off" spellcheck="false" autofocus></div><div class="concwd" id="con-cwd" title="Current directory">/root</div></div>
       <div class="actions"><button type="button" class="btn warn" data-act="stop" disabled>Stop</button><button type="button" class="btn ghost" data-act="close">Close</button></div>`, {
       wide: true,
       acts: { close: () => closeModal(), stop: () => stop() },
@@ -2363,6 +2363,7 @@ function AgentPage([id, tab]) {
       else if (r.stopped) write('[stopped]\n', 'con-note');
       else if (r.code) write(`[exit code ${r.code}]\n`, 'con-note');
       if (r.clipped) write('[output cut off at 64 KB]\n', 'con-note');
+      if (r.cwd) m.el.querySelector('#con-cwd').textContent = r.cwd;
       run = null;
       busy(false);
     };
@@ -4846,11 +4847,9 @@ function SettingsGeneral() {
             <div class="dim small">Activity › Remote Probes then also lists each batch of check results a remote probe sends, for 20 seconds, with the checks that failed. For all users.</div>`)}
         ${block('remote', 'Remote commands', 'A console on agent device pages: commands typed there run on the device', html`
             <label class="checkrow"><input type="checkbox" name="rc" ${s.remote_commands ? 'checked' : ''}> Enable remote commands</label>
-            <div class="dim small">Adds a Console button to the agent device pages. Every command stops after 15 seconds, gets no keyboard input and runs as root. Devices in report-only mode refuse remote commands. Opening a console is written to the audit log; the commands themselves are not.</div>
-            <label class="checkrow"><input type="checkbox" name="rcfull" ${s.remote_full ? 'checked' : ''}> Full access</label>
-            <div class="dim small">Administrators may run any command, through the shell, except what the agent never runs: formatting, partitioning and wiping disks, creating or removing volumes, switching the device off and stopping the agent. On systemd devices commands also have no access to disks. Off: only the agent's list of allowed commands (empty for now).</div>
+            <div class="dim small">Adds a Console button to the agent device pages. Administrators may run any command, as root, except what the agent never runs: formatting, partitioning and wiping disks, creating, changing or removing filesystems and volumes, switching the device off and stopping the agent. The account and sudo files (/etc/passwd, /etc/shadow, /etc/sudoers and the like) can never be read or changed from the console. Every command stops after 15 seconds and gets no keyboard input; cd and pwd work as in a terminal. Devices in report-only mode refuse remote commands. Opening a console is written to the audit log; the commands themselves are not.</div>
             <label class="checkrow"><input type="checkbox" name="rcro" ${s.remote_readonly ? 'checked' : ''}> Allow read-only users</label>
-            <div class="dim small">Read-only users may run the agent's read-only commands (none yet).</div>`)}
+            <div class="dim small">Read-only users may then open the console too, and run only cd, ls, pwd, uname, uptime and ps (with any options), without shell features such as pipes or wildcards.</div>`)}
         ${block('time', 'Time zone', 'The times on the website, of backups and of notifications', html`
             <div class="field">Time zone${pick('tz', zoneItems(s.time_zone), s.time_zone, { ph: 'Search a city, region or abbreviation…' })}</div>
             <div class="dim small">Every time on the website is shown in this zone, for every user, whatever zone their browser is in. Automatic backups run at 01:00 in it, and notifications use it for quiet hours and the daily summary. Summer time is followed automatically.</div>`)}
@@ -4960,7 +4959,7 @@ function SettingsGeneral() {
         chPreview(f);
       },
       'save-remote': async (f) => {
-        await POST('settings/remote', { remote_commands: f.rc.checked, remote_full: f.rcfull.checked, remote_readonly: f.rcro.checked });
+        await POST('settings/remote', { remote_commands: f.rc.checked, remote_readonly: f.rcro.checked });
         toast('Remote commands saved', 'ok');
       },
       'save-time': async (f) => {

@@ -417,6 +417,7 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 .conline { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); color: var(--green); }
 .conline input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; padding: 0; color: var(--text); font: inherit; box-shadow: none; }
 .conline input[readonly] { opacity: 0.5; }
+.concwd { padding: 0 12px 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 pre.unitlog { margin: 0; max-height: 300px; overflow: auto; padding: 10px 12px; border-radius: var(--r-md); background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 /* OS support: a timeline from the release date to the end of support. */
 .supl { display: flex; flex-direction: column; gap: 4px; min-width: 150px; }

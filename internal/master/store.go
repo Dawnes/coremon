@@ -40,11 +40,10 @@ type Settings struct {
 	TimeZone string `json:"time_zone,omitempty"`
 	// CertNames: extra names of the website certificate (Settings → Identity).
 	CertNames []string `json:"cert_names,omitempty"`
-	// Remote commands (console.go): on at all; administrators may run
-	// anything (else only the agent's allowed list); read-only users may run
-	// the agent's read-only list.
+	// Remote commands (console.go): on at all (administrators may then run
+	// anything but the agent's forbidden commands); read-only users may run
+	// the agent's few read-only commands.
 	RemoteCmds bool `json:"remote_commands,omitempty"`
-	RemoteFull bool `json:"remote_full,omitempty"`
 	RemoteRO   bool `json:"remote_readonly,omitempty"`
 }
 

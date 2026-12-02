@@ -2,17 +2,20 @@ package agent
 
 // Remote console: one command line from the console popup, run on this
 // device. What may run is decided here, never by the master alone:
-//   - full access: anything through /bin/sh, except the fixed list of
+//   - full (admins): anything through /bin/sh, except the fixed list of
 //     forbidden commands below;
-//   - allowed list / read-only list: only those commands, started directly
-//     (no shell). Both lists are empty for now: nothing runs.
-// Every line stops after proto.ConsoleLimitSec seconds, gets no input and no
-// terminal, and sends at most proto.ConsoleMaxOutput bytes of output. On a
-// systemd system it also runs without access to disks (consoleStart).
+//   - read-only: only cd, ls, pwd, uname, uptime and ps, started directly
+//     (no shell, plain words only).
+// In both modes the account and sudo files (consoleOffLimits) are hidden
+// from the line, and lines naming them are refused. Every line stops after
+// proto.ConsoleLimitSec seconds, gets no input and no terminal, and sends at
+// most proto.ConsoleMaxOutput bytes of output. cd and pwd are answered here:
+// the master keeps the current directory of the session.
 
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -23,22 +26,22 @@ import (
 	"coremon/internal/proto"
 )
 
-// The commands allowed without full access (first word of the line), per
-// mode. Empty for now.
-var (
-	consoleAllowList    = []string{}
-	consoleReadOnlyList = []string{}
-)
+// The commands of the read-only mode (first word of the line).
+var consoleReadOnlyList = []string{"cd", "ls", "pwd", "uname", "uptime", "ps"}
 
-// Never run from the console, whatever the mode: making or removing
-// filesystems, partitions and volumes, wiping disks, and switching the
-// device off. A prefix ends in "*".
+// Never run from the console, whatever the mode: making, changing or
+// removing filesystems, partitions and volumes, wiping disks, switching
+// the device off, and starting commands outside the console's limits. A
+// prefix ends in "*".
 var consoleForbidden = []string{
 	"mkfs*", "mke2fs", "mkswap", "mkdosfs", "mkntfs", "mkexfatfs", "mkfs.*",
-	"fdisk", "sfdisk", "cfdisk", "gdisk", "sgdisk", "cgdisk", "fixparts", "parted",
-	"wipefs", "blkdiscard", "shred",
-	"pvcreate", "pvremove", "vgcreate", "vgremove", "lvcreate", "lvremove",
+	"fdisk", "sfdisk", "cfdisk", "gdisk", "sgdisk", "cgdisk", "fixparts", "parted", "partprobe",
+	"wipefs", "blkdiscard", "shred", "fsck*", "e2fsck", "tune2fs", "resize2fs", "xfs_repair", "xfs_admin", "debugfs",
+	"pvcreate", "pvremove", "pvresize", "vgcreate", "vgremove", "vgextend", "vgreduce",
+	"lvcreate", "lvremove", "lvresize", "lvextend", "lvreduce",
 	"reboot", "shutdown", "poweroff", "halt",
+	"systemd-run", "nsenter",
+	"visudo", "vipw", "vigr", // the off-limits files (consoleOffLimitWords)
 }
 
 // Forbidden when both words appear in the line: the first word, and any
@@ -51,10 +54,16 @@ var consoleForbiddenPairs = []struct {
 	{"zpool", []string{"create", "destroy", "labelclear"}},
 	{"mdadm", []string{"--create", "-c", "--zero-superblock"}},
 	{"cryptsetup", []string{"luksformat", "erase", "lukserase"}},
+	{"btrfs", []string{"resize", "add", "delete", "remove", "balance", "replace", "rescue", "--repair"}},
 }
 
 // Stopping, disabling or killing the agent itself.
 var consoleAgentVerbs = []string{"stop", "disable", "kill", "mask", "restart", "try-restart", "reload-or-restart", "pkill", "killall"}
+
+// Never read or changed from the console: a line with a word containing
+// one of these is refused, and the files themselves are hidden from every
+// line (consoleOffLimits).
+var consoleOffLimitWords = []string{"passwd", "shadow", "sudoers"}
 
 // consoleWords: every word of a line in lower case, with quotes and
 // backslashes removed and shell operators taken as separators, so that
@@ -71,7 +80,8 @@ func consoleWords(line string) []string {
 	return strings.Fields(line)
 }
 
-// consoleDenied: the line contains a forbidden command.
+// consoleDenied: the line contains a forbidden command or names an
+// off-limits file.
 func consoleDenied(line string) bool {
 	words := consoleWords(line)
 	base := make([]string, len(words))
@@ -80,6 +90,11 @@ func consoleDenied(line string) bool {
 		base[i] = path.Base(w)
 		has[base[i]] = true
 		has[w] = true
+		for _, o := range consoleOffLimitWords {
+			if strings.Contains(w, o) {
+				return true
+			}
+		}
 	}
 	for i, b := range base {
 		for _, f := range consoleForbidden {
@@ -113,6 +128,9 @@ func consoleDenied(line string) bool {
 	return false
 }
 
+// Characters that make a line need the shell.
+const consoleShellChars = ";|&()`$<>{}!\\'\"*?[~\n"
+
 // consoleArgs: what to start for a line in a mode, and whether it goes
 // through the shell; nil when it may not run.
 func consoleArgs(mode, line string) (args []string, shell bool) {
@@ -120,28 +138,66 @@ func consoleArgs(mode, line string) (args []string, shell bool) {
 	if line == "" || len(line) > proto.ConsoleMaxLine || strings.ContainsRune(line, 0) || consoleDenied(line) {
 		return nil, false
 	}
-	var list []string
 	switch mode {
 	case proto.ConsoleFull:
 		return []string{line}, true
-	case proto.ConsoleList:
-		list = consoleAllowList
 	case proto.ConsoleReadOnly:
-		list = consoleReadOnlyList
-	default:
-		return nil, false
-	}
-	// Without the shell: plain words only.
-	if strings.ContainsAny(line, ";|&()`$<>{}!\\'\"*?~\n") {
-		return nil, false
-	}
-	f := strings.Fields(line)
-	for _, c := range list {
-		if f[0] == c {
-			return f, false
+		// Without the shell: plain words only.
+		if strings.ContainsAny(line, consoleShellChars) {
+			return nil, false
+		}
+		f := strings.Fields(line)
+		for _, c := range consoleReadOnlyList {
+			if f[0] == c {
+				return f, false
+			}
 		}
 	}
 	return nil, false
+}
+
+// consoleHome: where a session starts.
+func consoleHome() string {
+	if st, err := os.Stat("/root"); err == nil && st.IsDir() {
+		return "/root"
+	}
+	return "/"
+}
+
+// consoleDir: the session's directory if it still exists, else the start.
+func consoleDir(cwd string) string {
+	if cwd != "" && path.IsAbs(cwd) && path.Clean(cwd) == cwd && !strings.ContainsRune(cwd, 0) {
+		if st, err := os.Stat(cwd); err == nil && st.IsDir() {
+			return cwd
+		}
+	}
+	return consoleHome()
+}
+
+// consoleCd: the directory after "cd args" in cwd, or an error text.
+func consoleCd(cwd string, args []string) (string, string) {
+	if len(args) > 1 {
+		return cwd, "cd: too many arguments\n"
+	}
+	if len(args) == 0 {
+		return consoleHome(), ""
+	}
+	to := args[0]
+	if to == "~" || strings.HasPrefix(to, "~/") {
+		to = consoleHome() + to[1:]
+	}
+	if !path.IsAbs(to) {
+		to = path.Join(cwd, to)
+	}
+	to = path.Clean(to)
+	st, err := os.Stat(to)
+	switch {
+	case err != nil:
+		return cwd, "cd: " + args[0] + ": No such directory\n"
+	case !st.IsDir():
+		return cwd, "cd: " + args[0] + ": Not a directory\n"
+	}
+	return to, ""
 }
 
 var ansiRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[@-Z\\-_]`)
@@ -215,6 +271,27 @@ func (a *Agent) console(ctx context.Context, c proto.Command) proto.ConsoleEnd {
 		end.Denied = true
 		return end
 	}
+	cwd := consoleDir(p.Cwd)
+	end.Cwd = cwd
+	send := func(s string) { a.out.addRaw(c.ID, s) }
+	// cd and pwd on their own are answered here; in a longer line (cd x &&
+	// ls) cd lasts for that line only, as with sh -c.
+	f := strings.Fields(p.Line)
+	plain := !strings.ContainsAny(strings.TrimSpace(p.Line), strings.ReplaceAll(consoleShellChars, "~", ""))
+	switch {
+	case plain && f[0] == "cd":
+		to, msg := consoleCd(cwd, f[1:])
+		end.Cwd, end.Code = to, 0
+		if msg != "" {
+			send(msg)
+			end.Code = 1
+		}
+		return end
+	case plain && len(f) == 1 && f[0] == "pwd":
+		send(cwd + "\n")
+		end.Code = 0
+		return end
+	}
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
 	consoleStops.Lock()
@@ -225,10 +302,10 @@ func (a *Agent) console(ctx context.Context, c proto.Command) proto.ConsoleEnd {
 		delete(consoleStops.m, c.ID)
 		consoleStops.Unlock()
 	}()
-	out := &consoleOut{send: func(s string) { a.out.addRaw(c.ID, s) }}
+	out := &consoleOut{send: send}
 	limit, stopLimit := context.WithTimeout(run, proto.ConsoleLimitSec*time.Second)
 	defer stopLimit()
-	code, err := consoleStart(limit, c.ID, args, shell, out)
+	code, err := consoleStart(limit, c.ID, cwd, args, shell, out)
 	switch {
 	case run.Err() != nil && ctx.Err() == nil:
 		end.Stopped = true

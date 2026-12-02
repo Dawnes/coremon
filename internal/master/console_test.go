@@ -42,7 +42,7 @@ func TestConsole(t *testing.T) {
 	if code, _ := ro.do("POST", "/api/ui/settings/remote", `{"remote_commands":true}`); code != 403 {
 		t.Fatalf("read-only user changed the setting: %d", code)
 	}
-	if code, _ := c.do("POST", "/api/ui/settings/remote", `{"remote_commands":true,"remote_full":true}`); code != 200 {
+	if code, _ := c.do("POST", "/api/ui/settings/remote", `{"remote_commands":true}`); code != 200 {
 		t.Fatal("settings")
 	}
 	if _, body := c.do("GET", "/api/ui/agents/a_web", ""); !strings.Contains(body, `"console":true`) {
@@ -64,7 +64,7 @@ func TestConsole(t *testing.T) {
 		t.Errorf("someone else's session: %d", code)
 	}
 
-	// A line: to the agent with full access, output as it comes, then the end.
+	// A line: to the agent in the admin mode, output as it comes, then the end.
 	_, body := c.do("POST", "/api/ui/agents/a_web/console/run", `{"session":"`+ses+`","line":"df -h"}`)
 	var run struct{ Run string }
 	json.Unmarshal([]byte(body), &run)
@@ -92,9 +92,9 @@ func TestConsole(t *testing.T) {
 		t.Fatalf("first part: %v", m)
 	}
 	s.outputCore("a_web", proto.OutputBatch{Items: []proto.OutputItem{{CommandID: run.Run, Data: "20G\x1b\n"}}})
-	d, _ := json.Marshal(proto.ConsoleEnd{Code: 0})
+	d, _ := json.Marshal(proto.ConsoleEnd{Code: 0, Cwd: "/var/log"})
 	s.resultCore("a_web", proto.Result{CommandID: run.Run, OK: true, Data: d}, "127.0.0.1")
-	if m := out(27); m["out"] != "20G\n" || m["done"] != true || m["code"] != float64(0) {
+	if m := out(27); m["out"] != "20G\n" || m["done"] != true || m["code"] != float64(0) || m["cwd"] != "/var/log" {
 		t.Fatalf("end: %v", m)
 	}
 
@@ -110,8 +110,7 @@ func TestConsole(t *testing.T) {
 		t.Errorf("audit has more than the opening: %+v", all)
 	}
 
-	// Without full access: the agent's allowed list; stop takes a waiting line back.
-	c.do("POST", "/api/ui/settings/remote", `{"remote_commands":true}`)
+	// The next line goes with the current directory; stop takes a waiting line back.
 	_, body = c.do("POST", "/api/ui/agents/a_web/console/run", `{"session":"`+ses+`","line":"uptime"}`)
 	json.Unmarshal([]byte(body), &run)
 	c.do("POST", "/api/ui/agents/a_web/console/stop", `{"session":"`+ses+`"}`)
@@ -123,15 +122,29 @@ func TestConsole(t *testing.T) {
 		t.Errorf("stopped line still sent: %+v", cmds)
 	}
 	s.st.mu.Unlock()
-	_, body = c.do("POST", "/api/ui/agents/a_web/console/run", `{"session":"`+ses+`","line":"uptime"}`)
+	_, body = c.do("POST", "/api/ui/agents/a_web/console/run", `{"session":"`+ses+`","line":"ls"}`)
 	json.Unmarshal([]byte(body), &run)
 	s.st.mu.Lock()
 	cmds = s.takeCommands("a_web")
 	s.st.mu.Unlock()
-	if len(cmds) != 1 || json.Unmarshal(cmds[0].Params, &p) != nil || p.Mode != proto.ConsoleList {
-		t.Fatalf("list mode: %+v", cmds)
+	if len(cmds) != 1 || json.Unmarshal(cmds[0].Params, &p) != nil || p.Cwd != "/var/log" {
+		t.Fatalf("current directory not sent: %+v", cmds)
 	}
 
+	// Read-only users, once allowed: the read-only mode.
+	c.do("POST", "/api/ui/settings/remote", `{"remote_commands":true,"remote_readonly":true}`)
+	code, rses := open(ro)
+	if code != 200 {
+		t.Fatalf("read-only open: %d", code)
+	}
+	ro.do("POST", "/api/ui/agents/a_web/console/run", `{"session":"`+rses+`","line":"uptime"}`)
+	s.st.mu.Lock()
+	cmds = s.takeCommands("a_web")
+	s.st.mu.Unlock()
+	p = proto.ConsoleParams{}
+	if len(cmds) != 1 || json.Unmarshal(cmds[0].Params, &p) != nil || p.Mode != proto.ConsoleReadOnly || p.Cwd != "" {
+		t.Fatalf("read-only mode: %+v", cmds)
+	}
 	// Report-only devices refuse; turning remote commands off ends the session.
 	a.Status = StatusReportOnly
 	if code, _ := open(c); code != 409 {

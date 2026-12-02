@@ -20,6 +20,9 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "console-exec" {
+		agent.ConsoleExec(os.Args[2:]) // does not return
+	}
 	cfg := flag.String("config", "/etc/coremon/agent.json", "config file")
 	state := flag.String("state", "/var/lib/coremon", "state directory")
 	flag.Parse()

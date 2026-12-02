@@ -34,7 +34,6 @@ type settingsBlock struct {
 	ProbeResultsShown  bool   `json:"probe_results_shown"`
 	TimeZone           string `json:"time_zone"`
 	RemoteCmds         bool   `json:"remote_commands"`
-	RemoteFull         bool   `json:"remote_full"`
 	RemoteRO           bool   `json:"remote_readonly"`
 }
 
@@ -151,8 +150,8 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 		set.TimeZone = req.TimeZone
 		detail = "time zone " + old.TimeZone + " → " + set.TimeZone
 	case "remote":
-		set.RemoteCmds, set.RemoteFull, set.RemoteRO = req.RemoteCmds, req.RemoteFull, req.RemoteRO
-		detail = fmt.Sprintf("remote commands %s, full access %s, read-only users %s", onOff(set.RemoteCmds), onOff(set.RemoteFull), onOff(set.RemoteRO))
+		set.RemoteCmds, set.RemoteRO = req.RemoteCmds, req.RemoteRO
+		detail = fmt.Sprintf("remote commands %s, read-only users %s", onOff(set.RemoteCmds), onOff(set.RemoteRO))
 		if !set.RemoteCmds {
 			s.cons = nil // open consoles end
 		}

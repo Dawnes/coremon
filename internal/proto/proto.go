@@ -159,18 +159,18 @@ const (
 	CmdConsoleStop = "console.stop"
 )
 
-// Console modes: what the user may run. Full: anything except the agent's
-// fixed list of forbidden commands; list and readonly: only the agent's
-// allowed commands for that mode.
+// Console modes: what the user may run. Full (admins): anything except the
+// agent's fixed list of forbidden commands; readonly: only the agent's few
+// read-only commands.
 const (
 	ConsoleFull     = "full"
-	ConsoleList     = "list"
 	ConsoleReadOnly = "readonly"
 )
 
 type ConsoleParams struct {
 	Line string `json:"line"`
 	Mode string `json:"mode"`
+	Cwd  string `json:"cwd,omitempty"` // the session's current directory ("" = /root)
 }
 
 type ConsoleStopParams struct {
@@ -178,11 +178,12 @@ type ConsoleStopParams struct {
 }
 
 type ConsoleEnd struct {
-	Code    int  `json:"code"`              // exit code (-1: not started or killed)
-	Denied  bool `json:"denied,omitempty"`  // not allowed: nothing was run
-	Timeout bool `json:"timeout,omitempty"` // stopped after ConsoleLimitSec
-	Stopped bool `json:"stopped,omitempty"` // stopped by the user
-	Clipped bool `json:"clipped,omitempty"` // more output than ConsoleMaxOutput
+	Code    int    `json:"code"`              // exit code (-1: not started or killed)
+	Denied  bool   `json:"denied,omitempty"`  // not allowed: nothing was run
+	Timeout bool   `json:"timeout,omitempty"` // stopped after ConsoleLimitSec
+	Stopped bool   `json:"stopped,omitempty"` // stopped by the user
+	Clipped bool   `json:"clipped,omitempty"` // more output than ConsoleMaxOutput
+	Cwd     string `json:"cwd,omitempty"`     // the current directory after the line (cd)
 }
 
 const (
