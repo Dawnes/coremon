@@ -241,7 +241,7 @@ func (s *Server) handleAgentGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"agent": s.view(a, true), "jobs": s.jobsFor(a.ID, 50, false),
-		"repo": s.repo.summary(), "groups": s.st.st.Groups,
+		"repo": s.repo.summary(), "groups": s.st.st.Groups, "console": consoleMode(userFrom(r), s.st.st.Settings) != "",
 		"presets": svcPresets, "svc_methods": svcMethods, "svc_limits": svcLimits})
 }
 

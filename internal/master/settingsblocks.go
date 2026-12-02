@@ -8,6 +8,7 @@ package master
 //   - lookups: OS support dates, vulnerability checks, GitHub repository
 //   - history: audit log, job history and check history retention, received probe results
 //   - time:    the time zone of the installation
+//   - remote:  remote commands (the console on agent device pages)
 
 import (
 	"fmt"
@@ -32,6 +33,9 @@ type settingsBlock struct {
 	CheckHistDays      int    `json:"check_history_days"`
 	ProbeResultsShown  bool   `json:"probe_results_shown"`
 	TimeZone           string `json:"time_zone"`
+	RemoteCmds         bool   `json:"remote_commands"`
+	RemoteFull         bool   `json:"remote_full"`
+	RemoteRO           bool   `json:"remote_readonly"`
 }
 
 func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +115,7 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 			bad("unknown time zone " + req.TimeZone)
 			return
 		}
+	case "remote":
 	default:
 		http.Error(w, "unknown settings block", http.StatusNotFound)
 		return
@@ -145,6 +150,12 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 	case "time":
 		set.TimeZone = req.TimeZone
 		detail = "time zone " + old.TimeZone + " → " + set.TimeZone
+	case "remote":
+		set.RemoteCmds, set.RemoteFull, set.RemoteRO = req.RemoteCmds, req.RemoteFull, req.RemoteRO
+		detail = fmt.Sprintf("remote commands %s, full access %s, read-only users %s", onOff(set.RemoteCmds), onOff(set.RemoteFull), onOff(set.RemoteRO))
+		if !set.RemoteCmds {
+			s.cons = nil // open consoles end
+		}
 	}
 	now := *set
 	s.st.markDirty()

@@ -337,7 +337,7 @@ func (s *Server) takeCommands(agentID string) []proto.Command {
 	if len(out) > 0 {
 		s.st.markJobs()
 	}
-	return out
+	return append(out, s.consoleTake(a, now)...)
 }
 
 func (s *Server) outputCore(agentID string, req proto.OutputBatch) {
@@ -349,6 +349,9 @@ func (s *Server) outputCore(agentID string, req proto.OutputBatch) {
 	}
 	upgradeOnly := s.belowMin(a)
 	for _, it := range req.Items {
+		if s.consoleOutput(agentID, it.CommandID, it.Data) {
+			continue
+		}
 		j := s.st.jobByID(it.CommandID)
 		if j == nil || j.AgentID != agentID || j.Status != JobRunning || j.LogSize >= maxJobLog {
 			continue
@@ -374,6 +377,9 @@ func (s *Server) resultCore(agentID string, res proto.Result, ip string) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
 	a := s.st.st.Agents[agentID]
+	if a != nil && s.consoleResult(a.ID, res) {
+		return
+	}
 	j := s.st.jobByID(res.CommandID)
 	if a == nil || j == nil || j.AgentID != a.ID || j.done() {
 		return

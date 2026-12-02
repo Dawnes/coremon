@@ -272,12 +272,15 @@ func (a *Agent) pollLoop(ctx context.Context) {
 }
 
 func immediate(t string) bool {
-	return t == proto.CmdSetMode || t == proto.CmdSetPins || t == proto.CmdPing || t == proto.CmdProbeList || t == proto.CmdProbeClear
+	return t == proto.CmdSetMode || t == proto.CmdSetPins || t == proto.CmdPing || t == proto.CmdProbeList || t == proto.CmdProbeClear ||
+		t == proto.CmdConsoleStop
 }
 
 // slowImmediate: answered right away, but in its own goroutine since it may
-// take seconds (reading Proxmox).
-func slowImmediate(t string) bool { return t == proto.CmdGuests || t == proto.CmdUnitLog }
+// take seconds (reading Proxmox, a console line).
+func slowImmediate(t string) bool {
+	return t == proto.CmdGuests || t == proto.CmdUnitLog || t == proto.CmdConsole
+}
 
 func (a *Agent) claim(id string) bool {
 	a.mu.Lock()
@@ -425,6 +428,15 @@ func (a *Agent) execute(ctx context.Context, c proto.Command) {
 			if l, err = unitLog(p.Unit); err == nil {
 				data, _ = json.Marshal(l)
 			}
+		}
+	case proto.CmdConsole:
+		// The agent decides what may run (console.go); refused in
+		// report-only mode. The output goes up as it comes.
+		data, _ = json.Marshal(a.console(ctx, c))
+	case proto.CmdConsoleStop:
+		var p proto.ConsoleStopParams
+		if err = json.Unmarshal(c.Params, &p); err == nil {
+			consoleStopRun(p.Run)
 		}
 	case proto.CmdProbeClear:
 		a.pr.clear()

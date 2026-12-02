@@ -152,6 +152,14 @@ as **agentless** devices: the master itself pings them and checks their services
   (the installer adds it when missing).
 * **Maintenance**: pause all checks of a device for 5 minutes up to 4 hours, or
   until ended by hand; no automatic jobs run and no failures are shown meanwhile.
+* **Remote commands** (off by default, Settings → General): a console on agent
+  device pages where commands run on the device, the output showing as it comes.
+  Every command stops after 15 seconds and gets no keyboard input. With full
+  access administrators may run anything, except what the agent never runs:
+  formatting, partitioning and wiping disks, creating or removing volumes,
+  switching the device off and stopping the agent; on systemd devices commands
+  also run without access to disks. Devices in report-only mode refuse them.
+  Opening a console is written to the audit log.
 * **Updates**: update the master and the agents from the website.
 * **Users**: administrators and read-only users, optional two-factor sign-in
   with an authenticator app (optionally not asked from trusted networks), and

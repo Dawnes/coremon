@@ -56,6 +56,7 @@ const ICONS = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   send: '<path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4 18-7Z"/>',
+  terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',
 };
 const icon = (n) => raw(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`);
 
@@ -2125,6 +2126,8 @@ function AgentPage([id, tab]) {
         <span class="spacer"></span>
         ${a.busy ? html`<span class="row muted"><span class="spin"></span>${a.busy} job(s) active</span>` : ''}
         ${!a.removing && !a.below_min ? html`<button class="btn sm" data-act="ping" title="Check the connection and keys with the agent now; nothing is done on the device">${icon('pulse')} Ping</button>` : ''}
+        ${st.data?.console && a.status === 'active' && !a.removing && !a.below_min ? html`<button class="btn sm" data-act="console" ${a.online && !a.agent_report_only ? '' : 'disabled'}
+          title="${a.online ? 'Type commands that run on this device' : 'The device is offline'}">${icon('terminal')} Console</button>` : ''}
         ${a.status === 'active' && !a.below_min && canChange() ? html`<button class="btn warn sm" data-act="reboot" ${a.online ? '' : 'disabled'}
           title="${a.online ? 'Reboot this device' : maintBlocked(a) ? MAINT_OFF : 'The device is offline'}">${icon('refresh')} Reboot</button>` : ''}
         ${a.maint ? maintButton(a) : ''}
@@ -2324,6 +2327,86 @@ function AgentPage([id, tab]) {
       <span class="dim small">${fu.n > 0 ? `${fu.n} failed` : 'none failing'}${fu.ignored.length + fu.quiet.length ? ` · ${fu.ignored.length + fu.quiet.length} ignored` : ''}</span></div>
       <table class="tbl"><tbody>${fu.active.map((u) => row(u, 'failed'))}${fu.ignored.map((u) => row(u, 'ignored'))}${fu.quiet.map((u) => row(u, 'quiet'))}</tbody></table>
       ${more > 0 ? html`<div class="dim small" style="margin-top:6px">and ${more} more not listed by the agent.</div>` : ''}</div>`;
+  }
+  // The remote console (Settings → General → Remote commands): one line at a
+  // time runs on the device, the output shows as it comes. "exit" ends the
+  // session; a line the agent refuses answers "Not allowed".
+  async function consoleModal(a) {
+    let ses;
+    try { ses = (await POST(`agents/${id}/console/open`)).session; } catch (e) { return fail(e); }
+    const hist = [];
+    let hpos = 0, run = null, closed = false, timer = null;
+    const m = openModal(html`<h3>Console · ${a.name}</h3>
+      <div class="dim small" style="margin-bottom:8px">Each command stops after 15 seconds and gets no keyboard input. Type <b>exit</b> to end the session.</div>
+      <div class="console"><pre id="con-out"></pre><div class="conline"><span>console&gt;</span><input id="con-in" autocomplete="off" spellcheck="false" autofocus></div></div>
+      <div class="actions"><button type="button" class="btn warn" data-act="stop" disabled>Stop</button><button type="button" class="btn ghost" data-act="close">Close</button></div>`, {
+      wide: true,
+      acts: { close: () => closeModal(), stop: () => stop() },
+      onClose: () => { closed = true; clearTimeout(timer); POST(`agents/${id}/console/close`, { session: ses }).catch(() => {}); },
+    });
+    const out = m.el.querySelector('#con-out'), inp = m.el.querySelector('#con-in'), stopBtn = m.el.querySelector('[data-act=stop]');
+    const write = (s, cls) => {
+      const atEnd = out.scrollHeight - out.scrollTop - out.clientHeight < 30;
+      const n = document.createElement('span');
+      if (cls) n.className = cls;
+      n.textContent = s;
+      out.appendChild(n);
+      if (atEnd) out.scrollTop = out.scrollHeight;
+    };
+    const busy = (on) => { inp.readOnly = on; stopBtn.disabled = !on; if (!on) inp.focus(); };
+    const ended = (r) => {
+      const last = out.lastChild?.textContent || '';
+      if (last && !last.endsWith('\n')) write('\n');
+      if (r.denied) write('Not allowed\n', 'con-no');
+      else if (r.error) write(r.error + '\n', 'con-no');
+      else if (r.timeout) write(`[stopped after 15 seconds]\n`, 'con-note');
+      else if (r.stopped) write('[stopped]\n', 'con-note');
+      else if (r.code) write(`[exit code ${r.code}]\n`, 'con-note');
+      if (r.clipped) write('[output cut off at 64 KB]\n', 'con-note');
+      run = null;
+      busy(false);
+    };
+    async function follow(from) {
+      if (closed || !run) return;
+      let r;
+      try { r = await GET(`agents/${id}/console/run/${run}?from=${from}`); } catch (e) { return ended({ error: e.message }); }
+      if (closed) return;
+      if (r.out) write(r.out);
+      if (r.done) return ended(r);
+      timer = setTimeout(() => follow(r.next), 400);
+    }
+    async function send(line) {
+      write(`console> ${line}\n`, 'con-cmd');
+      if (line.trim() === 'exit') { closeModal(); return; }
+      if (!line.trim()) return;
+      busy(true);
+      try {
+        const r = await POST(`agents/${id}/console/run`, { session: ses, line });
+        if (r.denied) return ended({ denied: true });
+        run = r.run;
+        follow(0);
+      } catch (e) { ended({ error: e.message }); }
+    }
+    function stop() { if (run) POST(`agents/${id}/console/stop`, { session: ses }).catch(() => {}); }
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (inp.readOnly) return;
+        const line = inp.value;
+        inp.value = '';
+        if (line.trim() && hist[hist.length - 1] !== line) hist.push(line);
+        hpos = hist.length;
+        send(line);
+      } else if (e.key === 'ArrowUp' && hpos > 0) {
+        e.preventDefault(); inp.value = hist[--hpos];
+      } else if (e.key === 'ArrowDown' && hpos < hist.length) {
+        e.preventDefault(); hpos++; inp.value = hist[hpos] ?? '';
+      } else if (e.key === 'c' && e.ctrlKey && run) {
+        e.preventDefault(); stop();
+      }
+    });
+    m.el.querySelector('.console').addEventListener('mouseup', () => { if (!getSelection().toString()) inp.focus(); });
+    inp.focus();
   }
   // The Details popup of a failed service: its status and last log lines,
   // fetched from the device only when an admin asks; nothing is kept.
@@ -2559,6 +2642,7 @@ function AgentPage([id, tab]) {
         await POST('agents/' + id, { report_only: false }); toast('Changes allowed', 'ok'); refresh();
       },
       ping: () => pingModal(a()),
+      console: () => consoleModal(a()),
       'agent-edit': async () => agentEditModal(await GET('overview'), a(), refresh),
       'probe-clear': async () => {
         const p = a().probe;
@@ -4760,6 +4844,13 @@ function SettingsGeneral() {
             <div class="dim small" id="chist-info"></div>
             <label class="checkrow"><input type="checkbox" name="proberesults" ${s.probe_results_shown ? 'checked' : ''}> Show received probe results on Remote Probes</label>
             <div class="dim small">Activity › Remote Probes then also lists each batch of check results a remote probe sends, for 20 seconds, with the checks that failed. For all users.</div>`)}
+        ${block('remote', 'Remote commands', 'A console on agent device pages: commands typed there run on the device', html`
+            <label class="checkrow"><input type="checkbox" name="rc" ${s.remote_commands ? 'checked' : ''}> Enable remote commands</label>
+            <div class="dim small">Adds a Console button to the agent device pages. Every command stops after 15 seconds, gets no keyboard input and runs as root. Devices in report-only mode refuse remote commands. Opening a console is written to the audit log; the commands themselves are not.</div>
+            <label class="checkrow"><input type="checkbox" name="rcfull" ${s.remote_full ? 'checked' : ''}> Full access</label>
+            <div class="dim small">Administrators may run any command, through the shell, except what the agent never runs: formatting, partitioning and wiping disks, creating or removing volumes, switching the device off and stopping the agent. On systemd devices commands also have no access to disks. Off: only the agent's list of allowed commands (empty for now).</div>
+            <label class="checkrow"><input type="checkbox" name="rcro" ${s.remote_readonly ? 'checked' : ''}> Allow read-only users</label>
+            <div class="dim small">Read-only users may run the agent's read-only commands (none yet).</div>`)}
         ${block('time', 'Time zone', 'The times on the website, of backups and of notifications', html`
             <div class="field">Time zone${pick('tz', zoneItems(s.time_zone), s.time_zone, { ph: 'Search a city, region or abbreviation…' })}</div>
             <div class="dim small">Every time on the website is shown in this zone, for every user, whatever zone their browser is in. Automatic backups run at 01:00 in it, and notifications use it for quiet hours and the daily summary. Summer time is followed automatically.</div>`)}
@@ -4867,6 +4958,10 @@ function SettingsGeneral() {
         toast('History & display saved', 'ok');
         preview(f);
         chPreview(f);
+      },
+      'save-remote': async (f) => {
+        await POST('settings/remote', { remote_commands: f.rc.checked, remote_full: f.rcfull.checked, remote_readonly: f.rcro.checked });
+        toast('Remote commands saved', 'ok');
       },
       'save-time': async (f) => {
         const res = await POST('settings/time', { time_zone: f.tz.value });

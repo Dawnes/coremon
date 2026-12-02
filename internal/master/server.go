@@ -68,29 +68,33 @@ type Server struct {
 	signingKeyB64 string
 	wakes         map[string]chan struct{}
 	pings         map[string]chan proto.Result
-	polls         map[string]chan struct{}
-	agentRate     rateLimiter
-	intake        intake
-	enrolls       enrollGuard
-	hashSem       chan struct{}
-	tfa           twoFAState
-	bk            backupState
-	exit          func(int) // os.Exit; tests replace it
-	idx           *indexSync
-	nonces        nonceCache
-	osi           osInfo
-	vul           vulnStore
-	loc           localState
-	up            upstreamState
-	ntf           notifyState
-	pinger        pingFunc
-	svcCheck      svcCheckFunc
-	checksDirty   bool              // check results changed; guarded by st.mu
-	firstCheck    map[string]bool   // agents checked because they had no results; guarded by st.mu
-	probeWant     map[string]string // check list version per probe agent; guarded by st.mu
-	probeRecv     []probeDelivery   // recent result deliveries (memory only); guarded by st.mu
-	checksMu      sync.Mutex        // one write of checks.dat at a time
-	histMu        sync.RWMutex      // the day files of the check history (historyfile.go)
+	// Remote console (console.go), all under st.mu.
+	cons        map[string]*consoleSession
+	conRuns     map[string]*consoleRun
+	conQueue    map[string][]proto.Command
+	polls       map[string]chan struct{}
+	agentRate   rateLimiter
+	intake      intake
+	enrolls     enrollGuard
+	hashSem     chan struct{}
+	tfa         twoFAState
+	bk          backupState
+	exit        func(int) // os.Exit; tests replace it
+	idx         *indexSync
+	nonces      nonceCache
+	osi         osInfo
+	vul         vulnStore
+	loc         localState
+	up          upstreamState
+	ntf         notifyState
+	pinger      pingFunc
+	svcCheck    svcCheckFunc
+	checksDirty bool              // check results changed; guarded by st.mu
+	firstCheck  map[string]bool   // agents checked because they had no results; guarded by st.mu
+	probeWant   map[string]string // check list version per probe agent; guarded by st.mu
+	probeRecv   []probeDelivery   // recent result deliveries (memory only); guarded by st.mu
+	checksMu    sync.Mutex        // one write of checks.dat at a time
+	histMu      sync.RWMutex      // the day files of the check history (historyfile.go)
 
 	handler http.Handler
 
@@ -384,6 +388,12 @@ func (s *Server) routes() http.Handler {
 	change("POST /api/ui/agents/{id}/guests/{gid}/monitor", s.handleGuestMonitor)
 	change("POST /api/ui/agents/{id}/units/ignore", s.handleUnitIgnore)
 	change("POST /api/ui/agents/{id}/units/log", s.handleUnitLog)
+	// Remote console: read-only users too, when the settings allow it (console.go checks).
+	view("POST /api/ui/agents/{id}/console/open", s.handleConsoleOpen)
+	view("POST /api/ui/agents/{id}/console/run", s.handleConsoleRun)
+	view("GET /api/ui/agents/{id}/console/run/{run}", s.handleConsoleOut)
+	view("POST /api/ui/agents/{id}/console/stop", s.handleConsoleStop)
+	view("POST /api/ui/agents/{id}/console/close", s.handleConsoleClose)
 	view("POST /api/ui/agents/{id}/ping", s.handlePing)
 	change("POST /api/ui/agents/{id}", s.handleAgentUpdate)
 	change("POST /api/ui/agents/{id}/approve", s.handleApprove)

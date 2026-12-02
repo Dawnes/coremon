@@ -150,6 +150,47 @@ type UnitLog struct {
 // UnitLogLines: how many log lines CmdUnitLog sends.
 const UnitLogLines = 75
 
+// Remote console: one command line typed in the console popup. The output
+// goes through the normal output upload (OutputItem with the command ID) as
+// it comes; the result says how it ended (data ConsoleEnd). CmdConsoleStop
+// ends a running line early (params ConsoleStopParams).
+const (
+	CmdConsole     = "console.run"
+	CmdConsoleStop = "console.stop"
+)
+
+// Console modes: what the user may run. Full: anything except the agent's
+// fixed list of forbidden commands; list and readonly: only the agent's
+// allowed commands for that mode.
+const (
+	ConsoleFull     = "full"
+	ConsoleList     = "list"
+	ConsoleReadOnly = "readonly"
+)
+
+type ConsoleParams struct {
+	Line string `json:"line"`
+	Mode string `json:"mode"`
+}
+
+type ConsoleStopParams struct {
+	Run string `json:"run"` // the command ID of the line to stop
+}
+
+type ConsoleEnd struct {
+	Code    int  `json:"code"`              // exit code (-1: not started or killed)
+	Denied  bool `json:"denied,omitempty"`  // not allowed: nothing was run
+	Timeout bool `json:"timeout,omitempty"` // stopped after ConsoleLimitSec
+	Stopped bool `json:"stopped,omitempty"` // stopped by the user
+	Clipped bool `json:"clipped,omitempty"` // more output than ConsoleMaxOutput
+}
+
+const (
+	ConsoleLimitSec  = 15
+	ConsoleMaxOutput = 64 << 10
+	ConsoleMaxLine   = 2048
+)
+
 // GuestReport: the containers and VMs on this Proxmox VE node (not those on
 // other nodes of a cluster).
 type GuestReport struct {

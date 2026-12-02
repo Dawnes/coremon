@@ -44,6 +44,19 @@ func (o *outputBuffer) add(cmdID, line string) {
 	}
 }
 
+// addRaw: output as it comes (console), without adding a line end.
+func (o *outputBuffer) addRaw(cmdID, s string) {
+	o.mu.Lock()
+	b, ok := o.bufs[cmdID]
+	if !ok {
+		b = &strings.Builder{}
+		o.bufs[cmdID] = b
+		o.order = append(o.order, cmdID)
+	}
+	b.WriteString(s)
+	o.mu.Unlock()
+}
+
 func (o *outputBuffer) take() []proto.OutputItem {
 	o.mu.Lock()
 	defer o.mu.Unlock()
