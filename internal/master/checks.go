@@ -80,7 +80,7 @@ func (c *Checks) service(id string) *Service {
 }
 
 // checkDev: a device with checks, agentless or agent, or a virtual device
-// with heartbeats (its only checks: no address, no ping).
+// with Passive Pushes (its only checks: no address, no ping).
 type checkDev struct {
 	*Checks
 	ID      string
@@ -164,7 +164,7 @@ func (s *Server) checkDevOr404(w http.ResponseWriter, r *http.Request, create bo
 			v := s.st.st.Virtuals[id]
 			return &checkDev{Checks: &Checks{PingMode: pingRemoved}, ID: v.ID, Name: v.Name, Virtual: v}
 		}
-		http.Error(w, "this device has no heartbeats", http.StatusNotFound)
+		http.Error(w, "this device has no Passive Pushes", http.StatusNotFound)
 		return nil
 	}
 	if s.st.st.Agents[id] != nil {

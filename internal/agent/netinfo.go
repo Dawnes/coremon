@@ -1,6 +1,7 @@
 package agent
 
-// Network facts: default route and DNS servers.
+// Network facts: default route and DNS servers, parsed from
+// /proc/net/route and resolv.conf contents.
 
 import (
 	"encoding/binary"
@@ -9,9 +10,6 @@ import (
 	"strconv"
 	"strings"
 )
-
-// Network facts: parsed from /proc/net/route and resolv.conf files. The
-// parsers take file contents so they can be tested on any platform.
 
 func defaultGateway(route string) (gw, iface string) {
 	best := -1

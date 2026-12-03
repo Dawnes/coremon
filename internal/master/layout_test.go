@@ -9,8 +9,7 @@ import (
 	"testing"
 )
 
-// Reordering systems when there are no groups at all must keep the group
-// list an empty list: the dashboard broke on null (master 0.3.5 and older).
+// Reordering without groups keeps the group list empty, not null.
 func TestLayoutWithoutGroups(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")

@@ -1,17 +1,9 @@
 package master
 
-// Virtual devices: a place in the network that Coremon cannot check, such as
-// an unmanaged switch, so that "Connected via" can still describe the
-// network. A virtual device has a name, a group and a "Connected via", but
-// no address and no checks. It never causes "unreachable" itself: it passes
-// on the state of the devices above it. It can have heartbeats (push.go):
-// services that devices or jobs elsewhere call; they make it a Problem when
-// one is missed, never unreachable.
-//
-// One virtual device is special: Upstream (the internet connection). It is
-// only created and removed in Settings → Upstream, where the master also
-// pings a few public addresses to show whether the internet answers (see
-// internetcheck.go). It is the top of the network map.
+// Virtual devices: a place in the network Coremon cannot check, such as an
+// unmanaged switch, so "Connected via" can still describe the network. It
+// never causes "unreachable" itself. It can have Passive Pushes only.
+// Upstream (the internet connection, internetcheck.go) is a special one.
 
 import (
 	"fmt"
@@ -29,7 +21,7 @@ type VirtualDevice struct {
 	Via     string `json:"via,omitempty"`
 	// Special: "upstream" for the internet connection (Settings → Upstream).
 	Special string `json:"special,omitempty"`
-	// Checks: only heartbeats (no address, no ping); nil until the first.
+	// Checks: only Passive Pushes (no address, no ping); nil until the first.
 	Checks *Checks `json:"checks,omitempty"`
 }
 
@@ -51,7 +43,7 @@ type virtualView struct {
 	Special  string   `json:"special,omitempty"`
 	Unreach  *devRef  `json:"unreach,omitempty"` // a device above it is down or in maintenance
 	Monitor  string   `json:"monitor"`           // always "virtual"
-	// Checks: its heartbeats, once it has had one.
+	// Checks: its Passive Pushes, once it has had one.
 	Checks *localView `json:"checks,omitempty"`
 }
 

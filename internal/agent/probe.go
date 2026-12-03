@@ -196,7 +196,6 @@ func (p *prober) due(now time.Time) []proto.ProbeCheck {
 	return out
 }
 
-// run performs one check.
 func (p *prober) run(ctx context.Context, c proto.ProbeCheck) proto.ProbeResult {
 	timeout := time.Duration(c.Timeout) * time.Second
 	ctx, cancel := context.WithTimeout(ctx, 4*timeout+time.Second) // HTTPS may need a second connection
@@ -282,7 +281,6 @@ func (p *prober) record(c proto.ProbeCheck, res proto.ProbeResult, now time.Time
 	}
 }
 
-// loop runs the checks until ctx ends.
 func (p *prober) loop(ctx context.Context) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()

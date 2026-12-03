@@ -179,6 +179,14 @@ func (s *Server) orderedAgents() []*Agent {
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
+	// A newer master that is not running yet (also while it installs):
+	// shown to administrators on the Overview.
+	var upd map[string]any
+	if u := userFrom(r); u != nil && u.Role == RoleAdmin {
+		if o := s.currentOffer(); o != nil && versionLess(s.cfg.Version, o.Version) {
+			upd = map[string]any{"version": o.Version, "test": o.Path != ""}
+		}
+	}
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
 	agents := []agentView{}
@@ -199,6 +207,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"agents": agents, "groups": s.st.st.Groups, "active_jobs": active, "server_time": time.Now().Unix(),
 		"settings": s.st.st.Settings, "repo": s.repo.summary(),
 		"virtuals": s.virtualViews(), "upstream": s.upstreamView(), "gateway": s.gateway(),
+		"master_update": upd,
 	})
 }
 

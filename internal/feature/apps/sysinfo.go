@@ -1,6 +1,7 @@
 package apps
 
-// Parsers for service, socket and port information.
+// Parsers for service, socket and port information; collecting is in
+// sysinfo_linux.go.
 
 import (
 	"encoding/hex"
@@ -8,10 +9,6 @@ import (
 	"strconv"
 	"strings"
 )
-
-// Parsers for service and socket information. They take command output and
-// file contents, so they can be tested on any platform; collecting is in
-// sysinfo_linux.go.
 
 func parseListUnits(out string, into map[string]bool) {
 	for _, line := range strings.Split(out, "\n") {

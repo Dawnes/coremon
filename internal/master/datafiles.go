@@ -8,12 +8,10 @@ package master
 //	            last contact) and agent updates in progress
 //	jobs.dat    the jobs
 //
-// (checks.dat, with the agentless check results, is in checksfile.go.)
-// A file is only written when its content changed. agents.dat is written
-// at most once a minute, and when only last-seen times changed at most
-// every 15 minutes; everything is written at shutdown. A missing or
-// damaged agents.dat or jobs.dat costs only that data: the agents report
-// again within a heartbeat and are checked again right away.
+// A file is only written when its content changed; agents.dat at most once
+// a minute (every 15 minutes when only last-seen times changed), everything
+// at shutdown. Losing agents.dat or jobs.dat costs only that data. Check
+// results are in checks.dat (checksfile.go).
 
 import (
 	"crypto/sha256"

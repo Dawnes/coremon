@@ -1,6 +1,8 @@
 package agent
 
-// System health: failed services, automatic updates, last upgrade.
+// System health: failed services, automatic updates, last upgrade. The
+// parsers take text so they can be tested anywhere; collecting is in
+// health_linux.go.
 
 import (
 	"bufio"
@@ -10,10 +12,6 @@ import (
 
 	"coremon/internal/proto"
 )
-
-// System health: failed services, automatic updates, last upgrade. The
-// parsers take command output and file contents so they can be tested on
-// any platform; collecting is in health_linux.go.
 
 const (
 	healthEvery = 5 * time.Minute

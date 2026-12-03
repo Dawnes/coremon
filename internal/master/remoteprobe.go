@@ -1,16 +1,10 @@
 package master
 
-// Remote probes ("Checked by"): an agentless device can be checked by an
-// agent on another system instead of by the master, for networks the
-// master cannot reach. The master stays in control: it sends each probe
-// agent its complete check list (with a version: a hash of the list) and
-// the agent runs the checks on its own schedule and reports the results
-// with every poll, and right away when a status changes. The results are
-// stored exactly like the master's own. There is no automatic takeover by
-// the master: while the probe is unavailable its devices are "unknown".
-//
-// An admin can clear an agent's list (the agent drops everything); the
-// master then sends nothing until Resend, or until the list changes.
+// Remote probes ("Checked by"): an agent on another system checks agentless
+// devices the master cannot reach. The master sends each probe its complete
+// check list (versioned by a hash); results come with every poll and are
+// stored like the master's own. No automatic takeover: while the probe is
+// unavailable its devices are "unknown".
 
 import (
 	"crypto/sha256"

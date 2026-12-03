@@ -1,19 +1,13 @@
 package master
 
-// Check history beyond the last days: the ping and service history of every
-// device, kept for 7-90 days (Settings → History & display).
+// Check history of the ping and services, kept for 7-90 days. The last three
+// days live in memory (and checks.dat). A UTC day is final 24 hours after it
+// ended (probes and agents may send results that late); it is then written
+// once to history/<YYYY-MM-DD>/<device>.dat, marked complete with ".done"
+// and taken out of memory. Not in backups.
 //
-// The recent slots live on the devices (and in checks.dat) as before, but
-// for three days instead of one. Once a day is final (24 hours after it
-// ended: remote probes and agents send results up to 24 hours late) it is
-// written to history/<YYYY-MM-DD>/<device>.dat, one file per device, and
-// taken out of memory. Such a file is written once and never changed; a
-// ".done" file marks a day as complete. Days are UTC days. The files are not
-// in backups. A damaged file only loses that device's day.
-//
-// The website asks for a time window (GET /api/ui/history/{id}); the master
-// combines the slots into buckets of at least one pixel, so a graph never
-// gets more points than it can show, and zooming in brings back every slot.
+// The website asks for a time window; slots are combined into buckets of at
+// least one pixel, so zooming in brings back every slot.
 
 import (
 	"encoding/json"

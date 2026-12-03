@@ -1,12 +1,9 @@
 package master
 
-// Disk, memory and load of an agent device: services like the others on
-// its Services tab, but measured by the device's own agent every 60 s and
-// sent with its regular contact (agent 0.3.12 and later), not checked from
-// outside. So they have no address, port, "Checked by" or "Check now".
-// Each reading past the limit counts as a failed check; after the set
-// number of readings in a row the service is down. The readings also go
-// into a 24-hour graph (five-minute slots).
+// Disk, memory and load of an agent device: services measured by the
+// device's own agent every 60 s and sent with its regular contact, so they
+// have no address, port or "Check now". After the set number of readings in
+// a row past the limit the service is down.
 
 import (
 	"errors"

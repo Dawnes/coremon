@@ -281,6 +281,7 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 .dot.pend { background: var(--amber); box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.15), 0 0 12px rgba(251, 191, 36, 0.6); animation: pulse 1.6s infinite; }
 .dot.pause { background: var(--blue); }
 .dot.unk { background: #94a3b8; box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.15); }
+.dot.att { background: var(--amber); box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.15); }
 .dot.maint { background: var(--blue); box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.25); }
 .dot.unr { background: var(--unr); box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.2); }
 @keyframes pulse { 50% { opacity: 0.45; } }
@@ -417,7 +418,7 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 .conline { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); color: var(--green); }
 .conline input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; padding: 0; color: var(--text); font: inherit; box-shadow: none; }
 .conline input[readonly] { opacity: 0.5; }
-/* Heartbeat addresses: label, the full address (selectable), copy button. */
+/* Passive Push addresses: label, the full address (selectable), copy button. */
 .pushaddrs { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .svctbl .pushaddrs { min-width: 440px; }
 .svctbl .pushaddr { grid-template-columns: 58px minmax(0, 1fr) auto; }
@@ -680,8 +681,26 @@ pre.legal { white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; lin
 .syslist th.sortable:hover, .syslist th.on { color: var(--text); }
 .syslist .num { text-align: right; }
 .syslist .nowrap { white-space: nowrap; }
-.syslist tr.grow td { background: rgba(39, 39, 42, 0.45); font-weight: 600; font-size: 12.5px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+.syslist tr.grow td { background: rgba(39, 39, 42, 0.45); font-weight: 600; font-size: 12.5px; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.syslist tr.grow td.grpacts { text-align: right; }
+/* Hide or show the devices of a group: a bordered button so it reads as one. */
+.syslist .grpbtn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; margin-right: 8px; vertical-align: middle;
+  background: var(--accent); border: 1px solid var(--line-hi); border-radius: 6px; color: var(--text); cursor: pointer; }
+.syslist .grpbtn:hover { border-color: var(--muted); }
+.syslist .grpbtn svg { width: 14px; height: 14px; transform: rotate(-90deg); transition: transform .12s; }
+.syslist .grpbtn.open svg { transform: none; }
 .syslist tbody tr.grow:hover { background: none; }
+/* Devices list: a device unfolded shows its ping and services below it. */
+.syslist .foldbtn { background: none; border: 0; padding: 0; margin-right: 4px; width: 18px; height: 18px; vertical-align: -4px; color: var(--muted); cursor: pointer; border-radius: 4px; }
+.syslist .foldbtn:hover { color: var(--text); background: var(--line); }
+.syslist .foldbtn svg { width: 16px; height: 16px; transform: rotate(-90deg); transition: transform .12s; }
+.syslist .foldbtn.open svg { transform: none; }
+.syslist .foldsp { display: inline-block; width: 22px; }
+.syslist tr.foldrow td { padding-top: 4px; padding-bottom: 4px; background: rgba(39, 39, 42, 0.22); }
+.syslist tr.foldrow[data-act] { cursor: pointer; }
+.syslist tr.foldrow[data-act]:hover td { background: rgba(39, 39, 42, 0.5); }
+.syslist .foldline { display: grid; grid-template-columns: 110px minmax(120px, 220px) minmax(120px, 260px) 160px 1fr; gap: 12px; align-items: center; padding-left: 22px; }
+.syslist .foldline > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 900px) { .syslist .opt { display: none; } }
 .ver { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
 .ver.new { color: var(--text); }

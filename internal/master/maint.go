@@ -1,16 +1,10 @@
 package master
 
-// Maintenance of a device (agent or agentless): for a while nothing is
-// checked or started automatically and no failures are shown.
-//   - Agent: no automatic jobs (queued ones are cancelled); what it still
-//     reports is stored. Manual actions stay possible, but only while the
-//     agent is connected (they are not queued for later). Its own services
-//     (Services tab) are not checked. An agent that is a remote probe keeps
-//     checking the other devices it checks.
-//   - Agentless: the ping and all services stop; a remote probe drops the
-//     device's checks (its list is sent right away). At the end everything
-//     is checked straight away and the probe gets its list back.
-// It ends by hand or when its time is up; it survives a master restart.
+// Maintenance of a device: for a while nothing is checked or started
+// automatically and no failures are shown. Manual agent actions need a
+// connected agent (they are not queued); an agent that is a remote probe
+// keeps checking others. At the end everything is checked straight away.
+// It survives a master restart.
 
 import (
 	"fmt"

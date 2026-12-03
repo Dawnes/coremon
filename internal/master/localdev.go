@@ -1,7 +1,6 @@
 package master
 
-// Local devices: monitored by the master itself (for now with a ping), no
-// agent. They live apart from the agent devices, so no agent logic (keys,
+// Local (agentless) devices: checked from outside, no agent. They live apart from the agent devices, so no agent logic (keys,
 // jobs, updates, CVEs) ever touches them.
 
 import (
@@ -25,7 +24,6 @@ type LocalDevice struct {
 	GroupID string `json:"group_id"`
 	Order   int    `json:"order"`
 	AddedAt int64  `json:"added_at"`
-	// The address, ping, services and "Checked by" (same JSON fields as before).
 	Checks
 	// Maint: in maintenance; nothing is checked.
 	Maint *Maintenance `json:"maint,omitempty"`

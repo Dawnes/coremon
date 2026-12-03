@@ -12,8 +12,6 @@ import (
 	"coremon/internal/seal"
 )
 
-// Master key slots, config clean-up, re-enrollment.
-
 func pinsNow(cl *client) [2]string {
 	p, _ := cl.getPins()
 	return p

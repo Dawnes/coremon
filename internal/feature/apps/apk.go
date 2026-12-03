@@ -41,7 +41,6 @@ func parseApkDB(db string) (map[string]pkgInfo, map[string]string) {
 	return info, origin
 }
 
-// osID: ID from /etc/os-release.
 func osID() string {
 	b, _ := os.ReadFile("/etc/os-release")
 	for _, line := range strings.Split(string(b), "\n") {

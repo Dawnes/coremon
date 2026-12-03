@@ -1,13 +1,8 @@
 package master
 
-// Remote Probes (Activity > Remote Probes): what the master is waiting
-// for from agents on other systems. Requests the master handles itself
-// (its own agentless checks) and the agent on the master's own system are
-// not shown. Listed are the agents' open jobs (including a check list or
-// a clear not confirmed yet) and the checks of remote probes whose result
-// is overdue. An answered request stays 20 seconds; one that gave up
-// stays 10 minutes. With the general setting on, each delivery of probe
-// results is listed too, for 20 seconds (kept in memory only).
+// Activity → Remote Probes: what the master is waiting for from agents on
+// other systems (open jobs and overdue probe checks), and optionally each
+// delivery of probe results. Kept in memory only.
 
 import (
 	"fmt"

@@ -73,8 +73,8 @@ type Server struct {
 	conRuns     map[string]*consoleRun
 	conQueue    map[string][]proto.Command
 	polls       map[string]chan struct{}
-	pushStart   int64     // heartbeats (push.go): when the master started
-	pushGuard   pushGuard // addresses that called unknown heartbeat addresses
+	pushStart   int64     // Passive Pushes (push.go): when the master started
+	pushGuard   pushGuard // addresses that called unknown Passive Push addresses
 	agentRate   rateLimiter
 	intake      intake
 	enrolls     enrollGuard
@@ -369,7 +369,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /dl/core/{version}/{plat}", s.handlePublicCore)
 	mux.HandleFunc("GET /install.sh", s.handleInstallScript)
 	mux.HandleFunc("GET /dl/agent/{plat}", s.handlePublicAgent)
-	// Heartbeats (push.go): no sign-in, the secret in the address.
+	// Passive Pushes (push.go): no sign-in, the secret in the address.
 	for _, m := range []string{"GET", "POST"} {
 		mux.HandleFunc(m+" /api/push/{secret}", s.handlePush(false))
 		mux.HandleFunc(m+" /api/push/{secret}/fail", s.handlePush(true))

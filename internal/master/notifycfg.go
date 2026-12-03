@@ -1,7 +1,7 @@
 package master
 
 // Notification settings (Settings → Notifications): targets that messages
-// go to (for now only ntfy), the events that send one, and the options
+// go to, the events that send one, and the options
 // shared by every target.
 
 import (

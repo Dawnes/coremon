@@ -24,8 +24,8 @@ type Facts struct {
 	DNS       []string `json:"dns,omitempty"`
 	DNSVia    string   `json:"dns_via,omitempty"`
 
-	// Agent 0.3.16 and later: the platform the device runs (Proxmox VE or
-	// Backup Server), its main network card and every address with its origin.
+	// The platform (Proxmox VE or Backup Server), the main network card and
+	// every address with its origin.
 	Platform *Platform  `json:"platform,omitempty"`
 	NIC      *NIC       `json:"nic,omitempty"`
 	Addrs    []AddrInfo `json:"addrs,omitempty"`
@@ -117,11 +117,9 @@ type PollRequest struct {
 	Running     []string      `json:"running"`
 	ReportOnly  bool          `json:"report_only"`
 	Pins        [2]string     `json:"pins"`
-	// Probe: set by agents that can check agentless devices for the master
-	// (remote probe); older agents leave it out.
+	// Probe: set by agents that check agentless devices for the master.
 	Probe *ProbeReport `json:"probe,omitempty"`
-	// Metrics: the agent's own disk, memory and load readings (agent 0.3.12
-	// and later); older agents leave it out.
+	// Metrics: the agent's own disk, memory and load readings.
 	Metrics *Metrics `json:"metrics,omitempty"`
 	// Guests: on a Proxmox VE host, its containers and VMs; sent when
 	// something changed and at least every 15 minutes.

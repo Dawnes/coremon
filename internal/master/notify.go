@@ -1,15 +1,9 @@
 package master
 
-// Notifications: every 10 seconds the master takes a snapshot of what
-// matters (devices down, services failing, Upstream, new devices; every 5
-// minutes also security updates, serious CVEs, reboots, OS support and
-// releases) and compares it with the previous one. A change becomes a
-// message right away, or an item of the daily summary. Messages are
-// throttled per device, held back in quiet hours (except Urgent ones) and
-// kept for up to 24 hours when the service cannot be reached.
-//
-// Only changes count: what is already wrong when the master starts, or when
-// a device leaves maintenance, sends nothing. A recovery is only sent when
+// Notifications: every 10 seconds (fully every 5 minutes) a snapshot of what
+// matters is compared with the previous one; a change becomes a message or
+// an item of the daily summary. Only changes count: what is already wrong at
+// start or after maintenance sends nothing, and a recovery is only sent when
 // its failure was.
 
 import (
@@ -347,7 +341,7 @@ func (s *Server) notifySnap(full bool, now time.Time) *ntfSnap {
 		ntfServices(d, lv, l.Checks.Services)
 		sn.devs[l.ID] = d
 	}
-	// Virtual devices: only their heartbeats.
+	// Virtual devices: only their Passive Pushes.
 	for _, v := range s.st.st.Virtuals {
 		if v.Special != "" || v.Checks == nil || len(v.Checks.Services) == 0 {
 			continue

@@ -1,12 +1,8 @@
 package master
 
-// Proxmox guest services: a container or VM of a Proxmox VE host watched as
-// a service on that host's device: up while it runs, down when it is
-// stopped, paused or no longer on the node. Added and removed with the
-// Monitor/Remove buttons of the host's Proxmox tab. The master decides it
-// from the guest list the host's agent sends (on every change, and at least
-// every 15 minutes); nothing is checked from outside. Its name follows the
-// guest's name.
+// Proxmox guest services: a container or VM watched as a service on its
+// host's device, up while it runs. Decided from the guest list the host's
+// agent sends; nothing is checked from outside. Its name follows the guest.
 
 import (
 	"errors"

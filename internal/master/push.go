@@ -1,15 +1,10 @@
 package master
 
-// Heartbeats ("push" services): a device or job reports to the master by
-// calling a secret address, <master URL>/api/push/<secret> (GET or POST, no
-// sign-in, no data). The service is up after a call, and down when the next
-// one does not come within the expected interval plus the grace, or at once
-// when <…>/fail is called. Until the first call it is waiting, not down.
-// Optionally only calls from the device's own addresses count (or, for a
-// device without an IP address of its own, from the addresses and ranges
-// set on the heartbeat). Every call that does not count is answered 403;
-// a refused call is remembered (the last one only), never written to the
-// audit log. A heartbeat can be added to any device, also a virtual one.
+// Passive Pushes ("push" services): a device or job calls a secret address,
+// /api/push/<secret> (no sign-in). Up after a call; down when the next is
+// late (interval plus grace) or /fail is called; waiting until the first.
+// Every call that does not count gets 403. A refused call is remembered
+// (the last one only) but never written to the audit log.
 
 import (
 	"crypto/subtle"
@@ -35,7 +30,7 @@ const (
 	pushSecretBytes  = 20
 	pushLoopEvery    = 10 * time.Second
 	pushBadPerMinute = 10
-	defaultPushName  = "Heartbeat"
+	defaultPushName  = "Passive Push"
 	pushFailText     = "the fail address was called"
 )
 
@@ -50,14 +45,14 @@ func (sv *Service) pushGrace() int64 {
 	return max(g, minPushGrace)
 }
 
-// newPush makes a new service a heartbeat with its defaults and a secret.
+// newPush makes a new service a Passive Push with its defaults and a secret.
 func (sv *Service) newPush(now time.Time) {
 	sv.Method, sv.Secret = methodPush, randHex(pushSecretBytes)
 	sv.Interval, sv.GracePct, sv.Retries, sv.Timeout = defaultPushEvery, defaultPushGrace, 0, 0
 	sv.Name, sv.PushBase = defaultPushName, now.Unix()
 }
 
-// pushView: a heartbeat's settings for the website. The secret is not in
+// pushView: a Passive Push's settings for the website. The secret is not in
 // it: administrators get the addresses from handlePushAddrs.
 type pushView struct {
 	GracePct  int      `json:"grace_pct"`
@@ -76,10 +71,10 @@ func (sv *Service) pushView() *pushView {
 	return &pushView{GracePct: sv.GracePct, Grace: sv.pushGrace(), OnlyIP: sv.OnlyIP, IPs: ips, Refused: sv.Refused, RefusedAt: sv.RefusedAt}
 }
 
-// applyPush: the settings of a heartbeat. It stays a heartbeat.
+// applyPush: the settings of a Passive Push. It stays one.
 func (req *serviceReq) applyPush(sv *Service) error {
 	if (req.Preset != nil && *req.Preset != "") || (req.Method != nil && *req.Method != methodPush) {
-		return errors.New("a heartbeat cannot be changed into another check")
+		return errors.New("a Passive Push cannot be changed into another check")
 	}
 	if req.Name != nil {
 		n, err := checkName("name", *req.Name, maxServiceName)
@@ -157,7 +152,7 @@ func (d *checkDev) pushNeedsIPs() bool {
 	return d.Virtual != nil || (d.Local != nil && probe.IsName(d.Address))
 }
 
-// pushPlace: what a heartbeat needs on this device. The address list is
+// pushPlace: what a Passive Push needs on this device. The address list is
 // kept only where the device has no address of its own.
 func pushPlace(d *checkDev, sv *Service) error {
 	if !d.pushNeedsIPs() {
@@ -170,7 +165,7 @@ func pushPlace(d *checkDev, sv *Service) error {
 	return nil
 }
 
-// pushFrom: a call from ip counts for the heartbeat on d. Caller holds s.st.mu.
+// pushFrom: a call from ip counts for the Passive Push on d. Caller holds s.st.mu.
 func (d *checkDev) pushFrom(sv *Service, ip net.IP) bool {
 	if !sv.OnlyIP {
 		return true
@@ -204,7 +199,7 @@ func (d *checkDev) pushFrom(sv *Service, ip net.IP) bool {
 	return d.Address != "" && same(d.Address)
 }
 
-// activePush: the heartbeats that are not paused.
+// activePush: the Passive Pushes that are not paused.
 func (c *Checks) activePush() int {
 	n := 0
 	for _, sv := range c.Services {
@@ -220,7 +215,7 @@ func (sv *Service) describePush() string {
 	if sv.GracePct > 0 {
 		grace = fmt.Sprintf("%d%%", sv.GracePct)
 	}
-	d := fmt.Sprintf("%s heartbeat, expected every %s, grace %s", sv.Name, pushDur(int64(sv.Interval)), grace)
+	d := fmt.Sprintf("%s Passive Push, expected every %s, grace %s", sv.Name, pushDur(int64(sv.Interval)), grace)
 	if sv.OnlyIP {
 		d += ", only from the device's addresses"
 		if len(sv.IPs) > 0 {
@@ -254,7 +249,7 @@ func pushDur(sec int64) string {
 
 // ---- results ----
 
-// pushBeat: a heartbeat came in. Caller holds s.st.mu.
+// pushBeat: a push came in. Caller holds s.st.mu.
 func (s *Server) pushBeat(sv *Service, now time.Time) {
 	t := now.Unix()
 	sv.LastCheck, sv.LastOK, sv.Fails, sv.LastError = t, t, 0, ""
@@ -265,7 +260,7 @@ func (s *Server) pushBeat(sv *Service, now time.Time) {
 	s.markChecks()
 }
 
-// pushDown: the fail address was called, or a heartbeat was missed.
+// pushDown: the fail address was called, or a push was missed.
 // Caller holds s.st.mu.
 func (s *Server) pushDown(sv *Service, why string, now time.Time) {
 	t := now.Unix()
@@ -278,10 +273,10 @@ func (s *Server) pushDown(sv *Service, why string, now time.Time) {
 	s.markChecks()
 }
 
-// pushMissed: heartbeats past their time are down; while one stays away,
+// pushMissed: Passive Pushes past their time are down; while one stays away,
 // every further interval counts as another miss (for the history). Not
-// before the first heartbeat, not while paused or in maintenance. A master
-// that was not running gives every heartbeat a full interval again.
+// before the first push, not while paused or in maintenance. A master
+// that was not running gives every Passive Push a full interval again.
 // Caller holds s.st.mu.
 func (s *Server) pushMissed(now time.Time) {
 	t := now.Unix()
@@ -297,7 +292,7 @@ func (s *Server) pushMissed(now time.Time) {
 			if t < base+int64(sv.Interval)+sv.pushGrace() {
 				continue
 			}
-			s.pushDown(sv, "no heartbeat since "+time.Unix(sv.LastOK, 0).In(s.zone()).Format("Jan 2 15:04"), now)
+			s.pushDown(sv, "no push since "+time.Unix(sv.LastOK, 0).In(s.zone()).Format("Jan 2 15:04"), now)
 			sv.PushBase = t - sv.pushGrace() // the next miss one interval later
 		}
 	}
@@ -318,7 +313,7 @@ func (s *Server) pushLoop(stop <-chan struct{}) {
 	}
 }
 
-// pushFresh: after maintenance, every heartbeat of d gets a full interval.
+// pushFresh: after maintenance, every Passive Push of d gets a full interval.
 // Caller holds s.st.mu.
 func pushFresh(d *checkDev, now time.Time) {
 	if d == nil {
@@ -333,7 +328,7 @@ func pushFresh(d *checkDev, now time.Time) {
 
 // ---- the addresses ----
 
-// pushGuard: addresses that called unknown heartbeat addresses. After
+// pushGuard: addresses that called unknown Passive Push addresses. After
 // pushBadPerMinute of those within a minute, every call from that address
 // is refused for the rest of the minute, without looking.
 type pushGuard struct {
@@ -374,7 +369,7 @@ func (g *pushGuard) note(ip string, now int64) {
 	b.n++
 }
 
-// pushFind: the heartbeat with this secret and its device. Caller holds s.st.mu.
+// pushFind: the Passive Push with this secret and its device. Caller holds s.st.mu.
 func (s *Server) pushFind(secret string) (*checkDev, *Service) {
 	if len(secret) != 2*pushSecretBytes {
 		return nil, nil
@@ -391,9 +386,9 @@ func (s *Server) pushFind(secret string) (*checkDev, *Service) {
 	return fd, fs
 }
 
-// handlePush: GET or POST /api/push/{secret} (a heartbeat) and
+// handlePush: GET or POST /api/push/{secret} (a push) and
 // /api/push/{secret}/fail (down at once). 200 when it counted (or the
-// heartbeat is paused or its device in maintenance), else 403.
+// Passive Push is paused or its device in maintenance), else 403.
 func (s *Server) handlePush(fail bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
@@ -429,7 +424,7 @@ func (s *Server) handlePush(fail bool) http.HandlerFunc {
 	}
 }
 
-// pushBase: the start of the heartbeat addresses: the agent URL of
+// pushBase: the start of the Passive Push addresses: the agent URL of
 // Settings → General ("" = not set: the website uses its own address).
 // Caller holds s.st.mu.
 func (s *Server) pushBase() string {
@@ -437,7 +432,7 @@ func (s *Server) pushBase() string {
 }
 
 // handlePushAddrs: GET /api/ui/locals/{id}/services/{sid}/push (admins):
-// the heartbeat's secret part of its addresses.
+// the Passive Push's secret part of its addresses.
 func (s *Server) handlePushAddrs(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
@@ -447,7 +442,7 @@ func (s *Server) handlePushAddrs(w http.ResponseWriter, r *http.Request) {
 	}
 	sv := d.service(r.PathValue("sid"))
 	if sv == nil || !sv.isPush() {
-		http.Error(w, "heartbeat not found", http.StatusNotFound)
+		http.Error(w, "Passive Push not found", http.StatusNotFound)
 		return
 	}
 	writeJSON(w, map[string]string{"base": s.pushBase(), "path": "/api/push/" + sv.Secret})
@@ -464,11 +459,11 @@ func (s *Server) handlePushSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	sv := d.service(r.PathValue("sid"))
 	if sv == nil || !sv.isPush() {
-		http.Error(w, "heartbeat not found", http.StatusNotFound)
+		http.Error(w, "Passive Push not found", http.StatusNotFound)
 		return
 	}
 	sv.Secret = randHex(pushSecretBytes)
 	s.st.markDirty()
-	s.writeDevAudit(r, "device.heartbeat_address", d.ID, d.Name, sv.Name+": new address, the old one no longer works")
+	s.writeDevAudit(r, "device.push_address", d.ID, d.Name, sv.Name+": new address, the old one no longer works")
 	writeJSON(w, map[string]string{"base": s.pushBase(), "path": "/api/push/" + sv.Secret})
 }

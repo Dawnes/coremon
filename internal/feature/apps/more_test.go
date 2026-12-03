@@ -84,7 +84,7 @@ Version: 1.17.1-2+deb12u2
 	}
 }
 
-// Agent 0.3.14: HAProxy, Squid, Chrony, NTPsec, vsftpd, ClamAV, Dovecot,
+// HAProxy, Squid, Chrony, NTPsec, vsftpd, ClamAV, Dovecot,
 // InfluxDB 1 and 2, Webmin.
 func TestApplications0314(t *testing.T) {
 	pkg := func(name, ver string) string {

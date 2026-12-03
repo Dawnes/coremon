@@ -1,7 +1,5 @@
 package master
 
-// Local release store: release/core/<version>/<os>-<arch>/coremon-agent (+ .sig).
-
 import (
 	"crypto/ed25519"
 	"encoding/base64"
@@ -23,8 +21,7 @@ import (
 //	release/core/<version>/<os>-<arch>/coremon-agent        (+ .sig)
 //	release/master/<version>/<os>-<arch>/coremon-master     (+ .sig)
 //
-// and test builds, put there by hand (signed with the same release key, so
-// verified the same way) and never removed by the index sync:
+// and test builds, signed with the same key and never removed by the sync:
 //
 //	testbuilds/core/<version>/<os>-<arch>/coremon-agent     (+ .sig)
 //	testbuilds/master/<version>/<os>-<arch>/coremon-master  (+ .sig)

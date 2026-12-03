@@ -1,11 +1,9 @@
 package master
 
-// OS support: a service on every agent device that is down once the OS
-// release no longer gets security support (optionally a set number of days
-// before). The master decides it from the support dates it already has
-// (osinfo.go); nothing is measured on the device. It is added to every
-// approved agent device and cannot be removed, only paused (muted). A
-// release without known dates leaves it undecided (unknown, not down).
+// OS support: a service on every approved agent device, down once its OS
+// release has no security support (optionally some days before), decided
+// from the dates in osinfo.go. It can be paused but not removed; unknown
+// dates leave it undecided.
 
 import (
 	"errors"

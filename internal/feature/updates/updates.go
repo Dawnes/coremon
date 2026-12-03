@@ -79,7 +79,6 @@ func pickBackend() (Backend, error) {
 	return nil, errors.New("no supported package manager found (supported: apt, dnf, zypper, apk)")
 }
 
-// osReleaseID: ID from /etc/os-release.
 func osReleaseID() string {
 	b, _ := os.ReadFile("/etc/os-release")
 	for _, line := range strings.Split(string(b), "\n") {

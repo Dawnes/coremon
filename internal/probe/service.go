@@ -1,22 +1,9 @@
 package probe
 
-// Service checks. A service has a check method; each method runs its
-// sub-probes in order and stops at the first one that fails, so a failed
-// check always names what failed.
-//   - tcp:   connect, then (optional) wait for the greeting line
-//   - https: connect, TLS handshake (SNI = hostname), (optional) certificate
-//            valid, (optional) certificate valid for at least N days, HTTP
-//            status (HEAD, and GET when HEAD fails)
-//   - dns:   query the DNS server on the device (UDP, TCP when truncated),
-//            server status, records of the asked type, (optional) expected
-//            value, (optional) response time
-//   - cert:  connect, TLS handshake, (optional) valid chain: trusted and
-//            issued for the name, (optional) valid in time, (optional) not
-//            expiring within N days; no HTTP request
-// The hostname is used for SNI and the Host header only: the connection
-// always goes to the device's own address (a DNS check asks the device's
-// own DNS server). A device known by a name is looked up first (see
-// Resolve); a failed lookup fails the check at StepLookup.
+// Service checks: each method runs its sub-probes (Steps) in order and stops
+// at the first that fails, so a failed check names what failed. The hostname
+// is only used for SNI and the Host header: the connection always goes to
+// the device's own address. A device known by a name is looked up first.
 
 import (
 	"context"

@@ -1,11 +1,9 @@
 package master
 
-// Proxmox VE and Proxmox Backup Server are not in the Debian security data
-// (they come from Proxmox's own package source) and Proxmox has no
-// machine-readable advisory feed. Their CVEs come from NVD instead: all CVEs
-// of the product's CPE, with the affected version ranges, are fetched in one
-// question per product; which apply to an installed version is worked out
-// here. Only the product name is sent, never a version or a host name.
+// Proxmox VE and Backup Server CVEs come from NVD (they are not in the
+// Debian security data): all CVEs of the product's CPE are fetched and
+// matched against installed versions here. Only the product name is sent,
+// never a version or a host name.
 
 import (
 	"context"

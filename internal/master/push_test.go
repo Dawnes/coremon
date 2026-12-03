@@ -11,10 +11,10 @@ import (
 	"time"
 )
 
-// Heartbeats: added like a service, on any device (also a virtual one, where
-// it is the only kind); calls to the secret address count, others are
-// answered 403; missed heartbeats and the fail address make it down.
-func TestHeartbeats(t *testing.T) {
+// Passive Pushes: added like a service, on any device (also a virtual one,
+// where it is the only kind); calls to the secret address count, others are
+// answered 403; missed pushes and the fail address make it down.
+func TestPassivePush(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	srv := httptest.NewTLSServer(s.routes())
@@ -109,8 +109,8 @@ func TestHeartbeats(t *testing.T) {
 	s.st.mu.Lock()
 	s.pushMissed(time.Now().Add(3961 * time.Second))
 	s.st.mu.Unlock()
-	if _, up, why := state(); up || !strings.HasPrefix(why, "no heartbeat since") {
-		t.Fatalf("missed heartbeat: up=%v %q", up, why)
+	if _, up, why := state(); up || !strings.HasPrefix(why, "no push since") {
+		t.Fatalf("missed push: up=%v %q", up, why)
 	}
 	call("GET", a.Path)
 	if code := call("POST", a.Path+"/fail"); code != 200 {

@@ -165,8 +165,8 @@ type Agent struct {
 	// name as shown): they do not make the device a Problem. They stay
 	// ignored, also after they recover, until "Watch again".
 	IgnoredUnits []string `json:"ignored_units,omitempty"`
-	// Disks: the filesystems its agent last reported (agent 0.3.12 and
-	// later), for choosing what a Disk space service watches.
+	// Disks: the filesystems its agent last reported, for choosing what a
+	// Disk space service watches.
 	Disks []proto.DiskInfo `json:"-"`
 
 	Guests      *guestState                `json:"-"` // Proxmox VE host: its containers and VMs (latest list)

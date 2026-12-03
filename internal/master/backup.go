@@ -56,9 +56,9 @@ var backupFiles = []struct {
 	{caCertFile, false},
 	{caKeyFile, false},
 	{"audit.jsonl", false},
-	{"checks.dat", false}, // results of the agentless checks (since 0.3.43)
-	{"agents.dat", false}, // what the agents report (since 0.3.47)
-	{"jobs.dat", false},   // the jobs (since 0.3.47)
+	{"checks.dat", false},
+	{"agents.dat", false},
+	{"jobs.dat", false},
 }
 
 var backupSchedules = []string{"off", "daily", "weekly", "monthly"}

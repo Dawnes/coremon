@@ -190,17 +190,12 @@ func consoleLimitCaps() error {
 	return nil
 }
 
-// consoleStart runs one console line in cwd until it ends or ctx ends,
-// sending its output (stdout and stderr) to out; the exit code, -1 when it
-// did not end by itself. It always runs through ConsoleExec.
-//
-// With systemd it runs as a temporary unit (systemd-run): a private /dev
-// without disks (PrivateDevices), and systemd stops everything it started
-// when it ends, or after the time limit (RuntimeMaxSec, should the agent
-// not stop it itself). Its output goes to
-// a file that systemd opens for it (passing a pipe is refused under
-// SELinux), which is read here as it grows. Without systemd it runs in its
-// own process group, killed as a whole.
+// consoleStart runs one console line in cwd through ConsoleExec, sending
+// its output to out; the exit code, -1 when it did not end by itself.
+// With systemd it runs as a temporary unit with a private /dev and
+// RuntimeMaxSec as a backstop; its output goes to a file systemd opens
+// (passing a pipe is refused under SELinux), read here as it grows.
+// Without systemd it runs in its own process group, killed as a whole.
 func consoleStart(ctx context.Context, id, cwd string, args []string, shell bool, out io.Writer) (int, error) {
 	self, err := os.Executable()
 	if err != nil {

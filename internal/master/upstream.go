@@ -1,11 +1,8 @@
 package master
 
-// Network dependencies ("Connected via"): a device can sit behind another
-// device, for example a switch or the host of a VM. That is separate from
-// "Checked by" (who runs the checks). When a device fails while a device
-// above it is down or in maintenance, it is shown as unreachable behind
-// that device instead of down: the cause is shown once, at the top. Its
-// checks keep running as normal, so it recovers the moment it answers.
+// Network dependencies ("Connected via"): a device that fails while a device
+// above it is down or in maintenance is shown as unreachable behind it
+// instead of down. Its checks keep running, so it recovers at once.
 
 import (
 	"fmt"
@@ -147,13 +144,9 @@ func (s *Server) inMaint(id string) bool {
 	return false
 }
 
-// blockedBy: the device that cuts id off: walking up from its "Connected
-// via", the highest device of the unbroken run of devices that are down
-// or in maintenance. nil when the device right above it is fine (or there
-// is none). Virtual devices cannot be checked: they pass on the state of
-// the devices above them and are never the cause themselves. Upstream (the
-// internet) is never a cause either: the network map shows its state.
-// Caller holds s.st.mu.
+// blockedBy: the highest device of the unbroken run of down or maintenance
+// devices above id; nil when the device right above it is fine. Virtual
+// devices and Upstream are never the cause. Caller holds s.st.mu.
 func (s *Server) blockedBy(id string, now int64) *devRef {
 	var cause string
 	seen := map[string]bool{id: true}

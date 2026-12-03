@@ -5,8 +5,7 @@ with apt; Rocky Linux, AlmaLinux and RHEL with dnf; SLES and openSUSE with
 zypper; Alpine with apk): VMs, LXC containers or bare metal, with systemd or
 OpenRC. A web dashboard shows which devices have
 updates, security updates, pending reboots and known vulnerabilities in their
-applications. You choose what to install and when; nothing is ever upgraded
-automatically.
+applications.
 
 Coremon has two parts: the **master** (the website, one per environment) and
 the **agent** (one per device). Agents connect out to the master, so no open
@@ -152,7 +151,7 @@ as **agentless** devices: the master itself pings them and checks their services
   (the installer adds it when missing).
 * **Maintenance**: pause all checks of a device for 5 minutes up to 4 hours, or
   until ended by hand; no automatic jobs run and no failures are shown meanwhile.
-* **Heartbeats**: a service on any device, also a virtual one, that a device or
+* **Passive Push**: a service on any device, also a virtual one, that a device or
   job reports to by calling its secret address
   (`<agent URL>/api/push/<secret>`, GET or POST, e.g. with curl). Down when
   the next call is late (expected interval plus a grace of 1 minute or 10-50%)

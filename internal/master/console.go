@@ -1,12 +1,9 @@
 package master
 
-// Remote console: a popup on an agent device page where a user types command
-// lines that run on the device (Settings → General → Remote commands). The
-// master only passes them on, with the session's current directory: the
-// agent decides what may run (its fixed list of forbidden commands, and the
-// read-only list), and refuses everything in report-only mode. Nothing of it is stored: the lines and their output live
-// in memory for a few minutes; the audit log records who opened a console on
-// which device, not the commands.
+// Remote console: command lines typed on an agent device page, run on the
+// device. The master only passes them on with the session's directory; the
+// agent decides what may run. Lines and output stay in memory for a few
+// minutes; the audit log records who opened a console, not the commands.
 
 import (
 	"encoding/json"

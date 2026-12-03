@@ -1,9 +1,7 @@
-// The backdrop of the sign-in screens: a turning wireframe globe in the
-// logo's cyan with the continents (Natural Earth coastlines, public domain, in
-// coast.txt), a few decorative blips over cities with a typed contact log,
-// corner read-outs, a faint grid with edge ticks and scanlines. Nothing on it
-// is real data. It stops by itself
-// once its canvas leaves the page, and stands still with "reduce motion".
+// The backdrop of the sign-in screens: a turning globe (Natural Earth
+// coastlines, public domain, in coast.txt) with decorative blips; nothing on
+// it is real data. It stops once its canvas leaves the page and stands
+// still with "reduce motion".
 
 // The logo's colours: cyan for the globe, violet for the blips.
 const LINE = '34, 211, 238';

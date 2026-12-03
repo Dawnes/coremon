@@ -67,8 +67,8 @@ type Service struct {
 	// pve_guest (guestsvc.go): the Proxmox VE ID of the watched container or VM.
 	Guest int `json:"guest,omitempty"`
 
-	// push (heartbeat, push.go): the secret in its addresses; Interval is
-	// the time between heartbeats; the grace after it (GracePct of the
+	// push (Passive Push, push.go): the secret in its addresses; Interval is
+	// the time between pushes; the grace after it (GracePct of the
 	// interval, 0 = 1 minute, never less than 1 minute); OnlyIP: calls
 	// count only from the device's own addresses, or from IPs (addresses
 	// and ranges) for a device without an IP address of its own.
@@ -76,7 +76,7 @@ type Service struct {
 	GracePct int      `json:"grace_pct,omitempty"`
 	OnlyIP   bool     `json:"only_ip,omitempty"`
 	IPs      []string `json:"ips,omitempty"`
-	// Not stored: from when a missed heartbeat counts (resumed, after
+	// Not stored: from when a missed push counts (resumed, after
 	// maintenance, last miss), and the last call refused for its address.
 	PushBase  int64  `json:"-"`
 	Refused   string `json:"-"`
@@ -533,7 +533,7 @@ type serviceReq struct {
 	CertTime  *bool   `json:"cert_time"`
 	Days      *int    `json:"days"` // os_support
 
-	// push (heartbeat)
+	// push (Passive Push)
 	GracePct *int      `json:"grace_pct"`
 	OnlyIP   *bool     `json:"only_ip"`
 	IPs      *[]string `json:"ips"`
@@ -583,11 +583,11 @@ func (req *serviceReq) apply(sv *Service) error {
 	if sv.isGuest() {
 		return req.applyGuest(sv)
 	}
-	if sv.isPush() { // a new one is made a heartbeat by handleServiceCreate
+	if sv.isPush() { // a new one is made a Passive Push by handleServiceCreate
 		return req.applyPush(sv)
 	}
 	if req.Method != nil && *req.Method == methodPush {
-		return errors.New("a check cannot be changed into a heartbeat: add a heartbeat instead")
+		return errors.New("a check cannot be changed into a Passive Push: add a Passive Push instead")
 	}
 	if req.Preset != nil {
 		if *req.Preset == "" {
@@ -815,7 +815,7 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("at most %d services per device", maxServices), http.StatusBadRequest)
 		return
 	}
-	if req.Method == nil || *req.Method != methodPush { // a heartbeat is not checked by a probe
+	if req.Method == nil || *req.Method != methodPush { // a Passive Push is not checked by a probe
 		if err := s.probeRoom(d.Checks); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -825,7 +825,7 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 	if req.Method != nil && *req.Method == methodPush {
 		sv.newPush(time.Now())
 	} else if d.Virtual != nil {
-		http.Error(w, "a virtual device is not checked: it can only have heartbeats", http.StatusBadRequest)
+		http.Error(w, "a virtual device is not checked: it can only have Passive Pushes", http.StatusBadRequest)
 		return
 	}
 	if err := req.apply(sv); err != nil {
@@ -983,7 +983,7 @@ func (s *Server) handleServiceCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.service(sid).isPush() {
 		s.st.mu.Unlock()
-		http.Error(w, "a heartbeat is not checked: it waits for calls to its address", http.StatusConflict)
+		http.Error(w, "a Passive Push is not checked: it waits for calls to its address", http.StatusConflict)
 		return
 	}
 	if d.service(sid).isOSSupport() {

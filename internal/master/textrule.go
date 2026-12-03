@@ -1,6 +1,7 @@
 package master
 
-// The text rule: free text never contains anything that could act as code or markup.
+// The text rule: free text (names typed in the website, text an agent
+// reports) never contains anything that could act as code or markup.
 
 import (
 	"fmt"
@@ -8,10 +9,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 )
-
-// The text rule for free text: names typed in the website (systems, groups,
-// install-command notes) and text an agent reports. Shown everywhere as text
-// only, but kept free of anything that could ever act as code or markup.
 
 const shellAndMarkup = "<>\"'`$\\;|&"
 
