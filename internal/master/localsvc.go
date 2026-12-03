@@ -67,6 +67,21 @@ type Service struct {
 	// pve_guest (guestsvc.go): the Proxmox VE ID of the watched container or VM.
 	Guest int `json:"guest,omitempty"`
 
+	// push (heartbeat, push.go): the secret in its addresses; Interval is
+	// the time between heartbeats; the grace after it (GracePct of the
+	// interval, 0 = 1 minute, never less than 1 minute); OnlyIP: calls
+	// count only from the device's own addresses, or from IPs (addresses
+	// and ranges) for a device without an IP address of its own.
+	Secret   string   `json:"secret,omitempty"`
+	GracePct int      `json:"grace_pct,omitempty"`
+	OnlyIP   bool     `json:"only_ip,omitempty"`
+	IPs      []string `json:"ips,omitempty"`
+	// Not stored: from when a missed heartbeat counts (resumed, after
+	// maintenance, last miss), and the last call refused for its address.
+	PushBase  int64  `json:"-"`
+	Refused   string `json:"-"`
+	RefusedAt int64  `json:"-"`
+
 	// Results: kept in checks.dat, not in state.dat.
 	Checked   bool            `json:"-"`
 	Up        bool            `json:"-"`
@@ -328,6 +343,7 @@ type serviceView struct {
 	LimitKind string     `json:"limit_kind,omitempty"`
 	Readings  int        `json:"readings,omitempty"`
 	Guest     int        `json:"guest,omitempty"` // pve_guest: the container or VM ID
+	Push      *pushView  `json:"push,omitempty"`  // push: its settings (never the secret)
 	Unit      string     `json:"unit,omitempty"`
 	Value     float64    `json:"value"`           // also 0 (a load of 0.00 is a reading)
 	Stale     bool       `json:"stale,omitempty"` // no readings now: the agent is offline (unknown, not down)
@@ -347,6 +363,8 @@ func (s *Server) serviceView(sv *Service, now int64, full bool) serviceView {
 		}
 	} else if sv.isGuest() {
 		v.Guest, v.Readings = sv.Guest, sv.Readings
+	} else if sv.isPush() {
+		v.Push = sv.pushView()
 	} else if !sv.isOSSupport() {
 		v.Steps = probe.Steps(sv.spec())
 	}
@@ -515,6 +533,11 @@ type serviceReq struct {
 	CertTime  *bool   `json:"cert_time"`
 	Days      *int    `json:"days"` // os_support
 
+	// push (heartbeat)
+	GracePct *int      `json:"grace_pct"`
+	OnlyIP   *bool     `json:"only_ip"`
+	IPs      *[]string `json:"ips"`
+
 	metricReq
 }
 
@@ -559,6 +582,12 @@ func (req *serviceReq) apply(sv *Service) error {
 	}
 	if sv.isGuest() {
 		return req.applyGuest(sv)
+	}
+	if sv.isPush() { // a new one is made a heartbeat by handleServiceCreate
+		return req.applyPush(sv)
+	}
+	if req.Method != nil && *req.Method == methodPush {
+		return errors.New("a check cannot be changed into a heartbeat: add a heartbeat instead")
 	}
 	if req.Preset != nil {
 		if *req.Preset == "" {
@@ -719,6 +748,9 @@ func (sv *Service) describe() string {
 	if sv.isGuest() {
 		return sv.describeGuest()
 	}
+	if sv.isPush() {
+		return sv.describePush()
+	}
 	d := fmt.Sprintf("%s port %d, every %ds, %d retries, timeout %ds", sv.Name, sv.Port, sv.Interval, sv.Retries, sv.Timeout)
 	if sv.Method == probe.MethodHTTPS {
 		d += fmt.Sprintf(", HTTPS %s%s status %s", sv.Host, sv.Path, sv.Codes)
@@ -783,16 +815,30 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("at most %d services per device", maxServices), http.StatusBadRequest)
 		return
 	}
-	if err := s.probeRoom(d.Checks); err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
+	if req.Method == nil || *req.Method != methodPush { // a heartbeat is not checked by a probe
+		if err := s.probeRoom(d.Checks); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 	}
 	sv := &Service{ID: "s_" + randHex(8), Interval: defaultSvcInterval, Retries: defaultSvcRetries, Timeout: defaultSvcTimeout}
+	if req.Method != nil && *req.Method == methodPush {
+		sv.newPush(time.Now())
+	} else if d.Virtual != nil {
+		http.Error(w, "a virtual device is not checked: it can only have heartbeats", http.StatusBadRequest)
+		return
+	}
 	if err := req.apply(sv); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if sv.isMetric() {
+	if sv.isPush() {
+		if err := pushPlace(d, sv); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		d.adopt()
+	} else if sv.isMetric() {
 		// Measured by the device's own agent: no address needed.
 		if d.Agent == nil {
 			http.Error(w, "disk, memory and load are measured by an agent: only for devices with an agent", http.StatusBadRequest)
@@ -843,6 +889,11 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		if msg := d.metricTaken(&n); msg != "" {
 			http.Error(w, msg, http.StatusConflict)
+			return
+		}
+	} else if n.isPush() {
+		if err := pushPlace(d, &n); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 	} else if n.isOSSupport() || n.isGuest() {
@@ -930,6 +981,11 @@ func (s *Server) handleServiceCheck(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "decided from the guest list the agent sends: use Refresh on the Proxmox tab", http.StatusConflict)
 		return
 	}
+	if d.service(sid).isPush() {
+		s.st.mu.Unlock()
+		http.Error(w, "a heartbeat is not checked: it waits for calls to its address", http.StatusConflict)
+		return
+	}
 	if d.service(sid).isOSSupport() {
 		defer s.st.mu.Unlock()
 		if d.service(sid).Paused {
@@ -998,7 +1054,7 @@ func (s *Server) handleServicePause(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, noCheckMsg, http.StatusConflict)
 		return
 	}
-	if !req.Paused && !sv.isOSSupport() && !sv.isGuest() {
+	if !req.Paused && !sv.isOSSupport() && !sv.isGuest() && !sv.isPush() {
 		if err := s.probeRoom(d.Checks); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -1007,6 +1063,7 @@ func (s *Server) handleServicePause(w http.ResponseWriter, r *http.Request) {
 	sv.Paused = req.Paused
 	if !sv.Paused {
 		sv.Fails = 0 // resumed: decide afresh from the next checks
+		sv.PushBase = time.Now().Unix()
 		if a := d.Agent; sv.isGuest() && a != nil && a.Guests != nil && a.Guests.Error == "" && a.Maint == nil {
 			s.decideGuest(a, sv, time.Now()) // from the list the master has now
 		}

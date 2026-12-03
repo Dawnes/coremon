@@ -152,6 +152,12 @@ as **agentless** devices: the master itself pings them and checks their services
   (the installer adds it when missing).
 * **Maintenance**: pause all checks of a device for 5 minutes up to 4 hours, or
   until ended by hand; no automatic jobs run and no failures are shown meanwhile.
+* **Heartbeats**: a service on any device, also a virtual one, that a device or
+  job reports to by calling its secret address
+  (`<agent URL>/api/push/<secret>`, GET or POST, e.g. with curl). Down when
+  the next call is late (expected interval plus a grace of 1 minute or 10-50%)
+  or at once via its `/fail` address; optionally only calls from the device's
+  own addresses (or set addresses and ranges) count. Other calls get 403.
 * **Remote commands** (off by default, Settings → General): a console on agent
   device pages where commands run on the device, the output showing as it comes.
   Every command stops after 15 seconds and gets no keyboard input; cd and pwd

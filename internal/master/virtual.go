@@ -4,7 +4,9 @@ package master
 // an unmanaged switch, so that "Connected via" can still describe the
 // network. A virtual device has a name, a group and a "Connected via", but
 // no address and no checks. It never causes "unreachable" itself: it passes
-// on the state of the devices above it.
+// on the state of the devices above it. It can have heartbeats (push.go):
+// services that devices or jobs elsewhere call; they make it a Problem when
+// one is missed, never unreachable.
 //
 // One virtual device is special: Upstream (the internet connection). It is
 // only created and removed in Settings → Upstream, where the master also
@@ -27,6 +29,8 @@ type VirtualDevice struct {
 	Via     string `json:"via,omitempty"`
 	// Special: "upstream" for the internet connection (Settings → Upstream).
 	Special string `json:"special,omitempty"`
+	// Checks: only heartbeats (no address, no ping); nil until the first.
+	Checks *Checks `json:"checks,omitempty"`
 }
 
 const (
@@ -47,6 +51,8 @@ type virtualView struct {
 	Special  string   `json:"special,omitempty"`
 	Unreach  *devRef  `json:"unreach,omitempty"` // a device above it is down or in maintenance
 	Monitor  string   `json:"monitor"`           // always "virtual"
+	// Checks: its heartbeats, once it has had one.
+	Checks *localView `json:"checks,omitempty"`
 }
 
 // virtualViews: every virtual device. Caller holds s.st.mu.
@@ -54,18 +60,26 @@ func (s *Server) virtualViews() []virtualView {
 	out := []virtualView{}
 	now := time.Now().Unix()
 	for _, v := range s.st.st.Virtuals {
-		x := virtualView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Order: v.Order, Special: v.Special, Monitor: "virtual"}
-		if v.Via != "" {
-			x.Via = s.devRefOf(v.Via)
-			x.ViaChain = s.viaChain(v.ID)
-		}
-		if v.Special == "" {
-			x.Unreach = s.blockedBy(v.ID, now)
-		}
-		out = append(out, x)
+		out = append(out, s.virtualView(v, now))
 	}
 	sortByName(out, func(v virtualView) string { return v.Name })
 	return out
+}
+
+// virtualView: caller holds s.st.mu.
+func (s *Server) virtualView(v *VirtualDevice, now int64) virtualView {
+	x := virtualView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Order: v.Order, Special: v.Special, Monitor: "virtual"}
+	if v.Via != "" {
+		x.Via = s.devRefOf(v.Via)
+		x.ViaChain = s.viaChain(v.ID)
+	}
+	if v.Special == "" {
+		x.Unreach = s.blockedBy(v.ID, now)
+		if v.Checks != nil && len(v.Checks.Services) > 0 {
+			x.Checks = s.checksView(v.Checks, true, false)
+		}
+	}
+	return x
 }
 
 // isPlainVirtual: id is a virtual device other than Upstream. Caller holds s.st.mu.
@@ -175,6 +189,10 @@ func (s *Server) handleVirtualDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(s.st.st.Virtuals, v.ID)
 	s.dropVia(v.ID)
+	if v.Checks != nil {
+		s.markChecks()
+		s.dropHistory(v.ID)
+	}
 	s.st.markDirty()
 	s.audit.add(auditEntry{Actor: actor(r), IP: clientIP(r), Action: "device.virtual_removed", Agent: v.ID, Target: v.Name})
 	writeJSON(w, map[string]bool{"removed": true})

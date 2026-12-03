@@ -1037,6 +1037,10 @@ func (s *Server) handlePingState(w http.ResponseWriter, r *http.Request) {
 	if d == nil {
 		return
 	}
+	if d.Virtual != nil {
+		http.Error(w, "a virtual device is not pinged", http.StatusConflict)
+		return
+	}
 	if mode == d.PingMode {
 		writeJSON(w, s.devView(d, true))
 		return

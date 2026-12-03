@@ -226,7 +226,7 @@ function toast(msg, kind = '', sticky = false) {
   const box = $('#toasts');
   if (!toastState.wired) wireToasts(box);
   const el = document.createElement('div');
-  el.className = `toast ${kind} entering`;
+  el.className = `toast ${kind}${sticky ? ' sticky' : ''} entering`;
   el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
   const ic = TOAST_ICON[kind] ? `<svg class="ti" viewBox="0 0 20 20" aria-hidden="true">${TOAST_ICON[kind]}</svg>` : '';
   el.innerHTML = `<button class="tclose" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>${ic}<div class="tbody"></div>`;
@@ -243,6 +243,14 @@ function toast(msg, kind = '', sticky = false) {
   if (!toastState.open && !document.hidden) toastTimer(t, true);
 }
 const fail = (e) => toast(e.message || String(e), 'err');
+// Copy buttons anywhere: data-copy holds the text (heartbeat addresses).
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest?.('[data-copy]');
+  if (!b || !b.dataset.copy) return;
+  e.preventDefault();
+  try { await navigator.clipboard.writeText(b.dataset.copy); toast('Copied', 'ok'); }
+  catch { toast('The browser does not allow copying here: select the address and press Ctrl+C'); }
+});
 
 const modals = [];
 let modal = null;
@@ -848,7 +856,8 @@ function failedUnits(a) {
 const STATE = { ok: ['OK', 'zero', 'a-ok'], att: ['Attention', 'some', 'a-upd'], prob: ['Problem', 'sec', 'a-sec'], down: ['Down', 'sec', 'a-off'] };
 const STATE_RANK = { ok: 0, att: 1, prob: 2, down: 3 };
 function devState(a) {
-  if (isVirtual(a) || a.maint || a.unreach || a.status === 'pending' || a.below_min) return null;
+  if (isVirtual(a)) return virtualState(a);
+  if (a.maint || a.unreach || a.status === 'pending' || a.below_min) return null;
   const L = chk(a), red = [], amber = [];
   let down = false;
   if (isLocal(a)) {
@@ -877,6 +886,17 @@ function devState(a) {
   if (retry && !(L.probe && L.probe.state !== 'ok')) amber.push(`${retry} check${retry === 1 ? '' : 's'} failing, not yet down`);
   const reasons = [...red.map((t) => ({ t, c: 'c-red' })), ...amber.map((t) => ({ t, c: 'c-amber' }))];
   return { s: down ? 'down' : red.length ? 'prob' : amber.length ? 'att' : 'ok', reasons };
+}
+// A virtual device with heartbeats: Problem while one is down, OK once all
+// that have reported are on time (null: none, or all still waiting).
+function virtualState(a) {
+  const L = a.checks;
+  if (!L?.svc_total) return null;
+  if (L.svc_down) {
+    const f = L.svc_fail;
+    return { s: 'prob', reasons: [{ t: f ? `${f.name}: ${f.error || 'down'}${L.svc_down > 1 ? ` (+${L.svc_down - 1} more down)` : ''}` : `${L.svc_down} heartbeats down`, c: 'c-red' }] };
+  }
+  return L.svc_ok ? { s: 'ok', reasons: [] } : null;
 }
 // The reasons under the state: at most three, then "+N more".
 function stateReasons(st, max = 3) {
@@ -1121,7 +1141,7 @@ const typeTabs = (cur) => TYPE_TABS.map(([k, l]) => html`<button class="${cur ==
 function agentMatches(a, f, q, groups, type) {
   const u = a.updates || {};
   // Virtual devices: only under All and Virtual, and never in a filter chip.
-  if (isVirtual(a) ? (type !== 'all' && type !== 'virtual') || f !== 'all' : type === 'virtual') return false;
+  if (isVirtual(a) ? (type !== 'all' && type !== 'virtual') || (f !== 'all' && !a.checks?.svc_total) : type === 'virtual') return false;
   if (type === 'agent' && (isLocal(a) || isVirtual(a))) return false;
   if (type === 'local' && !isLocal(a)) return false;
   if (f === 'problem' && devState(a)?.s !== 'prob') return false;
@@ -1182,6 +1202,14 @@ function Dashboard() {
   // A virtual device: dashed and neutral, a dash in the middle; only its
   // unreachable state is shown (it is not checked itself).
   function virtualCard(a) {
+    const ds = devState(a);
+    if (ds) {
+      return html`<div class="card virt ${STATE[ds.s][2]}" data-act="open-agent" data-id="${a.id}" ${arranging() ? raw('data-drag="agent" draggable="true"') : ''}>
+        <div class="top">${arranging() ? html`<span class="grip" title="Drag to reorder or move to another group">${icon('grip')}</span>` : ''}${agentDot(a)}
+          <div style="min-width:0"><div class="name">${a.name}</div><div class="os">Virtual · ${a.checks.svc_total} heartbeat${a.checks.svc_total === 1 ? '' : 's'}</div><div class="os">${a.via ? `Connected via ${a.via.name}` : ''}</div></div></div>
+        ${stateMid(ds)}
+      </div>`;
+    }
     return html`
       <div class="card virt ${a.unreach ? 'a-unr' : ''}" data-act="open-agent" data-id="${a.id}" ${arranging() ? raw('data-drag="agent" draggable="true"') : ''}>
         <div class="top">${arranging() ? html`<span class="grip" title="Drag to reorder or move to another group">${icon('grip')}</span>` : ''}${agentDot(a)}
@@ -1268,8 +1296,9 @@ function Dashboard() {
       : html`<button class="btn" data-act="arrange" title="Unlock the layout to drag devices and groups into another order or group">${icon('lock')} Unlock layout</button>`);
     setHTML($('#d-arrange-note'), arranging() ? html`<div class="notice blue">Layout unlocked: drag a device card to change its order or group, or a group header to reorder the groups. Lock the layout when done; it is locked again after a page reload.</div>` : '');
     const A = d.agents;
-    const active = A.filter((a) => a.status !== 'pending');
-    // Devices OK: every device (not virtual, not pending) by its state;
+    // Virtual devices count once they have heartbeats.
+    const active = [...A.filter((a) => a.status !== 'pending'), ...(d.vdev || []).filter((v) => v.checks?.svc_total)];
+    // Devices OK: every device (not pending) by its state;
     // maintenance, unreachable, unknown and not yet checked are counted
     // but are not OK.
     const cnt = { ok: 0, att: 0, prob: 0, down: 0, other: 0 };
@@ -1316,7 +1345,7 @@ function Dashboard() {
     if (allCurrent) oldest = null;
     const hours = d.settings?.check_interval_hours || 6;
     setHTML($('#d-stats'), html`
-      <div class="panel stat ${svcClass}" title="Devices whose state is OK. Devices in maintenance, unreachable, unknown or not checked yet count, but not as OK. Virtual devices are not counted."><div class="label">Devices OK</div><div class="value">${cnt.ok}<small> / ${devTotal}</small></div>
+      <div class="panel stat ${svcClass}" title="Devices whose state is OK. Devices in maintenance, unreachable, unknown or not checked yet count, but not as OK. Virtual devices count only when they have heartbeats."><div class="label">Devices OK</div><div class="value">${cnt.ok}<small> / ${devTotal}</small></div>
         <div class="statnote">${cntNote.length ? cntNote.map((x, i) => html`${i ? ' · ' : ''}${x}`) : 'nothing needs attention'}${reportOnly ? html` · <span title="Report-only devices only report; no checks, installs or reboots">${reportOnly} report only</span>` : ''}</div>
         ${[...behind.values()].map((c) => html`<div class="statnote"><span class="c-unr" title="Unreachable devices are not counted as failures">${c.n} unreachable behind ${c.name}</span></div>`)}</div>
       <div class="panel stat c-amber"><div class="label">Pending updates</div><div class="value">${totUpd}</div>
@@ -2981,7 +3010,7 @@ const addrText = (L) => html`<span class="mono">${L.address}</span>${L.resolved 
 const STEP_LABEL = { lookup: 'Name lookup', connect: 'Connect', greeting: 'Greeting', tls: 'TLS handshake', cert: 'Certificate valid', cert_time: 'Valid in time', cert_days: 'Certificate days', http: 'HTTP status',
   query: 'Query', rcode: 'Server status', records: 'Records', expect: 'Expected value', time: 'Response time' };
 const stepLabel = (k) => STEP_LABEL[k] || k;
-const svcProto = (s) => (s.method === 'os_support' ? 'OS SUPPORT' : s.method === 'pve_guest' ? `PROXMOX GUEST ${s.guest}` : s.metric ? { disk: `DISK ${s.mount}`, memory: 'MEMORY', load: 'CPU' }[s.method] || '' : `${(s.method || 'tcp').toUpperCase()} ${s.port}`);
+const svcProto = (s) => (s.method === 'os_support' ? 'OS SUPPORT' : s.method === 'push' ? 'HEARTBEAT' : s.method === 'pve_guest' ? `PROXMOX GUEST ${s.guest}` : s.metric ? { disk: `DISK ${s.mount}`, memory: 'MEMORY', load: 'CPU' }[s.method] || '' : `${(s.method || 'tcp').toUpperCase()} ${s.port}`);
 // Disk, memory and load: the limit as text ("> 90% used", "< 10 GB free", "> 1.5 per core").
 const metricLimit = (s) => (s.method === 'disk' && s.limit_kind === 'free' ? `< ${s.limit} GB free` : s.method === 'load' ? `> ${s.limit} per core` : `> ${s.limit}% used`);
 // The disk size or total memory of the last reading: the master's text ends
@@ -3107,6 +3136,8 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
   };
   let lastPreset = s.preset || ''; // the service the Check list was last built for
   const fill = (f) => {
+    // A heartbeat has a form of its own.
+    if (f.preset.value === 'push') { closeModal(); heartbeatModal(dev, null, done); return; }
     const ping = f.preset.value === 'ping';
     const p = presets.find((x) => x.key === f.preset.value), met = !!p?.agent;
     for (const n of ['name', 'port', 'method', 'interval', 'retries', 'timeout']) f[n].disabled = ping || met;
@@ -3156,6 +3187,7 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
       <label class="field">Service<select name="preset" data-change="preset">
         ${presets.filter((p) => p.agent).map((p) => html`<option value="${p.key}" ${s.preset === p.key ? 'selected' : ''}>${p.name}</option>`)}
         ${canPing ? html`<option value="ping" ${pingFirst ? 'selected' : ''}>Ping (ICMP)</option>` : ''}
+        ${isNew ? html`<option value="push">Heartbeat (the device or a job calls Coremon)</option>` : ''}
         ${presets.filter((p) => p.method === 'cert').map((p) => html`<option value="${p.key}" ${s.preset === p.key ? 'selected' : ''}>${p.name}</option>`)}
         ${groups.map((g) => presets.filter((p) => p.group === g && !p.agent && p.method !== 'cert').map((p) => html`<option value="${p.key}" ${s.preset === p.key ? 'selected' : ''}>${p.name} (${p.port})</option>`))}
         <option value="" ${!s.preset ? 'selected' : ''}>Custom port…</option></select></label>
@@ -3279,10 +3311,21 @@ async function checksModal(a, done) {
     },
   });
 }
-// A virtual device: its place in the network and the devices connected via
-// it. Not checked, so no tabs, history or maintenance.
+// A virtual device: its place in the network, its heartbeats and the
+// devices connected via it. Not checked itself, so no tabs, history or
+// maintenance.
 function VirtualPage([id]) {
   const st = { d: null };
+  // The Services-tab actions work on the device's own view (sst.data.agent).
+  const sst = { data: { agent: null }, checking: new Set(), pinging: false };
+  function heartbeats(v) {
+    sst.data.agent = v;
+    const L = v.checks;
+    return html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Heartbeats</h2><span class="spacer"></span>
+        ${ifChange(html`<button class="btn primary sm" data-act="hb-add">${icon('plus')} Add heartbeat</button>`)}</div>
+      <div class="dim small" style="margin-bottom:10px">Devices or jobs elsewhere, such as a backup in the cloud, report here by calling an address. A missed heartbeat makes ${v.name} a Problem.</div>
+      ${L?.services?.length ? servicesTable(sst, L) : html`<div class="dim small">No heartbeats</div>`}</div>`;
+  }
   function render() {
     const d = st.d, v = (d.virtuals || []).find((x) => x.id === id);
     if (!v) { location.hash = '#/dashboard/' + lastDashSub; return; }
@@ -3300,18 +3343,25 @@ function VirtualPage([id]) {
         ${menuButton('virtual', vmenu())}
       </div>
       ${v.unreach ? html`<div class="notice unr"><b>Unreachable</b> — <a href="#/device/${v.unreach.id}"><b>${v.unreach.name}</b></a>, which it is connected via, is down or in maintenance. The devices connected via this one are cut off too.</div>` : ''}
+      ${heartbeats(v)}
       <div class="panel panel-pad"><h2 style="margin:0 0 8px">Connected via this device</h2>
         ${below.length ? html`<table class="tbl"><tbody>${below.map((a) => html`<tr><td class="nowrap">${agentDot(a)} <a href="#/device/${a.id}"><b>${a.name}</b></a></td><td class="muted">${kind(a)}</td><td class="mono small">${devIP(a) || html`<span class="dim">—</span>`}</td></tr>`)}</tbody></table>`
           : html`<div class="dim small">No devices are connected via it.</div>`}</div>`);
   }
   const refresh = () => view?.refresh?.();
   const vmenu = () => (canChange() ? [['edit', 'edit', 'Edit', { title: 'Name, Connected via and group' }], ['delete', 'trash', 'Delete…', { danger: true }]] : []);
+  // After a change the answer is the device's own view: shown again with a fresh overview.
+  const sacts = serviceActs(sst, id, refresh);
   return {
     interval: 5000,
     menu: vmenu,
     mount(el) { el.innerHTML = '<div id="v-page"></div>'; },
     async refresh() { const d = await GET('overview'); d.groups ||= []; st.d = d; render(); },
     acts: {
+      'svc-edit': sacts['svc-edit'],
+      'svc-pause': sacts['svc-pause'],
+      'svc-delete': sacts['svc-delete'],
+      'hb-add': () => heartbeatModal(sst.data.agent, null, refresh),
       edit: () => virtualEditModal(st.d, st.d.virtuals.find((x) => x.id === id), refresh),
       delete: async () => {
         const v = st.d.virtuals.find((x) => x.id === id);
@@ -3338,7 +3388,7 @@ function checkHistory(L, h, agentless, dev) {
   const showPing = agentless || P || (pingH?.hist || []).length;
   if (!showPing && !svcs.length) return '';
   const title = h.label();
-  const word = (s) => (s.metric || s.method === 'pve_guest' ? 'reading' : 'check');
+  const word = (s) => (s.metric || s.method === 'pve_guest' ? 'reading' : s.method === 'push' ? 'heartbeat' : 'check');
   const ping = html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Ping, ${title}</h2><span class="spacer"></span>
       ${!P ? html`<span class="dim small">not pinged</span>` : pingH.uptime >= 0 ? html`<span class="muted small">${pctText(pingH.uptime)} of the pings answered${on ? '' : ' (paused)'}</span>` : html`<span class="dim small">${on ? (H ? 'no pings in this period' : 'no pings yet') : 'paused'}</span>`}</div>
       ${uptimeBar(pingH ? pingH.hist : [], { zoom: true }, bw)}
@@ -3351,7 +3401,7 @@ function checkHistory(L, h, agentless, dev) {
           ${s.last_error && !s.paused && !(s.up && !s.fails) ? html`<span class="svcsum-why c-red" title="${s.last_error}">${s.failed ? `${stepLabel(s.failed)}: ` : ''}${s.last_error}</span>` : ''}</div>
           ${s.method === 'os_support' ? html`<div class="svcsum-bar">${supportLine(dev?.os_support, s, dev?.enrolled_at)}</div><div class="svcsum-pct"></div></div>` : html`
           <div class="svcsum-bar">${uptimeBar(svcH(s).hist, { word: word(s), compact: true, zoom: true }, bw)}</div>
-          <div class="svcsum-pct dim small">${svcH(s).uptime >= 0 ? `${pctText(svcH(s).uptime)} ${word(s) === 'reading' ? 'ok' : 'up'}` : H ? `no ${word(s)}s in this period` : `no ${word(s)}s yet`}</div></div>`}`)}</div>`
+          <div class="svcsum-pct dim small">${svcH(s).uptime >= 0 ? `${pctText(svcH(s).uptime)} ${word(s) === 'reading' ? 'ok' : word(s) === 'heartbeat' ? 'on time' : 'up'}` : H ? `no ${word(s)}s in this period` : `no ${word(s)}s yet`}</div></div>`}`)}</div>`
         : html`<div class="dim small">No services</div>`}</div>`;
   return html`${histTools(h)}${showPing ? ping : ''}${agentless || svcs.length ? services : ''}`;
 }
@@ -3470,7 +3520,7 @@ function servicesTable(st, L) {
           ${ifChange(html`${pauseBtn(P.mode === 'paused', 'ping-pause', '')}<button class="btn danger sm iconbtn" data-act="ping-remove" title="Delete">${icon('trash')}</button>`)}</div></td>
       </tr>` : '';
     return html`<div class="panel scrollx"><table class="tbl svctbl"><thead><tr><th>Status</th><th>Service</th><th>Answer</th><th>Response</th><th>Checked</th><th>Last 24 hours</th><th>Check</th><th class="w1"></th></tr></thead>
-      <tbody>${pingRow}${svcs.map((s) => (s.method === 'os_support' ? osSupportRow(st, s) : s.method === 'pve_guest' ? guestRow(st, s) : s.metric ? metricRow(st, s) : html`<tr class="${s.paused ? 'dimrow' : ''}">
+      <tbody>${pingRow}${svcs.map((s) => (s.method === 'os_support' ? osSupportRow(st, s) : s.method === 'pve_guest' ? guestRow(st, s) : s.metric ? metricRow(st, s) : s.method === 'push' ? pushRow(st, s, st.data?.agent?.id, st.render) : html`<tr class="${s.paused ? 'dimrow' : ''}">
         <td class="nowrap">${svcState(s)}${s.checked && !s.paused ? html`<div class="dim small">${dur(now() - s.since)}</div>` : ''}</td>
         <td class="nowrap"><b>${s.name}</b> ${s.reverse ? html`<span class="badge info xs" title="Reverse mode: reachable counts as down">reverse</span>` : ''}<div class="dim small mono">${svcProto(s)}${svcTarget(s)}</div>${svcSteps(s)}</td>
         <td class="small mono banner">${s.banner ? html`<span title="${s.banner}">${s.banner}</span>` : html`<span class="dim">${s.greeting || s.method === 'https' || s.method === 'dns' ? '—' : 'not waited for'}</span>`}</td>
@@ -3564,6 +3614,124 @@ function guestSvcModal(dev, s, done) {
     },
   });
 }
+// ---- heartbeats (push services, push.go) ----
+// A device or job calls the heartbeat's secret address; up after a call,
+// down when the next one is late (interval + grace) or the fail address is
+// called. The addresses are for administrators only: fetched per heartbeat
+// and kept by device and service ID for this page load.
+const pushAddrs = new Map();
+const pushURL = (r) => `${r.base || location.origin}${r.path}`;
+function pushAddr(devId, sid, redraw) {
+  const k = `${devId}/${sid}`;
+  if (!pushAddrs.has(k) && canChange()) {
+    pushAddrs.set(k, '');
+    GET(`locals/${devId}/services/${sid}/push`).then((r) => { pushAddrs.set(k, pushURL(r)); redraw?.(); }).catch(() => {});
+  }
+  return pushAddrs.get(k) || '';
+}
+// 5 minutes, 1 hour, 1 hour 30 minutes, 2 days.
+function durWords(sec) {
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+  const u = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const parts = [d ? u(d, 'day') : '', h ? u(h, 'hour') : '', m || (!d && !h) ? u(m, 'minute') : ''].filter(Boolean);
+  return parts.join(' ');
+}
+const graceSec = (iv, pct) => Math.max(60, Math.floor((iv * pct) / 100));
+const graceText = (iv, pct) => (pct ? `${pct}% (${durWords(graceSec(iv, pct))})` : '1 minute');
+// One address with a copy button.
+const copyRow = (label, url) => html`<div class="pushaddr"><span class="dim small">${label}</span><code class="mono small">${url || '…'}</code>
+  <button type="button" class="btn ghost sm iconbtn" data-copy="${url}" title="Copy" ${url ? '' : 'disabled'}>${icon('copy')}</button></div>`;
+function pushRow(st, s, devId, redraw) {
+  const P = s.push || {}, url = canChange() ? pushAddr(devId, s.id, redraw) : '';
+  return html`<tr class="${s.paused ? 'dimrow' : ''}">
+    <td class="nowrap">${svcState(s)}${s.checked && !s.paused ? html`<div class="dim small">${dur(now() - s.since)}</div>` : ''}</td>
+    <td class="nowrap"><b>${s.name}</b><div class="dim small mono">HEARTBEAT</div></td>
+    <td class="small">${canChange() ? html`<div class="pushaddrs">${copyRow('Heartbeat', url)}${copyRow('Fail', url && `${url}/fail`)}</div>` : html`<span class="dim">—</span>`}
+      ${P.refused && P.only_ip ? html`<div class="c-amber small" title="Only calls from the device's own addresses count">refused: ${P.refused}, ${when(P.refused_at)}</div>` : ''}</td>
+    <td class="small nowrap"><span class="dim">—</span></td>
+    <td class="small nowrap">${s.last_ok ? html`<span title="The last heartbeat">${when(s.last_ok)}</span>` : html`<span class="dim">waiting for the first call</span>`}${s.last_error && !s.paused && !s.up ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}</td>
+    <td style="min-width:150px">${uptimeBar(s.hist, { word: 'heartbeat', compact: true })}<div class="dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} on time` : 'no heartbeats yet'}</div></td>
+    <td class="dim small nowrap" title="Down when no heartbeat comes within the interval plus the grace">every ${durWords(s.interval)}<br>grace ${durWords(P.grace || 60)}${P.only_ip ? html`<br>only from its address` : ''}</td>
+    <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
+      <button class="btn ghost sm iconbtn" disabled title="Not checked: it waits for calls to its address">${icon('refresh')}</button>
+      ${ifChange(html`${pauseBtn(s.paused, 'svc-pause', `data-sid="${esc(s.id)}"`)}<button class="btn ghost sm iconbtn" data-act="svc-edit" data-sid="${s.id}" title="Edit">${icon('edit')}</button><button class="btn danger sm iconbtn" data-act="svc-delete" data-sid="${s.id}" title="Delete">${icon('trash')}</button>`)}</div></td>
+  </tr>`;
+}
+// Add or edit a heartbeat. dev: the device (agent, agentless or virtual);
+// done gets the device's new view.
+function heartbeatModal(dev, s, done) {
+  const isNew = !s, P = s?.push || { grace_pct: 10, only_ip: false, ips: [] };
+  const iv0 = s?.interval || 3600, u0 = iv0 % 86400 === 0 ? 86400 : iv0 % 3600 === 0 ? 3600 : 60;
+  const L = chk(dev);
+  // No IP address of its own to compare calls with: a virtual device, or an agentless one known by a name.
+  const named = isLocal(dev) && !/^[\d.]+$|:/.test(L?.address || '');
+  const needIPs = isVirtual(dev) || named;
+  const own = isLocal(dev) ? [L.address] : isVirtual(dev) ? [] : dev.check_addrs || [];
+  const graces = [0, 10, 20, 30, 40, 50];
+  const drawGrace = (f) => {
+    const iv = (+f.every.value || 0) * +f.unit.value, cur = f.grace.value === '' ? P.grace_pct : +f.grace.value;
+    setHTML(f.grace, html`${graces.map((g) => html`<option value="${g}" ${g === cur ? 'selected' : ''}>${graceText(iv, g)}</option>`)}`);
+  };
+  const drawIP = (f) => {
+    $('#hb-ips').style.display = needIPs && f.onlyip.checked ? '' : 'none';
+    f.ips.required = needIPs && f.onlyip.checked;
+  };
+  const fillAddrs = (r) => {
+    const url = pushURL(r);
+    pushAddrs.set(`${dev.id}/${s.id}`, url);
+    setHTML($('#hb-addrs'), html`${copyRow('Heartbeat', url)}${copyRow('Fail', `${url}/fail`)}
+      ${r.base ? '' : html`<div class="c-amber small">Settings → General has no agent URL: this website's own address is shown. Set it there if devices reach the master by another address.</div>`}`);
+  };
+  openModal(html`<h3>${isNew ? `Add a heartbeat to ${dev.name}` : `Edit ${s.name}`}</h3>
+    <form class="form" data-submit="save">
+      <div class="muted small">A device or job reports to Coremon by calling the heartbeat's address, for example with curl at the end of a script. Up after a call; down when the next call does not come in time (the interval plus the grace), or at once when the fail address is called. Until the first call it is waiting.</div>
+      <label class="field">Name<input type="text" name="name" value="${s?.name || 'Heartbeat'}" maxlength="48" required></label>
+      <div class="row" style="gap:12px;align-items:flex-end">
+        <label class="field" style="flex:1">Expected every<input type="number" name="every" min="1" value="${iv0 / u0}" required data-change="hb-grace"></label>
+        <label class="field" style="flex:1"><span>&nbsp;</span><select name="unit" data-change="hb-grace">${[[60, 'minutes'], [3600, 'hours'], [86400, 'days']].map(([v, l]) => html`<option value="${v}" ${v === u0 ? 'selected' : ''}>${l}</option>`)}</select></label>
+        <label class="field" style="flex:1.4">Grace<select name="grace"></select></label></div>
+      <div class="dim small">From 5 minutes to 7 days. The grace is extra time after the expected moment, never less than 1 minute.</div>
+      <label class="checkrow"><input type="checkbox" name="onlyip" ${P.only_ip ? 'checked' : ''} data-change="hb-ip"> Only accept calls from this device's IP address</label>
+      <div class="dim small">${needIPs ? `${isVirtual(dev) ? 'A virtual device' : `${dev.name} is known by a name, so it`} has no IP address to compare with: enter the addresses calls come from.`
+        : `Calls from ${own.length ? own.join(', ') : 'the addresses its agent reports'}. A device behind NAT or a VPN arrives with another address and is refused.`} Other calls are answered with 403.</div>
+      <label class="field" id="hb-ips">Allowed addresses<textarea name="ips" rows="3" placeholder="192.168.5.20&#10;10.0.0.0/24" spellcheck="false">${(P.ips || []).join('\n')}</textarea>
+        <span class="dim small" style="font-weight:400">At most 5 IP addresses or ranges, one per line.</span></label>
+      ${!isNew && canChange() ? html`<div class="field">Addresses<div id="hb-addrs" class="pushaddrs"><span class="dim small">loading…</span></div></div>
+        <div class="dim small">GET or POST, without sign-in or data, for example <code>curl -fsS --retry 3 &lt;address&gt;</code>. The secret in it is the only key: keep it out of shared scripts and screenshots.
+          <button type="button" class="btn ghost sm" data-act="hb-new">New address…</button></div>
+        ${P.refused ? html`<div class="notice amber small" style="margin:0">Last refused call: from <b>${P.refused}</b>, ${fmtDate(P.refused_at, true)}.</div>` : ''}` : ''}
+      <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">${isNew ? html`${icon('plus')} Add heartbeat` : 'Save'}</button></div>
+    </form>`, {
+    wide: true,
+    acts: {
+      cancel: () => closeModal(),
+      'hb-grace': (t) => drawGrace(t.form),
+      'hb-ip': (t) => drawIP(t.form),
+      'hb-new': async () => {
+        if (!(await confirmBox('Make a new address?', 'The current address and its fail address stop working right away; every script that uses them must be changed.', { okText: 'New address', danger: true }))) return;
+        fillAddrs(await POST(`locals/${dev.id}/services/${s.id}/secret`));
+        toast('New address made — the old one no longer works', 'ok');
+      },
+      save: async (f) => {
+        const body = { method: 'push', name: f.name.value, interval: +f.every.value * +f.unit.value, grace_pct: +f.grace.value, only_ip: f.onlyip.checked,
+          ips: needIPs ? f.ips.value.split(/[\s,]+/).filter(Boolean) : [] };
+        const res = await POST(isNew ? `locals/${dev.id}/services` : `locals/${dev.id}/services/${s.id}`, body);
+        closeModal();
+        done?.(res);
+        if (!isNew) return toast('Saved', 'ok');
+        // A new heartbeat: show it again with its addresses, ready to copy.
+        const list = (chk(res) || {}).services || [];
+        const n = list.filter((x) => x.method === 'push').pop();
+        toast(`${body.name} added — call its address to start`, 'ok');
+        if (n) heartbeatModal(res, n, done);
+      },
+    },
+  });
+  const f = $('.modal form');
+  drawGrace(f);
+  drawIP(f);
+  if (!isNew && canChange()) GET(`locals/${dev.id}/services/${s.id}/push`).then(fillAddrs).catch((e) => setHTML($('#hb-addrs'), html`<span class="c-red small">${e.message}</span>`));
+}
 // Disk, memory or load: measured by the device's own agent every minute (no Check now).
 function metricRow(st, s) {
   return html`<tr class="${s.paused ? 'dimrow' : ''}">
@@ -3611,6 +3779,7 @@ function serviceActs(st, id, render) {
   const L = () => chk(st.data.agent) || {};
   const svc = (sid) => (L().services || []).find((s) => s.id === sid);
   const setAgent = (a) => { st.data.agent = a; render(); };
+  st.render = render; // the heartbeat addresses arrive later (pushRow)
   return {
     'svc-ping': async () => {
       st.pinging = true; render();
@@ -3633,6 +3802,7 @@ function serviceActs(st, id, render) {
     },
     'svc-add': () => serviceModal(st.data.agent, null, st.data.presets, st.data.svc_limits, st.data.svc_methods, setAgent),
     'svc-edit': (t) => (svc(t.dataset.sid)?.method === 'os_support' ? osSupportModal(st.data.agent, svc(t.dataset.sid), setAgent)
+      : svc(t.dataset.sid)?.method === 'push' ? heartbeatModal(st.data.agent, svc(t.dataset.sid), setAgent)
       : svc(t.dataset.sid)?.method === 'pve_guest' ? guestSvcModal(st.data.agent, svc(t.dataset.sid), setAgent) : serviceModal(st.data.agent, svc(t.dataset.sid), st.data.presets, st.data.svc_limits, st.data.svc_methods, setAgent)),
     'svc-cert': (t) => certModal(svc(t.dataset.sid)),
     'svc-pause': async (t) => {
@@ -3642,7 +3812,7 @@ function serviceActs(st, id, render) {
     },
     'svc-delete': async (t) => {
       const s = svc(t.dataset.sid);
-      if (!(await confirmBox(`Delete ${s.name}${s.metric || s.method === 'pve_guest' ? '' : ` (port ${s.port})`}?`, 'It is no longer checked, and its history is removed.', { okText: 'Delete service', danger: true }))) return;
+      if (!(await confirmBox(`Delete ${s.name}${s.metric || s.method === 'pve_guest' || s.method === 'push' ? '' : ` (port ${s.port})`}?`, s.method === 'push' ? 'Its addresses stop working, and its history is removed.' : 'It is no longer checked, and its history is removed.', { okText: 'Delete service', danger: true }))) return;
       setAgent(await POST(`locals/${id}/services/${s.id}/delete`));
       toast(`${s.name} deleted`, 'ok');
     },
@@ -4847,7 +5017,7 @@ function SettingsGeneral() {
             <div class="dim small">Activity › Remote Probes then also lists each batch of check results a remote probe sends, for 20 seconds, with the checks that failed. For all users.</div>`)}
         ${block('remote', 'Remote commands', 'A console on agent device pages: commands typed there run on the device', html`
             <label class="checkrow"><input type="checkbox" name="rc" ${s.remote_commands ? 'checked' : ''}> Enable remote commands</label>
-            <div class="dim small">Adds a Console button to the agent device pages. Administrators may run any command, as root, except what the agent never runs: formatting, partitioning and wiping disks, creating, changing or removing filesystems and volumes, switching the device off and stopping the agent. The account and sudo files (/etc/passwd, /etc/shadow, /etc/sudoers and the like) can never be read or changed from the console. Every command stops after 15 seconds and gets no keyboard input; cd and pwd work as in a terminal. Devices in report-only mode refuse remote commands. Opening a console is written to the audit log; the commands themselves are not.</div>
+            <div class="dim small">Adds a Console button to the agent device pages for sending commands. Every command runs at most 15 seconds. Devices in report-only mode refuse remote commands.</div>
             <label class="checkrow"><input type="checkbox" name="rcro" ${s.remote_readonly ? 'checked' : ''}> Allow read-only users</label>
             <div class="dim small">Read-only users may then open the console too, and run only cd, ls, pwd, uname, uptime and ps (with any options), without shell features such as pipes or wildcards.</div>`)}
         ${block('time', 'Time zone', 'The times on the website, of backups and of notifications', html`

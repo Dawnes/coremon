@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"coremon/internal/probe"
 )
@@ -78,14 +79,31 @@ func (c *Checks) service(id string) *Service {
 	return nil
 }
 
-// checkDev: a device with checks, agentless or agent.
+// checkDev: a device with checks, agentless or agent, or a virtual device
+// with heartbeats (its only checks: no address, no ping).
 type checkDev struct {
 	*Checks
-	ID    string
-	Name  string
-	Maint *Maintenance
-	Local *LocalDevice // the agentless device, or nil
-	Agent *Agent       // the agent device, or nil
+	ID      string
+	Name    string
+	Maint   *Maintenance
+	Local   *LocalDevice   // the agentless device, or nil
+	Agent   *Agent         // the agent device, or nil
+	Virtual *VirtualDevice // the virtual device, or nil
+}
+
+// adopt stores a checks block made for the device's first service on it.
+// Caller holds s.st.mu.
+func (d *checkDev) adopt() {
+	switch {
+	case d.Agent != nil && d.Agent.Checks == nil:
+		d.Agent.Checks = d.Checks
+	case d.Virtual != nil && d.Virtual.Checks == nil:
+		d.Virtual.Checks = d.Checks
+	}
+}
+
+func virtualCheckDev(v *VirtualDevice) *checkDev {
+	return &checkDev{Checks: v.Checks, ID: v.ID, Name: v.Name, Virtual: v}
 }
 
 // agentHasChecks: the agent device has its own checks (approved, with a
@@ -103,6 +121,11 @@ func (s *Server) checkDevs() []*checkDev {
 			out = append(out, &checkDev{Checks: a.Checks, ID: a.ID, Name: a.Name, Maint: a.Maint, Agent: a})
 		}
 	}
+	for _, v := range s.st.st.Virtuals {
+		if v.Checks != nil && v.Special == "" {
+			out = append(out, virtualCheckDev(v))
+		}
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
@@ -114,6 +137,9 @@ func (s *Server) checkDevByID(id string) *checkDev {
 	}
 	if a := s.st.st.Agents[id]; a != nil && agentHasChecks(a) {
 		return &checkDev{Checks: a.Checks, ID: a.ID, Name: a.Name, Maint: a.Maint, Agent: a}
+	}
+	if v := s.st.st.Virtuals[id]; v != nil && v.Checks != nil && v.Special == "" {
+		return virtualCheckDev(v)
 	}
 	return nil
 }
@@ -133,6 +159,14 @@ func (s *Server) checkDevOr404(w http.ResponseWriter, r *http.Request, create bo
 		}
 		return &checkDev{Checks: &Checks{PingMode: pingRemoved}, ID: a.ID, Name: a.Name, Maint: a.Maint, Agent: a}
 	}
+	if s.isPlainVirtual(id) {
+		if create {
+			v := s.st.st.Virtuals[id]
+			return &checkDev{Checks: &Checks{PingMode: pingRemoved}, ID: v.ID, Name: v.Name, Virtual: v}
+		}
+		http.Error(w, "this device has no heartbeats", http.StatusNotFound)
+		return nil
+	}
 	if s.st.st.Agents[id] != nil {
 		http.Error(w, "this device has no services", http.StatusNotFound)
 		return nil
@@ -145,13 +179,16 @@ func (s *Server) checkDevOr404(w http.ResponseWriter, r *http.Request, create bo
 // any (its status comes from them). An agent device may have none at all,
 // so for it this is never true.
 func (d *checkDev) lastCheck() bool {
-	return d.Local != nil && d.activeChecks() <= 1
+	return d.Local != nil && d.activeChecks()+d.activePush() <= 1
 }
 
 // devView: the device's own view (after a change), as the website needs it.
-func (s *Server) devView(d *checkDev, full bool) agentView {
-	if d.Local != nil {
+func (s *Server) devView(d *checkDev, full bool) any {
+	switch {
+	case d.Local != nil:
 		return s.localDeviceView(d.Local, full)
+	case d.Virtual != nil:
+		return s.virtualView(d.Virtual, time.Now().Unix())
 	}
 	return s.view(d.Agent, full)
 }

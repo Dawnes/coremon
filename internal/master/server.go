@@ -73,6 +73,8 @@ type Server struct {
 	conRuns     map[string]*consoleRun
 	conQueue    map[string][]proto.Command
 	polls       map[string]chan struct{}
+	pushStart   int64     // heartbeats (push.go): when the master started
+	pushGuard   pushGuard // addresses that called unknown heartbeat addresses
 	agentRate   rateLimiter
 	intake      intake
 	enrolls     enrollGuard
@@ -367,6 +369,11 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /dl/core/{version}/{plat}", s.handlePublicCore)
 	mux.HandleFunc("GET /install.sh", s.handleInstallScript)
 	mux.HandleFunc("GET /dl/agent/{plat}", s.handlePublicAgent)
+	// Heartbeats (push.go): no sign-in, the secret in the address.
+	for _, m := range []string{"GET", "POST"} {
+		mux.HandleFunc(m+" /api/push/{secret}", s.handlePush(false))
+		mux.HandleFunc(m+" /api/push/{secret}/fail", s.handlePush(true))
+	}
 
 	mux.HandleFunc("GET /api/ui/session", s.handleSession)
 	mux.HandleFunc("POST /api/ui/login", s.handleLogin)
@@ -427,6 +434,8 @@ func (s *Server) routes() http.Handler {
 	change("POST /api/ui/locals/{id}/services/{sid}/delete", s.handleServiceDelete)
 	view("POST /api/ui/locals/{id}/services/{sid}/check", s.handleServiceCheck)
 	change("POST /api/ui/locals/{id}/services/{sid}/pause", s.handleServicePause)
+	change("GET /api/ui/locals/{id}/services/{sid}/push", s.handlePushAddrs)
+	change("POST /api/ui/locals/{id}/services/{sid}/secret", s.handlePushSecret)
 	change("POST /api/ui/locals/{id}/pingstate", s.handlePingState)
 	change("POST /api/ui/agents/{id}/checks", s.handleAgentChecks)
 	view("GET /api/ui/local", s.handleLocalSettingsGet)
@@ -546,6 +555,10 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.nvdLoop(stop)
 	go s.backupLoop(stop)
 	go s.localLoop(stop)
+	s.st.mu.Lock()
+	s.pushStart = time.Now().Unix()
+	s.st.mu.Unlock()
+	go s.pushLoop(stop)
 	go s.upstreamLoop(stop)
 	go s.checksLoop(stop)
 	go s.osSupportLoop(stop)

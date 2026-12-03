@@ -143,6 +143,7 @@ func (s *Server) endMaint(id, who, ip, detail string, now time.Time) {
 // checksNow: after maintenance every check of the device runs straight
 // away, and a probe gets the device's checks back. Caller holds s.st.mu.
 func (s *Server) checksNow(d *checkDev, now time.Time) {
+	pushFresh(d, now)
 	if d != nil && d.Probe == "" {
 		s.loc.mu.Lock()
 		if d.pinging() {

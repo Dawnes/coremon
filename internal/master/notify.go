@@ -347,6 +347,15 @@ func (s *Server) notifySnap(full bool, now time.Time) *ntfSnap {
 		ntfServices(d, lv, l.Checks.Services)
 		sn.devs[l.ID] = d
 	}
+	// Virtual devices: only their heartbeats.
+	for _, v := range s.st.st.Virtuals {
+		if v.Special != "" || v.Checks == nil || len(v.Checks.Services) == 0 {
+			continue
+		}
+		d := &ntfDev{Name: v.Name, Group: group(v.GroupID), Svcs: map[string]ntfSvc{}}
+		ntfServices(d, s.checksView(v.Checks, true, false), v.Checks.Services)
+		sn.devs[v.ID] = d
+	}
 	if u := s.upstreamView(); u.Enabled {
 		sn.upName, sn.upState, sn.upAnswer, sn.upTot, sn.upSince = u.Name, u.State, u.Answer, u.Total, u.Since
 	}
