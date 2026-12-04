@@ -72,6 +72,13 @@ func TestNetScan(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d", b, code, out, want)
 		}
 	}
+	tasks := map[string]string{}
+	for _, x := range s.masterTasks(time.Now()) {
+		tasks[x.Key] = x.Detail
+	}
+	if tasks["netscan"] != "1 subnet · 6 addresses · every 1 hour" || tasks["vendors"] == "" {
+		t.Errorf("upcoming tasks: %v", tasks)
+	}
 	if code, _ := ro.do("POST", "/api/ui/network/scan", `{"on":false,"interval_min":60,"keep_hours":8,"subnets":[]}`); code != 403 {
 		t.Errorf("read-only user changed the scan: %d", code)
 	}

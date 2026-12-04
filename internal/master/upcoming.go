@@ -126,6 +126,36 @@ func (s *Server) masterTasks(now time.Time) []upcomingTask {
 	}
 	add("osinfo", "OS support data", "end-of-life dates of Debian and Ubuntu releases", oNext)
 
+	if ns := s.netSettings(); ns.On {
+		subs, addrs := 0, 0
+		for _, sn := range ns.Subnets {
+			if n, err := parseNetSubnet(sn.CIDR); sn.On && err == nil {
+				ones, bits := n.Mask.Size()
+				subs, addrs = subs+1, addrs+(1<<(bits-ones))-2
+			}
+		}
+		s.net.mu.Lock()
+		nf := s.net.f
+		s.net.mu.Unlock()
+		scanAt := now
+		if nf.LastScan > 0 {
+			scanAt = time.Unix(nf.LastScan, 0).Add(time.Duration(ns.IntervalMin) * time.Minute)
+		}
+		add("netscan", "Network scan", plural(subs, "subnet")+" · "+itoa(addrs)+" addresses · every "+pushDur(int64(ns.IntervalMin)*60), scanAt)
+		if !set.OUIOff {
+			oAt, oDetail := now, "network card makers · every 7 days"
+			if nf.OUIAt > 0 {
+				oAt = time.Unix(nf.OUIAt, 0).Add(ouiEvery)
+			}
+			if nf.OUIErr != "" {
+				if retry := time.Unix(nf.OUITry, 0).Add(ouiRetry); retry.After(oAt) {
+					oAt, oDetail = retry, "retry after an error"
+				}
+			}
+			add("vendors", "Vendor list (IEEE)", oDetail, oAt)
+		}
+	}
+
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At < out[j].At })
 	return out
 }

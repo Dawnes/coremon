@@ -450,7 +450,7 @@ pre.unitlog { margin: 0; max-height: 300px; overflow: auto; padding: 10px 12px; 
 .bigswitch.on .knob { left: 27px; background: #fff; }
 .bigswitch.on .state { color: var(--green); }
 .bigswitch input:focus-visible + .track { outline: 2px solid #93c5fd; outline-offset: 2px; }
-/* Small two-state slider (Network → Scan: On / Pause per subnet). */
+/* Small two-state slider (Settings → Network scan: On / Pause per subnet). */
 .minisw { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; width: 92px; flex: none; }
 .minisw input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .minisw .track { position: relative; width: 34px; height: 18px; border-radius: 999px; background: #52525b; transition: background 0.15s; flex: none; }

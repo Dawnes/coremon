@@ -1,6 +1,6 @@
 package master
 
-// Network scan (Network → Scan, List, Map): every interval the master pings
+// Network scan (Settings → Network scan; Network → List, Map): every interval the master pings
 // every address of up to five private subnets. An address that answers is
 // remembered with its MAC address (from the master's own neighbour table,
 // so only for subnets it sits in) and its reverse-DNS name; one that stops
@@ -47,7 +47,7 @@ const (
 	minNetPrefix       = 20 // at most 4094 addresses per subnet
 	maxNetPrefix       = 30
 	netPingTimeout     = time.Second
-	netPingsAtOnce     = 64
+	netPingsAtOnce     = 8
 	netLookupsAtOnce   = 16
 	maxNetNote         = 48
 )
