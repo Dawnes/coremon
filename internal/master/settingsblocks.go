@@ -5,7 +5,7 @@ package master
 // and writes its own audit entry.
 //   - agents:  heartbeat, update check interval, lowest allowed agent version
 //   - access:  website port, master URL, 2FA code and trusted networks
-//   - lookups: OS support dates, vulnerability checks, GitHub repository
+//   - lookups: OS support dates, vulnerability checks, GitHub repository, vendor list
 //   - history: audit log, job history and check history retention, received probe results
 //   - time:    the time zone of the installation
 //   - remote:  remote commands (the console on agent device pages)
@@ -29,6 +29,7 @@ type settingsBlock struct {
 	OSInfoDays         int    `json:"os_info_days"`
 	VulnDays           int    `json:"vuln_days"`
 	GitHubRepo         string `json:"github_repo"`
+	OUIList            bool   `json:"oui_list"`
 	RetentionDays      int    `json:"retention_days"`
 	CheckHistDays      int    `json:"check_history_days"`
 	ProbeResultsShown  bool   `json:"probe_results_shown"`
@@ -141,8 +142,8 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 		set.UIPort, set.MasterURL, set.TFAMode, set.TFATrusted, set.TFANever = req.UIPort, req.MasterURL, req.TFAMode, nets, never
 		detail = fmt.Sprintf("port=%d url=%q", set.UIPort, set.MasterURL)
 	case "lookups":
-		set.OSInfoDays, set.VulnDays, set.GitHubRepo, set.GitHubSeeded = req.OSInfoDays, req.VulnDays, req.GitHubRepo, true
-		detail = fmt.Sprintf("os-info=%dd vulns=%dd repo=%q", set.OSInfoDays, set.VulnDays, set.GitHubRepo)
+		set.OSInfoDays, set.VulnDays, set.GitHubRepo, set.GitHubSeeded, set.OUIOff = req.OSInfoDays, req.VulnDays, req.GitHubRepo, true, !req.OUIList
+		detail = fmt.Sprintf("os-info=%dd vulns=%dd repo=%q vendor-list=%s", set.OSInfoDays, set.VulnDays, set.GitHubRepo, onOff(req.OUIList))
 	case "history":
 		set.RetentionDays, set.CheckHistDays, set.ProbeResultsShown = req.RetentionDays, req.CheckHistDays, req.ProbeResultsShown
 		detail = fmt.Sprintf("retention=%dd check-history=%dd", set.RetentionDays, set.CheckHistDays)
@@ -173,6 +174,12 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 	}
 	if old.VulnDays != now.VulnDays {
 		s.kickVulns()
+	}
+	if old.OUIOff && !now.OUIOff {
+		select {
+		case s.net.ouiKick <- struct{}{}:
+		default:
+		}
 	}
 	if old.GitHubRepo != now.GitHubRepo {
 		s.kickIndex()

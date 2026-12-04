@@ -57,6 +57,7 @@ const ICONS = {
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   send: '<path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4 18-7Z"/>',
   terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',
+  network: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/>',
 };
 const icon = (n) => raw(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`);
 
@@ -568,12 +569,14 @@ function showLogin() {
 
 const NAV = [
   ['dashboard', 'dash', 'Dashboard'],
+  ['network', 'network', 'Network'],
   ['activity', 'jobs', 'Activity'],
   ['settings', 'cog', 'Settings'],
   ['about', 'info', 'About'],
 ];
 const SUBNAV = {
   dashboard: () => [['overview', 'Overview'], ['devices', 'Devices'], ['apps', 'Application List'], ['map', 'Map']],
+  network: () => [...(canChange() ? [['scan', 'Scan']] : []), ['list', 'List'], ['map', 'Map']],
   about: () => [['about', 'About'], ['license', 'License']],
   activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
   settings: () => [['general', 'General'], ['upstream', 'Upstream'], ...(canChange() ? [['notifications', 'Notifications']] : []), ...(canChange() ? [['users', 'Users']] : []), ['identity', 'Identity'], ...(canChange() ? [['backups', 'Backups']] : []), ['updates', 'Updates']],
@@ -644,6 +647,7 @@ function route() {
     settings: { general: SettingsGeneral, upstream: SettingsUpstream, notifications: SettingsNotify, updates: SettingsUpdates, users: SettingsUsers, backups: SettingsBackups, identity: SettingsIdentity },
     activity: { jobs: Jobs, probes: RemoteProbes, notifications: NotifyLog, audit: Audit },
     dashboard: { overview: Dashboard, devices: DeviceList, apps: AppList, map: MapPage },
+    network: { scan: NetScanPage, list: NetListPage, map: NetMapPage },
     about: { about: AboutPage, license: LicensePage },
   };
   const views = { device: (p) => (/^l_/.test(p[0]) ? LocalPage(p) : /^v_/.test(p[0]) ? VirtualPage(p) : AgentPage(p)), account: SettingsAccount };
@@ -3952,10 +3956,15 @@ function deviceAdmin(st) {
   async function openAdd() {
     [st.tokens, st.probes] = await Promise.all([GET('tokens'), GET('probe-agents').catch(() => null)]);
     st.lastCmd = null;
+    const pre = addPrefill;
+    addPrefill = null;
+    if (pre) st.addType = 'local';
     st.addM = openModal(html`<h3>Add a device</h3><div class="muted small">Choose how the device is monitored. A device has one type of monitoring.</div>
       <div id="s-add"></div>
       <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Close</button></div>`, { wide: true, acts, onClose: () => { st.addM = null; } });
     addPanel();
+    const f = pre && $('#s-add form');
+    if (f) { f.name.value = pre.name || ''; f.address.value = pre.address; }
   }
   function openGroups() {
     st.grpM = openModal(html`<h3>Groups</h3>
@@ -4623,6 +4632,227 @@ function settingsHead(sub, title, desc) {
 
 // Settings → Upstream: the internet connection as a virtual device, pinged
 // by the master every minute.
+// ---- Network: the master's sweep of private subnets (netscan.go) ----
+const NET_IV = { 15: '15 minutes', 30: '30 minutes', 60: '1 hour', 120: '2 hours', 360: '6 hours', 720: '12 hours', 1440: '24 hours' };
+const keepText = (h) => (h < 24 ? `${h} hour${h === 1 ? '' : 's'}` : h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h / 24} day${h === 24 ? '' : 's'}`);
+const ipNum = (s) => s.split('.').reduce((n, x) => n * 256 + +x, 0);
+const numIP = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+const NAME_FROM = { device: 'Coremon device', master: 'this master', note: 'named here', dns: 'reverse DNS', vendor: 'maker' };
+let addPrefill = null; // Network → List "Add as device": the Add dialog opens with these
+function netStatusLine(d) {
+  const s = d.status, on = d.settings.on;
+  if (!on) return html`<span class="dim">Switched off: nothing is scanned.</span>`;
+  return html`${s.scanning ? html`<span class="spin"></span> <b>Scanning…</b>` : s.last_scan ? html`Last scan ${when(s.last_scan)}${s.took_ms ? ` in ${Math.max(1, Math.round(s.took_ms / 1000))} s` : ''}: <b>${s.found}</b> answered` : html`<span class="dim">The first scan starts within a minute.</span>`}
+    ${s.next_scan && !s.scanning ? html` · next ${inText(s.next_scan)}` : ''}${s.error ? html`<div class="c-red small">${s.error}</div>` : ''}`;
+}
+
+// Network → Scan (admins): the master switch, how often, the subnets and how
+// long a device that went dark stays listed.
+function NetScanPage() {
+  const st = { d: null, built: false };
+  const keepShow = (f) => {
+    const min = Math.max(1, Math.ceil(+f.iv.value / 60));
+    f.keep.min = min;
+    if (+f.keep.value < min) f.keep.value = min;
+    $('#ns-keepv').textContent = keepText(+f.keep.value);
+  };
+  function build() {
+    const s = st.d.settings, L = st.d.limits, subs = [...s.subnets];
+    while (subs.length < L.subnets_max) subs.push({ cidr: '', on: false });
+    setHTML($('#ns-form'), html`<form class="form" data-submit="save">
+      <label class="bigswitch ${s.on ? 'on' : ''}"><input type="checkbox" name="on" data-change="ns-on" ${s.on ? 'checked' : ''}><span class="track"><span class="knob"></span></span><span class="state">${s.on ? 'On' : 'Off'}</span></label>
+      <div class="dim small">The master pings every address of the subnets below. Each answer is matched with Coremon's devices; others get a name from reverse DNS and the maker of their network card.</div>
+      <label class="field">Scan every<select name="iv" data-change="ns-iv" style="max-width:220px">${st.d.intervals.map((v) => html`<option value="${v}" ${v === s.interval_min ? 'selected' : ''}>${NET_IV[v]}</option>`)}</select></label>
+      <div class="field">Subnets<div class="stack" style="gap:6px;max-width:420px">
+        <div class="nsub-head"><span style="width:92px">Scan / Pause</span><span>Subnet</span></div>
+        ${subs.map((x, i) => html`<div class="row" style="gap:10px;flex-wrap:nowrap"><label class="minisw" title="On: scanned. Pause: kept, but not scanned and not listed."><input type="checkbox" name="son${i}" ${x.cidr && x.on ? 'checked' : ''} ${x.cidr ? '' : 'disabled'}><span class="track"></span><span class="on">On</span><span class="off">Pause</span></label><input type="text" name="sub${i}" value="${x.cidr}" placeholder="${i ? '' : 'e.g. 192.168.1.0/24'}" spellcheck="false" autocomplete="off"></div>`)}</div></div>
+      <div class="dim small">Up to ${L.subnets_max} private IPv4 subnets (10.x, 172.16–31.x or 192.168.x), /${L.prefix_min} to /${L.prefix_max}. A /24 is 254 pings. Pause a subnet to keep it without scanning it. Removing a subnet forgets everything found in it.</div>
+      <label class="field" style="margin-top:18px">Keep devices that went dark<div class="row" style="gap:14px"><input type="range" name="keep" min="1" max="${L.keep_max}" step="1" value="${s.keep_hours}" style="width:320px"><b id="ns-keepv"></b></div></label>
+      <div class="dim small">A device that stops answering stays listed (red) this long after it was last seen, then it is forgotten. Never shorter than the scan interval; at most 7 days.</div>
+      <div class="row" style="margin-top:18px"><button class="btn primary">Save</button></div>
+    </form>`);
+    const f = $('#ns-form form');
+    f.keep.addEventListener('input', () => keepShow(f));
+    keepShow(f);
+    // An empty row cannot be switched on; typing a subnet unlocks it at On.
+    for (let i = 0; i < L.subnets_max; i++) {
+      const t = f[`sub${i}`], sw = f[`son${i}`];
+      t.addEventListener('input', () => {
+        const has = !!t.value.trim();
+        if (has && sw.disabled) sw.checked = true;
+        if (!has) sw.checked = false;
+        sw.disabled = !has;
+      });
+    }
+    st.built = true;
+  }
+  function status() {
+    const d = st.d, s = d.status;
+    setHTML($('#ns-status'), html`<div class="row" style="gap:12px;align-items:baseline"><div>${netStatusLine(d)}</div><span class="spacer"></span>
+        <button class="btn sm" data-act="ns-now" ${d.settings.on && !s.scanning ? '' : 'disabled'} title="${d.settings.on ? 'Scan the subnets now' : 'Switch the scan on first'}">${icon('refresh')} Scan now</button></div>
+      <div class="dim small" style="margin-top:10px">Vendor list: ${s.oui_off ? 'switched off (Settings → General → Lookups)' : s.oui_at ? `${s.oui_count.toLocaleString()} makers, downloaded ${fmtDate(s.oui_at)} from the IEEE` : s.oui_error ? html`<span class="c-red">${s.oui_error}</span>` : 'downloaded from the IEEE once the scan is on'}${s.oui_at && s.oui_error ? html` · <span class="c-red">last try failed: ${s.oui_error}</span>` : ''}.
+        MAC addresses and makers are only known for subnets the master is in itself; routed ones show "(routed)".</div>`);
+  }
+  return {
+    interval: 5000,
+    mount(el) {
+      el.innerHTML = r(html`${subTabs('network', 'scan')}
+        <div class="page-head"><div><h1>Scan</h1><div class="sub">A periodic ping sweep of the networks the master can reach</div></div></div>
+        <div class="stack">
+          <div class="panel panel-pad"><h2 style="margin:0 0 8px">Status</h2><div id="ns-status"></div></div>
+          <div class="panel panel-pad"><h2 style="margin:0 0 12px">Settings</h2><div id="ns-form"></div></div>
+        </div>`);
+    },
+    async refresh() {
+      st.d = await GET('network');
+      if (!st.built) build();
+      status();
+    },
+    acts: {
+      'ns-on': (t) => { const l = t.closest('.bigswitch'); l.classList.toggle('on', t.checked); l.querySelector('.state').textContent = t.checked ? 'On' : 'Off'; },
+      'ns-iv': (t) => keepShow(t.form),
+      'ns-now': async () => { await POST('network/scan/now', {}); toast('Scan started', 'ok'); setTimeout(() => view.refresh(), 800); },
+      save: async (f) => {
+        const subnets = [];
+        for (let i = 0; i < st.d.limits.subnets_max; i++) if (f[`sub${i}`].value.trim()) subnets.push({ cidr: f[`sub${i}`].value.trim(), on: f[`son${i}`].checked });
+        const res = await POST('network/scan', { on: f.on.checked, interval_min: +f.iv.value, keep_hours: +f.keep.value, subnets });
+        toast(res.settings.on ? 'Saved — the scan starts within a minute' : 'Saved — switched off', 'ok');
+        st.built = false;
+        view.refresh();
+      },
+    },
+  };
+}
+
+// Network → List: every address that answered, green while it answers, red
+// once it went dark (until it is forgotten). pick: an address to highlight.
+function NetListPage([, pick]) {
+  const st = { d: null, q: '', pick: pick || '', closed: new Set() };
+  function row(h) {
+    const known = h.device || h.master;
+    return html`<tr class="${h.ip === st.pick ? 'picked' : ''}" id="nh-${h.ip.replace(/\./g, '-')}">
+      <td class="dotcol"><span class="dot ${h.up ? 'on' : 'off'}" title="${h.up ? 'answered in the last scan' : 'not found in the last scan'}"></span></td>
+      <td class="nowrap">${h.device ? html`<a href="#/device/${h.device.id}"><b>${h.name}</b></a>` : h.name ? html`<b>${h.name}</b>` : html`<span class="dim">unknown</span>`}${h.name_from ? html`<div class="dim small">${NAME_FROM[h.name_from]}${h.name_from !== 'dns' && h.dns ? ` · ${h.dns}` : ''}</div>` : ''}</td>
+      <td class="mono nowrap">${h.ip}</td>
+      <td class="nowrap">${h.routed ? html`<span class="dim">(routed)</span>` : h.mac ? html`<span class="mono small">${h.mac}</span>${h.vendor ? html`<div class="dim small">${h.vendor}</div>` : ''}` : html`<span class="dim">—</span>`}</td>
+      <td class="small nowrap">${fmtDate(h.first)}</td>
+      <td class="small nowrap">${h.up ? when(h.last) : html`<span class="c-red">${when(h.last)}</span><div class="dim small">removed ${inText(h.remove_at)}</div>`}</td>
+      ${ifChange(html`<td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">${known ? '' : html`<button class="btn ghost sm iconbtn" data-act="nl-name" data-ip="${h.ip}" title="Give it a name">${icon('edit')}</button><button class="btn sm" data-act="nl-add" data-ip="${h.ip}" title="Add it as an agentless device">${icon('plus')} Add as device</button>`}</div></td>`)}
+    </tr>`;
+  }
+  function render() {
+    const d = st.d;
+    if (!d) return;
+    setHTML($('#nl-status'), netStatusLine(d));
+    const q = st.q.toLowerCase();
+    const match = (h) => !q || [h.ip, h.name, h.mac, h.vendor, h.dns].some((x) => (x || '').toLowerCase().includes(q));
+    // One group per subnet that is On, in the Scan page's order; paused subnets are left out.
+    const groups = d.settings.subnets.filter((s) => s.on).map((s) => {
+      const [ip, p] = s.cidr.split('/'), from = ipNum(ip), size = 2 ** (32 - +p);
+      const hosts = d.hosts.filter((h) => { const n = ipNum(h.ip); return n > from && n < from + size - 1; });
+      return { cidr: s.cidr, addrs: size - 2, hosts, shown: hosts.filter(match) };
+    });
+    const all = groups.flatMap((g) => g.hosts), up = all.filter((h) => h.up).length;
+    $('#nl-count').textContent = all.length ? `${up} online, ${all.length - up} dark` : '';
+    if (!groups.length) return setHTML($('#nl-table'), html`<div class="panel empty">The network scan is switched off.${canChange() ? html` <a href="#/network/scan">Set it up</a>.` : ''}</div>`);
+    if (st.pick && !st.opened) { st.opened = true; groups.forEach((g) => { if (g.hosts.some((h) => h.ip === st.pick)) st.closed.delete(g.cidr); }); }
+    const cols = canChange() ? 7 : 6;
+    const shown = groups.filter((g) => !q || g.shown.length);
+    const head = (g) => {
+      const open = q || !st.closed.has(g.cidr), on = g.hosts.filter((h) => h.up).length, dark = g.hosts.length - on;
+      return html`<tr class="grow"><td colspan="${cols}"><button type="button" class="grpbtn ${open ? 'open' : ''}" data-act="nl-fold" data-g="${g.cidr}" title="${open ? 'Fold' : 'Unfold'} ${g.cidr}">${icon('chev')}</button><span class="mono">${g.cidr}</span>
+        <span class="dim small">· ${g.addrs.toLocaleString()} addresses · ${on} responding${dark ? ` · ${dark} dark` : ''}</span></td></tr>`;
+    };
+    setHTML($('#nl-table'), html`<div class="panel scrollx"><table class="tbl syslist devlist"><thead><tr><th class="dotcol">●</th><th>Name</th><th>IP</th><th>MAC / maker</th><th>First seen</th><th>Last seen</th>${ifChange(html`<th class="w1"></th>`)}</tr></thead>
+      ${shown.length ? shown.map((g) => html`<tbody>${head(g)}${q || !st.closed.has(g.cidr) ? (g.shown.length ? g.shown.map(row) : html`<tr><td colspan="${cols}" class="dim">${d.settings.on ? 'No answers yet.' : 'Not scanned: the network scan is switched off.'}</td></tr>`) : ''}</tbody>`) : html`<tbody><tr><td colspan="${cols}" class="dim">No address matches the search.</td></tr></tbody>`}</table></div>`);
+    if (st.pick && !st.scrolled) { st.scrolled = true; document.getElementById(`nh-${st.pick.replace(/\./g, '-')}`)?.scrollIntoView({ block: 'center' }); }
+  }
+  return {
+    interval: 10000,
+    mount(el) {
+      el.innerHTML = r(html`${subTabs('network', 'list')}
+        <div class="page-head"><div><h1>List</h1><div class="sub">Every device that answered the network scan <span class="dim" id="nl-count"></span></div></div></div>
+        <div class="toolbar"><input type="search" class="search" id="nl-q" placeholder="Search name, IP, MAC, maker…"><div class="small" id="nl-status"></div></div>
+        <div id="nl-table"></div>`);
+      $('#nl-q').addEventListener('input', (e) => { st.q = e.target.value; render(); });
+    },
+    async refresh() { st.d = await GET('network'); render(); },
+    acts: {
+      'nl-fold': (t) => {
+        const g = t.dataset.g;
+        if (st.closed.has(g)) st.closed.delete(g); else st.closed.add(g);
+        render();
+      },
+      'nl-add': (t) => {
+        const h = st.d.hosts.find((x) => x.ip === t.dataset.ip);
+        addPrefill = { address: h.ip, name: h.name_from === 'note' ? h.name : (h.dns || '').split('.')[0] };
+        location.hash = '#/dashboard/devices/add';
+      },
+      'nl-name': (t) => {
+        const h = st.d.hosts.find((x) => x.ip === t.dataset.ip);
+        openModal(html`<h3>Name ${h.ip}</h3><form class="form" data-submit="save">
+          <label class="field">Name<input type="text" name="name" value="${h.note || ''}" maxlength="48" placeholder="e.g. kitchen speaker" autofocus></label>
+          <div class="dim small">Kept until the address is forgotten. Empty: no name of its own.</div>
+          <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">Save</button></div></form>`, {
+          acts: {
+            cancel: () => closeModal(),
+            save: async (f) => { await POST(`network/hosts/${h.ip}/name`, { note: f.name.value }); closeModal(); toast('Saved', 'ok'); view.refresh(); },
+          },
+        });
+      },
+    },
+  };
+}
+
+// Network → Map: per /24 of each scanned subnet a 16×16 grid of addresses:
+// green answers, red went dark, a ring for Coremon devices.
+function NetMapPage() {
+  const st = { d: null };
+  function blocks(cidr) {
+    const [ip, p] = cidr.split('/'), base = ipNum(ip), size = 2 ** (32 - +p);
+    if (size >= 256) return Array.from({ length: size / 256 }, (_, i) => ({ base: base + i * 256, from: base + i * 256, to: base + i * 256 + 255 }));
+    return [{ base: base - (base % 256), from: base, to: base + size - 1 }];
+  }
+  function grid(b, byIP, first, last, label) {
+    const cells = [];
+    for (let i = 0; i < 256; i++) {
+      const n = b.base + i, ip = numIP(n), h = byIP.get(ip);
+      const out = n < b.from || n > b.to || n === first || n === last;
+      const cls = out ? 'out' : !h ? '' : h.up ? 'on' : 'off';
+      const tip = out ? '' : h ? `${ip}${h.name ? ` · ${h.name}` : ''}${h.vendor && h.vendor !== h.name ? ` · ${h.vendor}` : ''}\n${h.up ? 'online' : `dark since ${fmtDate(h.last)}`}` : `${ip} · free`;
+      cells.push(html`<span class="${cls} ${h?.device ? 'dev' : ''} ${h?.master ? 'me' : ''}" title="${tip}" ${h ? raw(`data-act="nm-go" data-ip="${ip}"`) : ''}>${out ? '' : i}</span>`);
+    }
+    const inBlock = [...byIP.values()].filter((h) => { const n = ipNum(h.ip); return n >= b.from && n <= b.to; });
+    return html`<div class="nmap"><div class="row" style="gap:10px;margin-bottom:8px">${label ? html`<b class="mono">${numIP(b.base)}/24</b>` : ''}<span class="dim small">${inBlock.filter((h) => h.up).length} online · ${inBlock.filter((h) => !h.up).length} dark</span></div><div class="ngrid">${cells}</div></div>`;
+  }
+  function render() {
+    const d = st.d;
+    if (!d) return;
+    const subs = d.settings.subnets.filter((x) => x.on);
+    if (!d.settings.on || !subs.length) return setHTML($('#nm-body'), html`<div class="panel empty">The network scan is switched off.${canChange() ? html` <a href="#/network/scan">Set it up</a>.` : ''}</div>`);
+    const byIP = new Map(d.hosts.map((h) => [h.ip, h]));
+    setHTML($('#nm-body'), html`<div class="row dim small" style="gap:16px;margin-bottom:14px"><span><i class="lg ok"></i>online</span><span><i class="lg bad"></i>went dark</span><span><i class="lg none"></i>free</span><span><i class="lg ring"></i>Coremon device</span><span><i class="lg me"></i>this master</span><span>${netStatusLine(d)}</span></div>
+      ${subs.map((s) => {
+        const [ip, p] = s.cidr.split('/'), base = ipNum(ip), size = 2 ** (32 - +p), bl = blocks(s.cidr);
+        return html`<div class="panel panel-pad" style="margin-bottom:16px"><h2 style="margin:0 0 12px">${s.cidr}</h2><div class="nmaps">${bl.map((b) => grid(b, byIP, base, base + size - 1, bl.length > 1))}</div></div>`;
+      })}`);
+  }
+  return {
+    interval: 10000,
+    mount(el) {
+      el.innerHTML = r(html`${subTabs('network', 'map')}
+        <div class="page-head"><div><h1>Map</h1><div class="sub">Which addresses of the scanned subnets are in use</div></div></div><div id="nm-body"></div>`);
+    },
+    async refresh() { st.d = await GET('network'); render(); },
+    acts: {
+      'nm-go': (t) => {
+        const h = st.d.hosts.find((x) => x.ip === t.dataset.ip);
+        location.hash = h?.device ? `#/device/${h.device.id}` : `#/network/list/${t.dataset.ip}`;
+      },
+    },
+  };
+}
+
 function SettingsUpstream() {
   const st = { d: null, built: false };
   const DNS = { '9.9.9.9': 'Quad9, Switzerland', '86.54.11.100': 'DNS4EU unfiltered, EU', '1.1.1.1': 'Cloudflare' };
@@ -4955,6 +5185,14 @@ function SettingsGeneral() {
       ${ifChange(html`<button type="button" class="btn ghost sm" data-act="osinfo-check" ${st.osChecking ? 'disabled' : ''}>${icon('refresh')} Check now</button>`)}</div>
       ${o.error ? html`<div class="notice red small" style="margin:6px 0 0">Last lookup failed (${fmtDate(o.last_try)}): ${o.error}. Retrying every 6 hours; the previous dates stay in use.</div>` : ''}`);
   }
+  function ouiBox(o) {
+    if (!o) return;
+    const off = st.ouiOff;
+    setHTML($('#oui-box'), html`<div class="dim small">Only while the network scan is on (Network → Scan): it names the maker of each device found.
+      ${o.oui_at ? html`${o.oui_count.toLocaleString()} makers, downloaded ${fmtDate(o.oui_at)}` : 'Not downloaded yet'}.
+      ${ifChange(html`<button type="button" class="btn ghost sm" data-act="oui-check" ${st.ouiChecking || off ? 'disabled' : ''} title="${off ? 'Switch the list on and save first' : 'Download the list again now'}">${icon('refresh')} Check now</button>`)}</div>
+      ${o.oui_error ? html`<div class="notice red small" style="margin:6px 0 0">Last download failed: ${o.oui_error}.${o.oui_at ? ' The previous list stays in use.' : ''}</div>` : ''}`);
+  }
   function vulnBox(v) {
     if (!v) return;
     const mins = Math.ceil((v.nvd_pending * (v.nvd_key_set ? 0.8 : 6.5)) / 60);
@@ -5051,7 +5289,9 @@ function SettingsGeneral() {
               ${(d.vuln_choices || [1, 7, 30, 90]).map((n) => html`<option value="${n}" ${n === s.vuln_days ? 'selected' : ''}>every ${n === 1 ? 'day' : n + ' days'}${n === 1 ? ' (default)' : ''}</option>`)}</select></label>
             <div id="vuln-box"></div>
             <label class="field">GitHub repository for releases<input type="text" name="gh" placeholder="owner/name" value="${s.github_repo}"></label>
-            <div class="dim small mono" style="word-break:break-all">${d.index_url ? 'Version index: ' + d.index_url : ''}</div>`)}
+            <div class="dim small mono" style="word-break:break-all">${d.index_url ? 'Version index: ' + d.index_url : ''}</div>
+            <label class="checkrow"><input type="checkbox" name="oui" ${s.oui_off ? '' : 'checked'}> Download the list of network card makers (IEEE), weekly</label>
+            <div id="oui-box"></div>`)}
         ${block('history', 'History & display', 'What is kept, and what is shown in addition', html`
             <label class="field">Keep audit log and job history<span class="range"><input type="range" name="ret" min="${L.retention_min}" max="${L.retention_max}" step="1" value="${s.retention_days}"><b id="ret-val"></b></span></label>
             <div class="dim small" id="ret-info"></div>
@@ -5081,6 +5321,8 @@ function SettingsGeneral() {
       urlBox();
       osInfoBox(d.os_info);
       vulnBox(d.vulns);
+      st.ouiOff = !!s.oui_off;
+      GET('network').then((n) => { st.oui = n.status; ouiBox(st.oui); }).catch(() => {});
       const fg = form('agents'), fh = form('history');
       const hbHint = () => {
         const hb = +fg.hb.value || 0;
@@ -5120,6 +5362,13 @@ function SettingsGeneral() {
           toast(res.vulns.error ? 'Vulnerability check failed' : 'Vulnerability data updated', res.vulns.error ? 'err' : 'ok');
         } finally { st.vulnChecking = false; vulnBox(st.d.vulns); }
       },
+      'oui-check': async () => {
+        st.ouiChecking = true; ouiBox(st.oui);
+        try {
+          st.oui = await POST('network/vendors/refresh');
+          toast(st.oui.oui_error ? 'Vendor list download failed' : 'Vendor list downloaded', st.oui.oui_error ? 'err' : 'ok');
+        } finally { st.ouiChecking = false; ouiBox(st.oui); }
+      },
       'nvd-save': async () => {
         const k = $('#vuln-box input[name=nvdkey]').value.trim();
         if (!k) return toast('Enter the key first', 'err');
@@ -5158,11 +5407,12 @@ function SettingsGeneral() {
         else toast('Website & sign-in settings saved', 'ok');
       },
       'save-lookups': async (f) => {
-        await POST('settings/lookups', { os_info_days: +f.osinfo.value, vuln_days: +f.vulns.value, github_repo: f.gh.value });
+        await POST('settings/lookups', { os_info_days: +f.osinfo.value, vuln_days: +f.vulns.value, github_repo: f.gh.value, oui_list: f.oui.checked });
         if (f.nvdkey?.value.trim()) {
           st.d.vulns = (await POST('vulns/nvdkey', { key: f.nvdkey.value.trim() })).vulns;
           vulnBox(st.d.vulns);
         }
+        st.ouiOff = !f.oui.checked; ouiBox(st.oui);
         toast('Online lookups saved', 'ok');
       },
       'save-history': async (f) => {

@@ -1,0 +1,642 @@
+package master
+
+// Network scan (Network → Scan, List, Map): every interval the master pings
+// every address of up to five private subnets. An address that answers is
+// remembered with its MAC address (from the master's own neighbour table,
+// so only for subnets it sits in) and its reverse-DNS name; one that stops
+// answering stays listed for the keep time. The hosts live in netscan.json
+// (not in backups); the settings in state.dat.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"coremon/internal/probe"
+)
+
+type NetScanSettings struct {
+	On          bool        `json:"on"`
+	IntervalMin int         `json:"interval_min"`
+	KeepHours   int         `json:"keep_hours"`
+	Subnets     []NetSubnet `json:"subnets"`
+}
+
+type NetSubnet struct {
+	CIDR string `json:"cidr"`
+	On   bool   `json:"on"`
+}
+
+var netScanIntervals = []int{15, 30, 60, 120, 360, 720, 1440}
+
+const (
+	defaultNetInterval = 60
+	defaultNetKeep     = 8
+	maxNetKeep         = 7 * 24
+	maxNetSubnets      = 5
+	minNetPrefix       = 20 // at most 4094 addresses per subnet
+	maxNetPrefix       = 30
+	netPingTimeout     = time.Second
+	netPingsAtOnce     = 64
+	netLookupsAtOnce   = 16
+	maxNetNote         = 48
+)
+
+// netMinKeep: the keep time never goes below the interval (whole hours, at least 1).
+func netMinKeep(intervalMin int) int { return max(1, (intervalMin+59)/60) }
+
+func (n *NetScanSettings) normalize() {
+	if !containsInt(netScanIntervals, n.IntervalMin) {
+		n.IntervalMin = defaultNetInterval
+	}
+	if n.KeepHours == 0 {
+		n.KeepHours = defaultNetKeep
+	}
+	n.KeepHours = clamp(n.KeepHours, netMinKeep(n.IntervalMin), maxNetKeep)
+	if n.Subnets == nil {
+		n.Subnets = []NetSubnet{}
+	}
+}
+
+var privateNets = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, c := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"} {
+		_, n, _ := net.ParseCIDR(c)
+		out = append(out, n)
+	}
+	return out
+}()
+
+// parseNetSubnet: an IPv4 subnet of /20 to /30 inside RFC 1918, in its
+// network form ("192.168.1.0/24").
+func parseNetSubnet(s string) (*net.IPNet, error) {
+	s = strings.TrimSpace(s)
+	ip, n, err := net.ParseCIDR(s)
+	if err != nil || ip.To4() == nil {
+		return nil, fmt.Errorf("%q is not an IPv4 subnet such as 192.168.1.0/24", clip(s, 64))
+	}
+	ones, _ := n.Mask.Size()
+	if ones < minNetPrefix || ones > maxNetPrefix {
+		return nil, fmt.Errorf("%s: the subnet must be /%d to /%d", n, minNetPrefix, maxNetPrefix)
+	}
+	for _, p := range privateNets {
+		pOnes, _ := p.Mask.Size()
+		if p.Contains(n.IP) && ones >= pOnes {
+			return n, nil
+		}
+	}
+	return nil, fmt.Errorf("%s is not a private network (10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16)", n)
+}
+
+func netOverlap(a, b *net.IPNet) bool { return a.Contains(b.IP) || b.Contains(a.IP) }
+
+// netHostIPs: the addresses of a subnet without its network and broadcast address.
+func netHostIPs(n *net.IPNet) []net.IP {
+	base := ipToU32(n.IP.To4())
+	ones, _ := n.Mask.Size()
+	size := uint32(1) << (32 - ones)
+	var out []net.IP
+	for i := uint32(1); i < size-1; i++ {
+		out = append(out, u32ToIP(base+i))
+	}
+	return out
+}
+
+func ipToU32(ip net.IP) uint32 {
+	return uint32(ip[0])<<24 | uint32(ip[1])<<16 | uint32(ip[2])<<8 | uint32(ip[3])
+}
+
+func u32ToIP(v uint32) net.IP { return net.IPv4(byte(v>>24), byte(v>>16), byte(v>>8), byte(v)).To4() }
+
+// ---- the hosts ----
+
+type netHost struct {
+	IP        string `json:"ip"`
+	MAC       string `json:"mac,omitempty"`
+	DNS       string `json:"dns,omitempty"`
+	Note      string `json:"note,omitempty"`
+	FirstSeen int64  `json:"first"`
+	LastSeen  int64  `json:"last"`
+	Up        bool   `json:"up"`
+	Routed    bool   `json:"routed,omitempty"`
+}
+
+type netScanFile struct {
+	LastScan int64               `json:"last_scan"`
+	Found    int                 `json:"found"`   // answers in the last scan
+	TookMS   int64               `json:"took_ms"` // how long it took
+	Hosts    map[string]*netHost `json:"hosts"`
+	OUIAt    int64               `json:"oui_at,omitempty"`
+	OUITry   int64               `json:"oui_try,omitempty"`
+	OUIErr   string              `json:"oui_error,omitempty"`
+}
+
+type netScanState struct {
+	mu       sync.Mutex
+	f        netScanFile
+	scanning bool
+	err      string // why the last scan could not run
+	kick     chan struct{}
+	oui      map[string]string // "AABBCC" → maker
+	ouiKick  chan struct{}
+	saveMu   sync.Mutex
+	ouiMu    sync.Mutex // one vendor-list download at a time
+}
+
+// neighbours reads the master's ARP table: IP → MAC (replaced in tests).
+var neighbours = readARP
+
+func readARP() map[string]string {
+	out := map[string]string{}
+	b, err := os.ReadFile("/proc/net/arp")
+	if err != nil {
+		return out
+	}
+	for i, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		if i == 0 || len(f) < 4 || f[2] == "0x0" {
+			continue
+		}
+		if mac, err := net.ParseMAC(f[3]); err == nil && f[3] != "00:00:00:00:00:00" {
+			out[f[0]] = mac.String()
+		}
+	}
+	return out
+}
+
+// reverseName: the first reverse-DNS name of ip, without the final dot (replaced in tests).
+var reverseName = func(ctx context.Context, ip string) string {
+	names, err := net.DefaultResolver.LookupAddr(ctx, ip)
+	if err != nil || len(names) == 0 {
+		return ""
+	}
+	return strings.TrimSuffix(names[0], ".")
+}
+
+func (s *Server) netScanPath() string { return filepath.Join(s.cfg.DataDir, "netscan.json") }
+
+func (s *Server) loadNetScan() {
+	s.net.kick, s.net.ouiKick = make(chan struct{}, 1), make(chan struct{}, 1)
+	s.net.f.Hosts = map[string]*netHost{}
+	if b, err := os.ReadFile(s.netScanPath()); err == nil {
+		var f netScanFile
+		if json.Unmarshal(b, &f) == nil {
+			if f.Hosts == nil {
+				f.Hosts = map[string]*netHost{}
+			}
+			s.net.f = f
+		}
+	}
+	s.loadOUI()
+}
+
+func (s *Server) saveNetScan() {
+	s.net.saveMu.Lock()
+	defer s.net.saveMu.Unlock()
+	s.net.mu.Lock()
+	b, err := json.Marshal(s.net.f)
+	s.net.mu.Unlock()
+	if err == nil {
+		if err := writeAtomic(s.netScanPath(), b); err != nil {
+			log.Printf("network scan: %v", err)
+		}
+	}
+}
+
+func (s *Server) netSettings() NetScanSettings {
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	n := s.st.st.NetScan
+	n.Subnets = append([]NetSubnet{}, n.Subnets...)
+	return n
+}
+
+func (s *Server) kickNetScan() {
+	select {
+	case s.net.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Server) netScanLoop(stop <-chan struct{}) {
+	t := time.NewTicker(20 * time.Second)
+	defer t.Stop()
+	for {
+		force := false
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		case <-s.net.kick:
+			force = true
+		}
+		cfg := s.netSettings()
+		if !cfg.On {
+			continue
+		}
+		s.net.mu.Lock()
+		last := s.net.f.LastScan
+		s.net.mu.Unlock()
+		if force || time.Now().Unix() >= last+int64(cfg.IntervalMin)*60 {
+			s.netScanRound(cfg, time.Now())
+		}
+	}
+}
+
+// netScanRound pings every address of the enabled subnets, then records
+// who answered, their MAC address and reverse-DNS name, and forgets hosts
+// that stayed away longer than the keep time.
+func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
+	s.net.mu.Lock()
+	if s.net.scanning {
+		s.net.mu.Unlock()
+		return
+	}
+	s.net.scanning = true
+	s.net.mu.Unlock()
+	defer func() {
+		s.net.mu.Lock()
+		s.net.scanning = false
+		s.net.mu.Unlock()
+	}()
+
+	own := s.ownIPs()
+	type target struct {
+		ip     net.IP
+		routed bool
+	}
+	var targets []target
+	scanned := map[string]bool{}
+	for _, sn := range cfg.Subnets {
+		n, err := parseNetSubnet(sn.CIDR)
+		if !sn.On || err != nil {
+			continue
+		}
+		routed := true
+		for ip := range own {
+			if x := net.ParseIP(ip); x != nil && n.Contains(x) {
+				routed = false
+			}
+		}
+		for _, ip := range netHostIPs(n) {
+			if !scanned[ip.String()] {
+				scanned[ip.String()] = true
+				targets = append(targets, target{ip, routed})
+			}
+		}
+	}
+
+	var mu sync.Mutex
+	answered := map[string]bool{}
+	routedOf := map[string]bool{}
+	var setupErr error
+	sem := make(chan struct{}, netPingsAtOnce)
+	var wg sync.WaitGroup
+	for _, t := range targets {
+		routedOf[t.ip.String()] = t.routed
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(ip net.IP) {
+			defer func() { <-sem; wg.Done() }()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*netPingTimeout)
+			_, err := s.pinger(ctx, ip, netPingTimeout)
+			cancel()
+			mu.Lock()
+			defer mu.Unlock()
+			var se *probe.SetupError
+			switch {
+			case err == nil:
+				answered[ip.String()] = true
+			case errors.As(err, &se):
+				setupErr = err
+			}
+		}(t.ip)
+	}
+	wg.Wait()
+
+	if setupErr != nil && len(answered) == 0 {
+		s.net.mu.Lock()
+		s.net.err = setupErr.Error()
+		s.net.mu.Unlock()
+		log.Printf("network scan: %v", setupErr)
+		return
+	}
+
+	macs := neighbours()
+	names := map[string]string{}
+	lsem := make(chan struct{}, netLookupsAtOnce)
+	for ip := range answered {
+		wg.Add(1)
+		lsem <- struct{}{}
+		go func(ip string) {
+			defer func() { <-lsem; wg.Done() }()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			n := reverseName(ctx, ip)
+			cancel()
+			if n != "" {
+				mu.Lock()
+				names[ip] = clip(cleanText(n, 253), 253)
+				mu.Unlock()
+			}
+		}(ip)
+	}
+	wg.Wait()
+
+	now := time.Now().Unix()
+	keep := int64(cfg.KeepHours) * 3600
+	s.net.mu.Lock()
+	for ip := range answered {
+		h := s.net.f.Hosts[ip]
+		if h == nil {
+			h = &netHost{IP: ip, FirstSeen: now}
+			s.net.f.Hosts[ip] = h
+		}
+		h.LastSeen, h.Up, h.Routed = now, true, routedOf[ip]
+		if m := macs[ip]; m != "" && !h.Routed {
+			h.MAC = m
+		}
+		if h.Routed {
+			h.MAC = ""
+		}
+		if n := names[ip]; n != "" {
+			h.DNS = n
+		}
+	}
+	for ip, h := range s.net.f.Hosts {
+		if scanned[ip] && !answered[ip] {
+			h.Up = false
+		}
+		if now-h.LastSeen > keep {
+			delete(s.net.f.Hosts, ip)
+		}
+	}
+	s.net.f.LastScan = now
+	s.net.err, s.net.f.Found, s.net.f.TookMS = "", len(answered), time.Since(start).Milliseconds()
+	s.net.mu.Unlock()
+	s.saveNetScan()
+}
+
+// ---- matching with Coremon's devices ----
+
+type netMatch struct {
+	byIP  map[string]devRef
+	byMAC map[string]devRef
+}
+
+// netMatches: the devices by address and MAC. Caller holds s.st.mu.
+func (s *Server) netMatches() netMatch {
+	m := netMatch{byIP: map[string]devRef{}, byMAC: map[string]devRef{}}
+	for _, a := range s.st.st.Agents {
+		if a.Status == StatusPending {
+			continue
+		}
+		ref := devRef{ID: a.ID, Name: a.Name}
+		for _, ip := range a.Facts.IPs {
+			if c := canonIP(ip); c != "" {
+				m.byIP[c] = ref
+			}
+		}
+		if a.Facts.NIC != nil && a.Facts.NIC.MAC != "" {
+			if mac, err := net.ParseMAC(a.Facts.NIC.MAC); err == nil {
+				m.byMAC[mac.String()] = ref
+			}
+		}
+	}
+	for _, d := range s.st.st.Locals {
+		ref := devRef{ID: d.ID, Name: d.Name}
+		if c := canonIP(d.Address); c != "" {
+			m.byIP[c] = ref
+		}
+		if d.Resolved != "" {
+			m.byIP[d.Resolved] = ref
+		}
+	}
+	return m
+}
+
+type netHostView struct {
+	netHost
+	Name     string  `json:"name,omitempty"`
+	NameFrom string  `json:"name_from,omitempty"` // device, master, note, dns, vendor
+	Vendor   string  `json:"vendor,omitempty"`
+	Device   *devRef `json:"device,omitempty"`
+	Master   bool    `json:"master,omitempty"`
+	RemoveAt int64   `json:"remove_at"`
+}
+
+func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
+	cfg := s.netSettings()
+	own := s.ownIPs()
+	s.net.mu.Lock()
+	hosts := make([]netHost, 0, len(s.net.f.Hosts))
+	for _, h := range s.net.f.Hosts {
+		hosts = append(hosts, *h)
+	}
+	status := map[string]any{"last_scan": s.net.f.LastScan, "scanning": s.net.scanning, "error": s.net.err, "found": s.net.f.Found,
+		"took_ms": s.net.f.TookMS, "oui_at": s.net.f.OUIAt, "oui_error": s.net.f.OUIErr, "oui_count": len(s.net.oui)}
+	if cfg.On && s.net.f.LastScan > 0 {
+		status["next_scan"] = s.net.f.LastScan + int64(cfg.IntervalMin)*60
+	}
+	s.net.mu.Unlock()
+
+	s.st.mu.Lock()
+	m := s.netMatches()
+	ouiOff := s.st.st.Settings.OUIOff
+	s.st.mu.Unlock()
+	status["oui_off"] = ouiOff
+
+	out := make([]netHostView, 0, len(hosts))
+	for _, h := range hosts {
+		v := netHostView{netHost: h, RemoveAt: h.LastSeen + int64(cfg.KeepHours)*3600}
+		v.Vendor = s.ouiVendor(h.MAC)
+		if ref, ok := m.byIP[h.IP]; ok {
+			v.Device = &ref
+		} else if ref, ok := m.byMAC[h.MAC]; ok && h.MAC != "" {
+			v.Device = &ref
+		}
+		switch {
+		case own[h.IP]:
+			v.Master, v.Name, v.NameFrom = true, "Coremon master", "master"
+		case v.Device != nil:
+			v.Name, v.NameFrom = v.Device.Name, "device"
+		case h.Note != "":
+			v.Name, v.NameFrom = h.Note, "note"
+		case h.DNS != "":
+			v.Name, v.NameFrom = h.DNS, "dns"
+		case v.Vendor != "":
+			v.Name, v.NameFrom = v.Vendor, "vendor"
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return ipToU32(net.ParseIP(out[i].IP).To4()) < ipToU32(net.ParseIP(out[j].IP).To4())
+	})
+	writeJSON(w, map[string]any{"settings": cfg, "hosts": out, "status": status, "intervals": netScanIntervals,
+		"limits": map[string]int{"keep_max": maxNetKeep, "subnets_max": maxNetSubnets, "prefix_min": minNetPrefix, "prefix_max": maxNetPrefix}})
+}
+
+func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
+	var req NetScanSettings
+	if !readJSON(w, r, &req, 8192) {
+		return
+	}
+	bad := func(msg string) { http.Error(w, msg, http.StatusBadRequest) }
+	if !containsInt(netScanIntervals, req.IntervalMin) {
+		bad("choose how often to scan")
+		return
+	}
+	if req.KeepHours < netMinKeep(req.IntervalMin) || req.KeepHours > maxNetKeep {
+		bad(fmt.Sprintf("keep dark devices %d to %d hours (not less than the scan interval)", netMinKeep(req.IntervalMin), maxNetKeep))
+		return
+	}
+	if len(req.Subnets) > maxNetSubnets {
+		bad(fmt.Sprintf("at most %d subnets", maxNetSubnets))
+		return
+	}
+	var subs []NetSubnet
+	var nets []*net.IPNet
+	for _, sn := range req.Subnets {
+		if strings.TrimSpace(sn.CIDR) == "" {
+			continue
+		}
+		n, err := parseNetSubnet(sn.CIDR)
+		if err != nil {
+			bad(err.Error())
+			return
+		}
+		for _, o := range nets {
+			if netOverlap(n, o) {
+				bad(fmt.Sprintf("%s overlaps %s", n, o))
+				return
+			}
+		}
+		nets = append(nets, n)
+		subs = append(subs, NetSubnet{CIDR: n.String(), On: sn.On})
+	}
+	anyOn := false
+	for _, sn := range subs {
+		anyOn = anyOn || sn.On
+	}
+	if req.On && !anyOn {
+		bad("set at least one subnet to On")
+		return
+	}
+	nu := NetScanSettings{On: req.On, IntervalMin: req.IntervalMin, KeepHours: req.KeepHours, Subnets: subs}
+	if nu.Subnets == nil {
+		nu.Subnets = []NetSubnet{}
+	}
+
+	s.st.mu.Lock()
+	old := s.st.st.NetScan
+	s.st.st.NetScan = nu
+	s.st.markDirty()
+	s.st.mu.Unlock()
+
+	// Addresses outside every listed subnet (paused ones included) are forgotten at once.
+	forgot := 0
+	s.net.mu.Lock()
+	for ip := range s.net.f.Hosts {
+		x, keep := net.ParseIP(ip), false
+		for _, n := range nets {
+			keep = keep || (x != nil && n.Contains(x))
+		}
+		if !keep {
+			delete(s.net.f.Hosts, ip)
+			forgot++
+		}
+	}
+	s.net.mu.Unlock()
+	if forgot > 0 {
+		s.saveNetScan()
+	}
+
+	var changes []string
+	if nu.On != old.On {
+		changes = append(changes, "scan "+onOff(nu.On))
+	}
+	if nu.IntervalMin != old.IntervalMin {
+		changes = append(changes, fmt.Sprintf("every %s", pushDur(int64(nu.IntervalMin)*60)))
+	}
+	if nu.KeepHours != old.KeepHours {
+		changes = append(changes, fmt.Sprintf("keep dark devices %d h", nu.KeepHours))
+	}
+	subText := func(xs []NetSubnet) string {
+		var p []string
+		for _, x := range xs {
+			p = append(p, x.CIDR+map[bool]string{true: "", false: " (paused)"}[x.On])
+		}
+		return orNone(strings.Join(p, ", "))
+	}
+	if subText(nu.Subnets) != subText(old.Subnets) {
+		changes = append(changes, "subnets "+subText(nu.Subnets))
+	}
+	if forgot > 0 {
+		changes = append(changes, fmt.Sprintf("forgot %d addresses outside the subnets", forgot))
+	}
+	if len(changes) > 0 {
+		s.audit.write(actor(r), clientIP(r), "network.scan", "", strings.Join(changes, "; "))
+	}
+	if nu.On && (!old.On || subText(nu.Subnets) != subText(old.Subnets)) {
+		s.kickNetScan()
+	}
+	if nu.On {
+		select {
+		case s.net.ouiKick <- struct{}{}:
+		default:
+		}
+	}
+	writeJSON(w, map[string]any{"settings": nu})
+}
+
+func (s *Server) handleNetScanNow(w http.ResponseWriter, r *http.Request) {
+	if !s.netSettings().On {
+		http.Error(w, "the network scan is switched off", http.StatusConflict)
+		return
+	}
+	s.net.mu.Lock()
+	busy := s.net.scanning
+	s.net.mu.Unlock()
+	if !busy {
+		s.audit.write(actor(r), clientIP(r), "network.scan_now", "", "network scan started by hand")
+		s.kickNetScan()
+	}
+	writeJSON(w, map[string]any{"started": !busy})
+}
+
+func (s *Server) handleNetHostNote(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Note string `json:"note"`
+	}
+	if !readJSON(w, r, &req, 1024) {
+		return
+	}
+	note, err := checkName("name", req.Note, maxNetNote)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	ip := r.PathValue("ip")
+	s.net.mu.Lock()
+	h := s.net.f.Hosts[ip]
+	if h != nil {
+		h.Note = note
+	}
+	s.net.mu.Unlock()
+	if h == nil {
+		http.Error(w, "address not found", http.StatusNotFound)
+		return
+	}
+	s.saveNetScan()
+	s.audit.write(actor(r), clientIP(r), "network.name", ip, orNone(note))
+	writeJSON(w, map[string]any{"ok": true})
+}

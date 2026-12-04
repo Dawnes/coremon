@@ -45,6 +45,8 @@ type Settings struct {
 	// the agent's few read-only commands.
 	RemoteCmds bool `json:"remote_commands,omitempty"`
 	RemoteRO   bool `json:"remote_readonly,omitempty"`
+	// OUIOff: no vendor list is downloaded for the network scan (oui.go).
+	OUIOff bool `json:"oui_off,omitempty"`
 }
 
 var osInfoChoices = []int{3, 14, 30, 90}
@@ -315,6 +317,7 @@ type State struct {
 	Virtuals    map[string]*VirtualDevice `json:"virtuals,omitempty"`
 	Upstream    UpstreamSettings          `json:"upstream"`
 	Notify      NotifySettings            `json:"notify"`
+	NetScan     NetScanSettings           `json:"netscan"`
 	Tokens      map[string]*EnrollToken   `json:"tokens"`
 	Jobs        []*Job                    `json:"-"` // jobs.dat
 
@@ -388,6 +391,7 @@ func openStore(dir string) (*store, error) {
 	}
 	s.st.Upstream.normalize()
 	s.st.Notify.normalize()
+	s.st.NetScan.normalize()
 	s.st.Settings.normalize()
 	s.loadAgents()
 	s.loadJobs()

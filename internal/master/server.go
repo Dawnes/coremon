@@ -46,6 +46,7 @@ type Config struct {
 	EOLURL    string // endoflife.date (Rocky Linux, AlmaLinux, RHEL); tests
 
 	OSVURL, NVDURL, KEVURL, EPSSURL string
+	OUIURL                          string // the vendor list (oui.go); tests
 }
 
 type Server struct {
@@ -89,6 +90,7 @@ type Server struct {
 	loc         localState
 	up          upstreamState
 	ntf         notifyState
+	net         netScanState
 	pinger      pingFunc
 	svcCheck    svcCheckFunc
 	checksDirty bool              // check results changed; guarded by st.mu
@@ -220,6 +222,7 @@ func New(cfg Config) (*Server, error) {
 	// files before new results start trimming the oldest slots.
 	s.archiveHistory(time.Now())
 	s.loadNotify()
+	s.loadNetScan()
 
 	pubPath := cfg.SigningKeyPath
 	if pubPath == "" {
@@ -416,6 +419,11 @@ func (s *Server) routes() http.Handler {
 	change("POST /api/ui/virtuals", s.handleVirtualCreate)
 	change("POST /api/ui/virtuals/{id}", s.handleVirtualUpdate)
 	change("POST /api/ui/virtuals/{id}/delete", s.handleVirtualDelete)
+	view("GET /api/ui/network", s.handleNetwork)
+	change("POST /api/ui/network/scan", s.handleNetScanSave)
+	change("POST /api/ui/network/scan/now", s.handleNetScanNow)
+	change("POST /api/ui/network/vendors/refresh", s.handleOUIRefresh)
+	change("POST /api/ui/network/hosts/{ip}/name", s.handleNetHostNote)
 	view("GET /api/ui/upstream", s.handleUpstreamGet)
 	change("POST /api/ui/upstream", s.handleUpstreamSave)
 	change("POST /api/ui/upstream/via", s.handleUpstreamVia)
@@ -563,6 +571,8 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.checksLoop(stop)
 	go s.osSupportLoop(stop)
 	go s.notifyLoop(stop)
+	go s.netScanLoop(stop)
+	go s.ouiLoop(stop)
 	handler := s.routes()
 	s.handler = handler
 	s.applyUIPort(handler)
