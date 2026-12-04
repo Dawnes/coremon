@@ -674,7 +674,14 @@ pre.legal { white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; lin
 
 .panel.scrollx { overflow-x: auto; }
 .syslist th, .syslist td { padding-left: 8px; padding-right: 8px; }
-.syslist th { font-size: 12px; }
+/* The Devices table reads 2px larger than other tables; the D M C letters keep their size. */
+.devlist { font-size: 15.5px; }
+.devlist th { font-size: 14px; }
+.devlist .small { font-size: 14px; }
+.devlist .badge { font-size: 14px; }
+.devlist .badge.xs { font-size: 12.5px; line-height: 18px; }
+.devlist .statcol { width: 1%; }
+.syslist.devlist tr.grow td { font-size: 14.5px; }
 .syslist .dotcol { width: 1%; text-align: center; }
 .syslist .c-green { color: var(--green); font-weight: 600; }
 .syslist th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
@@ -699,7 +706,7 @@ pre.legal { white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; lin
 .syslist tr.foldrow td { padding-top: 4px; padding-bottom: 4px; background: rgba(39, 39, 42, 0.22); }
 .syslist tr.foldrow[data-act] { cursor: pointer; }
 .syslist tr.foldrow[data-act]:hover td { background: rgba(39, 39, 42, 0.5); }
-.syslist .foldline { display: grid; grid-template-columns: 110px minmax(120px, 220px) minmax(120px, 260px) 160px 1fr; gap: 12px; align-items: center; padding-left: 22px; }
+.syslist .foldline { display: grid; grid-template-columns: 130px minmax(120px, 240px) minmax(120px, 280px) 180px 1fr; gap: 12px; align-items: center; padding-left: 22px; }
 .syslist .foldline > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 900px) { .syslist .opt { display: none; } }
 .ver { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }

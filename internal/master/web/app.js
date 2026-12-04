@@ -1546,7 +1546,7 @@ function DeviceList([, cmd]) {
     ['state', 'State', (a) => { const ds = devState(a); return ds ? STATE_RANK[ds.s] : -1; }, ''],
     ['ip', 'IP', (a) => (a.facts.ips || [])[0] || '', 'opt'],
     ['os', 'OS', (a) => (isVirtual(a) ? '~virtual' : isLocal(a) ? '~local' : osShort(a.facts)), 'opt'],
-    ['stats', 'Stats', (a) => (isLocal(a) || isVirtual(a) ? -1 : (a.checks?.stats || []).reduce((n, x) => n + (x.s === 'down' ? 10 : 1), 0)), 'opt'],
+    ['stats', 'Stats', (a) => (isLocal(a) || isVirtual(a) ? -1 : (a.checks?.stats || []).reduce((n, x) => n + (x.s === 'down' ? 10 : 1), 0)), 'opt statcol'],
     ['updates', 'Updates', (a) => a.updates?.total ?? -1, 'num'],
     ['cve', 'CVE', (a) => a.vulns?.badge ?? -1, 'num'],
     ['reboot', 'Reboot', (a) => (a.updates?.reboot_required ? 1 : 0), ''],
@@ -1633,7 +1633,7 @@ function DeviceList([, cmd]) {
       <td class="nowrap">${isVirtual(a) ? html`<span class="dim">—</span>` : stateBadge(devState(a))}</td>
       <td class="opt small nowrap">${(f.ips || [])[0] || (isVirtual(a) ? html`<span class="dim">—</span>` : '')}${a.local?.resolved ? html` <span class="dim" title="The address the last check went to">→ ${a.local.resolved}</span>` : ''}</td>
       <td class="opt nowrap" title="${a.below_min || isLocal(a) || isVirtual(a) ? '' : osLabel(f)}">${a.upstream ? html`<span class="dim" title="The internet connection, pinged by the master (Settings → Upstream)">upstream</span>` : isVirtual(a) ? html`<span class="dim" title="Virtual device: not checked">virtual</span>` : isLocal(a) ? html`<span class="dim" title="Monitored by the master with a ping; no agent">agentless</span>` : a.below_min ? html`<span class="dim">—</span>` : clipText(osShort(f), 14)}</td>
-      <td class="opt nowrap">${isVirtual(a) ? html`<span class="dim">—</span>` : statLetters(a)}</td>
+      <td class="opt nowrap statcol">${isVirtual(a) ? html`<span class="dim">—</span>` : statLetters(a)}</td>
       <td class="num"><b class="${u?.security ? 'c-red' : u?.total ? 'c-amber' : 'dim'}">${u ? u.total : '—'}</b></td>
       <td class="num">${!a.vulns ? html`<span class="dim">—</span>` : a.vulns.badge ? html`<b class="c-red" title="${CVE_RED}">${a.vulns.badge}</b>` : html`<span class="dim">0</span>`}</td>
       <td>${!u ? html`<span class="dim">—</span>` : u.reboot_required ? html`<span class="badge reboot xs">required</span>` : html`<span class="badge ok xs">no</span>`}</td>
@@ -1661,7 +1661,8 @@ function DeviceList([, cmd]) {
     st.shown = [...st.grpShown.values()].flat();
     const fb = $('#l-fold');
     if (fb) {
-      fb.style.display = st.shown.length ? '' : 'none';
+      fb.disabled = !st.shown.length;
+      fb.title = st.shown.length ? 'Show or hide the services of every device in the list' : 'Nothing to open in this list';
       fb.textContent = st.shown.length && st.shown.every((a) => st.open.has(a.id)) ? 'Close all' : 'Open all';
     }
     if (!A.length) return setHTML($('#l-table'), html`<div class="panel empty"><div class="big">🛰️</div><div>No devices yet.</div>${ifChange(html`<div style="margin-top:14px"><button class="btn primary" data-act="add">${icon('plus')} Add your first device</button></div>`)}</div>`);
@@ -1675,7 +1676,7 @@ function DeviceList([, cmd]) {
         <td colspan="${COLS.length - 3}" class="grpacts">${fl.length ? html`<button type="button" class="btn sm" data-act="fold-grp" data-g="${key}" title="${open ? 'Hide' : 'Show'} the services of the devices in ${name}">${open ? 'Hide services' : 'Show services'}</button>` : ''}</td></tr>`;
     };
     const head = COLS.map(([k, t, , cls]) => html`<th class="${cls} sortable ${st.sort === k ? 'on' : ''}" data-act="sort" data-k="${k}" title="Sort by ${k === 'status' ? 'status' : t.toLowerCase()}">${t}${st.sort === k ? (st.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`);
-    setHTML($('#l-table'), html`<div class="panel scrollx"><table class="tbl syslist"><thead><tr>${head}</tr></thead>
+    setHTML($('#l-table'), html`<div class="panel scrollx"><table class="tbl syslist devlist"><thead><tr>${head}</tr></thead>
       ${secs.map(([name, list, key, all]) => html`<tbody>${groups.length ? grpHead(name, list, key, all) : ''}
         ${groups.length && hidden(key) ? '' : [...list].sort(cmp).map(row)}</tbody>`)}</table></div>`);
   }
@@ -1686,7 +1687,7 @@ function DeviceList([, cmd]) {
           ${ifChange(html`<button class="btn" data-act="groups">${icon('group')} Groups</button><button class="btn primary" data-act="add">${icon('plus')} Add device</button>`)}</div>
         <div id="l-pend"></div>
         <div class="toolbar"><input type="search" class="search" id="l-q" placeholder="Search name, OS, IP, group…"><div class="chips" id="l-chips"></div><div class="tabs typetabs" id="l-type"></div>
-          <button class="btn sm" id="l-fold" data-act="fold-all" title="Show or hide the services of every device in the list" style="display:none">Open all</button></div>
+          <button class="btn sm" id="l-fold" data-act="fold-all" disabled>Open all</button></div>
         <div id="l-table"></div>`);
       $('#l-q').value = st.q;
       $('#l-q').addEventListener('input', (e) => { st.q = e.target.value; render(); });
