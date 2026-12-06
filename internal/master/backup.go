@@ -59,6 +59,7 @@ var backupFiles = []struct {
 	{"checks.dat", false},
 	{"agents.dat", false},
 	{"jobs.dat", false},
+	{netScanFileName, false}, // network scan: addresses, names given, change log
 }
 
 var backupSchedules = []string{"off", "daily", "weekly", "monthly"}
@@ -132,6 +133,15 @@ func (s *Server) snapshot() (map[string][]byte, backupManifest, error) {
 	s.keyMu.Unlock()
 	if b, err := s.audit.raw(); err == nil {
 		files["audit.jsonl"] = b
+	}
+	s.net.mu.Lock()
+	var nb []byte
+	if s.net.f.Hosts != nil {
+		nb, _ = json.Marshal(s.net.f)
+	}
+	s.net.mu.Unlock()
+	if nb != nil {
+		files[netScanFileName] = nb
 	}
 	if files["payload.key"] == nil {
 		return nil, backupManifest{}, errors.New("payload.key missing")

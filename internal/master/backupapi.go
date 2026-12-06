@@ -373,7 +373,7 @@ func (s *Server) restore(p *preparedRestore, who, ip string) error {
 				return err
 			}
 		case f.name == "payload-next.key" || f.name == "tls-next.crt" || f.name == "tls-next.key" ||
-			f.name == checksFileName || f.name == agentsFileName || f.name == jobsFileName:
+			f.name == checksFileName || f.name == agentsFileName || f.name == jobsFileName || f.name == netScanFileName:
 			os.Remove(path)
 		}
 	}

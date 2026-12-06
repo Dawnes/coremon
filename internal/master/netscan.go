@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -179,13 +180,14 @@ type netHost struct {
 }
 
 type netScanFile struct {
-	LastScan int64               `json:"last_scan"`
-	Found    int                 `json:"found"`   // answers in the last scan
-	TookMS   int64               `json:"took_ms"` // how long it took
-	Hosts    map[string]*netHost `json:"hosts"`
-	OUIAt    int64               `json:"oui_at,omitempty"`
-	OUITry   int64               `json:"oui_try,omitempty"`
-	OUIErr   string              `json:"oui_error,omitempty"`
+	LastScan int64                 `json:"last_scan"`
+	Found    int                   `json:"found"`   // answers in the last scan
+	TookMS   int64                 `json:"took_ms"` // how long it took
+	Hosts    map[string]*netHost   `json:"hosts"`
+	Log      map[string][]netEvent `json:"log,omitempty"` // per subnet, oldest first
+	OUIAt    int64                 `json:"oui_at,omitempty"`
+	OUITry   int64                 `json:"oui_try,omitempty"`
+	OUIErr   string                `json:"oui_error,omitempty"`
 }
 
 type netScanState struct {
@@ -230,7 +232,9 @@ var reverseName = func(ctx context.Context, ip string) string {
 	return strings.TrimSuffix(names[0], ".")
 }
 
-func (s *Server) netScanPath() string { return filepath.Join(s.cfg.DataDir, "netscan.json") }
+const netScanFileName = "netscan.json"
+
+func (s *Server) netScanPath() string { return filepath.Join(s.cfg.DataDir, netScanFileName) }
 
 func (s *Server) loadNetScan() {
 	s.net.kick, s.net.ouiKick = make(chan struct{}, 1), make(chan struct{}, 1)
@@ -250,6 +254,12 @@ func (s *Server) loadNetScan() {
 func (s *Server) saveNetScan() {
 	s.net.saveMu.Lock()
 	defer s.net.saveMu.Unlock()
+	s.st.mu.Lock()
+	frozen := s.st.frozen // a restore is in progress: the restored file stays
+	s.st.mu.Unlock()
+	if frozen {
+		return
+	}
 	s.net.mu.Lock()
 	b, err := json.Marshal(s.net.f)
 	s.net.mu.Unlock()
@@ -401,12 +411,22 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 
 	now := time.Now().Unix()
 	keep := int64(cfg.KeepHours) * 3600
+	s.st.mu.Lock()
+	match := s.netMatches()
+	s.st.mu.Unlock()
+	ev := newNetEvents(cfg, now)
 	s.net.mu.Lock()
+	label := func(h *netHost) string { return netLabel(h, own, match) }
+	var found, back []string
 	for ip := range answered {
 		h := s.net.f.Hosts[ip]
-		if h == nil {
+		switch {
+		case h == nil:
 			h = &netHost{IP: ip, FirstSeen: now}
 			s.net.f.Hosts[ip] = h
+			found = append(found, ip)
+		case !h.Up:
+			back = append(back, ip)
 		}
 		h.LastSeen, h.Up, h.Routed = now, true, routedOf[ip]
 		if m := macs[ip]; m != "" && !h.Routed {
@@ -421,6 +441,7 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 	}
 	// A MAC that answers at a new address: its old address is forgotten at
 	// once if that one did not answer, and its name moves along.
+	movedTo := map[string]bool{}
 	for ip := range answered {
 		h := s.net.f.Hosts[ip]
 		if h.MAC == "" {
@@ -433,17 +454,32 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 			if h.Note == "" {
 				h.Note = o.Note
 			}
+			ev.add("moved", oip, label(o), ip)
+			movedTo[ip] = true
 			delete(s.net.f.Hosts, oip)
 		}
 	}
+	for _, ip := range found {
+		if !movedTo[ip] {
+			ev.add("found", ip, label(s.net.f.Hosts[ip]), "")
+		}
+	}
+	for _, ip := range back {
+		ev.add("back", ip, label(s.net.f.Hosts[ip]), "")
+	}
 	for ip, h := range s.net.f.Hosts {
 		if scanned[ip] && !answered[ip] {
+			if h.Up {
+				ev.add("lost", ip, label(h), "")
+			}
 			h.Up = false
 		}
 		if now-h.LastSeen > keep {
+			ev.add("gone", ip, label(h), "")
 			delete(s.net.f.Hosts, ip)
 		}
 	}
+	ev.commit(&s.net.f, answered)
 	s.net.f.LastScan = now
 	s.net.err, s.net.f.Found, s.net.f.TookMS = "", len(answered), time.Since(start).Milliseconds()
 	s.net.mu.Unlock()
@@ -512,6 +548,10 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	if cfg.On && s.net.f.LastScan > 0 {
 		status["next_scan"] = s.net.f.LastScan + int64(cfg.IntervalMin)*60
 	}
+	netLog := map[string][]netEvent{}
+	for c, l := range s.net.f.Log {
+		netLog[c] = append([]netEvent(nil), l...)
+	}
 	s.net.mu.Unlock()
 
 	s.st.mu.Lock()
@@ -546,7 +586,7 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(out, func(i, j int) bool {
 		return ipToU32(net.ParseIP(out[i].IP).To4()) < ipToU32(net.ParseIP(out[j].IP).To4())
 	})
-	writeJSON(w, map[string]any{"settings": cfg, "hosts": out, "status": status, "intervals": netScanIntervals,
+	writeJSON(w, map[string]any{"settings": cfg, "hosts": out, "log": netLog, "status": status, "intervals": netScanIntervals,
 		"limits": map[string]int{"keep_max": maxNetKeep, "subnets_max": maxNetSubnets, "prefix_min": minNetPrefix, "prefix_max": maxNetPrefix}})
 }
 
@@ -625,8 +665,16 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 			forgot++
 		}
 	}
+	// A removed subnet loses its change log; a paused one keeps it.
+	logGone := false
+	for c := range s.net.f.Log {
+		if !slices.ContainsFunc(subs, func(x NetSubnet) bool { return x.CIDR == c }) {
+			delete(s.net.f.Log, c)
+			logGone = true
+		}
+	}
 	s.net.mu.Unlock()
-	if forgot > 0 {
+	if forgot > 0 || logGone {
 		s.saveNetScan()
 	}
 

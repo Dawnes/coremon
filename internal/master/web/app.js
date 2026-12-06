@@ -4814,9 +4814,39 @@ function NetListPage([, pick]) {
 }
 
 // Network → Map: per /24 of each scanned subnet a 16×16 grid of addresses:
-// green answers, red went dark, a ring for Coremon devices.
+// green answers, red went dark, a ring for Coremon devices. Beside it the
+// subnet's last changes (netlog.go).
 function NetMapPage() {
-  const st = { d: null };
+  const st = { d: null, seen: {} }; // seen: per subnet the last log line shown
+  const day = (ts) => {
+    const d = fmtDate(ts).slice(0, 10);
+    return d === fmtDate(now()).slice(0, 10) ? 'today' : d === fmtDate(now() - 86400).slice(0, 10) ? 'yesterday' : `on ${d}`;
+  };
+  function logText(e) {
+    const nm = e.name ? ` (${e.name})` : '', t = `at ${hhmm(e.at)} ${day(e.at)}`;
+    switch (e.kind) {
+      case 'first': return `First scan: ${e.count} address${e.count === 1 ? '' : 'es'} found ${t}`;
+      case 'found': return `Discovered ${e.ip}${nm} ${t}`;
+      case 'lost': return `Lost ${e.ip}${nm} ${t}`;
+      case 'back': return `Back online ${e.ip}${nm} ${t}`;
+      case 'moved': return `Forgotten ${e.ip}${nm}: moved to ${e.to} ${t}`;
+      default: return `Forgotten ${e.ip}${nm} ${t}`;
+    }
+  }
+  // The log of one subnet; lines added since the last render slide in.
+  function logBox(cidr) {
+    const l = st.d.log?.[cidr] || [], key = (e) => `${e.at}|${e.kind}|${e.ip || ''}`;
+    let fresh = 0;
+    if (cidr in st.seen) {
+      const i = l.findIndex((e) => key(e) === st.seen[cidr]);
+      fresh = i >= 0 ? l.length - 1 - i : Math.min(l.length, 1);
+    }
+    st.seen[cidr] = l.length ? key(l[l.length - 1]) : '';
+    return html`<div class="nlog" aria-live="polite"><div class="nlines ${l.length >= 6 ? 'full' : ''}">${l.length ? l.map((e, i) => {
+      const n = i - (l.length - fresh);
+      return html`<div class="${n >= 0 ? 'new' : ''}" ${n > 0 ? raw(`style="animation-delay:${n * 90}ms"`) : ''}>${logText(e)}</div>`;
+    }) : html`<div class="empty">No changes yet.</div>`}</div></div>`;
+  }
   function blocks(cidr) {
     const [ip, p] = cidr.split('/'), base = ipNum(ip), size = 2 ** (32 - +p);
     if (size >= 256) return Array.from({ length: size / 256 }, (_, i) => ({ base: base + i * 256, from: base + i * 256, to: base + i * 256 + 255 }));
@@ -4845,7 +4875,7 @@ function NetMapPage() {
       ${subs.map((s) => {
         const [ip, p] = s.cidr.split('/'), base = ipNum(ip), size = 2 ** (32 - +p), bl = blocks(s.cidr);
         const dhcp = s.dhcp_from ? [ipNum(s.dhcp_from), ipNum(s.dhcp_to)] : null;
-        return html`<div class="panel panel-pad" style="margin-bottom:16px"><h2 style="margin:0 0 12px">${s.cidr}${dhcp ? html` <span class="dim small" style="font-weight:400">· DHCP ${s.dhcp_from} – ${s.dhcp_to}</span>` : ''}</h2><div class="nmaps">${bl.map((b) => grid(b, byIP, base, base + size - 1, bl.length > 1, dhcp))}</div></div>`;
+        return html`<div class="panel panel-pad" style="margin-bottom:16px"><h2 style="margin:0 0 12px">${s.cidr}${dhcp ? html` <span class="dim small" style="font-weight:400">· DHCP ${s.dhcp_from} – ${s.dhcp_to}</span>` : ''}</h2><div class="nsplit ${bl.length > 1 ? 'multi' : ''}"><div class="nmaps">${bl.map((b) => grid(b, byIP, base, base + size - 1, bl.length > 1, dhcp))}</div>${logBox(s.cidr)}</div></div>`;
       })}`);
   }
   return {

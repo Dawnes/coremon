@@ -727,6 +727,21 @@ pre.legal { white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; lin
 @media (max-width: 900px) { .syslist .opt { display: none; } }
 /* Network → Map: a 16×16 grid of addresses per /24. */
 .nmaps { display: flex; flex-wrap: wrap; gap: 24px; }
+/* Network map: the grid with the change log beside it (below on narrow
+   screens; above the grids of a subnet larger than a /24). Newest line at
+   the bottom, older lines fade out at the top. */
+.nsplit { display: flex; flex-wrap: wrap; gap: 24px; align-items: stretch; }
+.nsplit > .nmaps { flex: 0 1 480px; min-width: 0; }
+.nsplit.multi > .nmaps { flex: 1 1 100%; }
+.nlog { flex: 1 1 300px; min-width: 260px; max-height: 520px; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden;
+  color: var(--cyan); font-size: 14px; line-height: 1.55; }
+.nlines.full { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 110px); mask-image: linear-gradient(to bottom, transparent 0, #000 110px); }
+.nsplit.multi > .nlog { order: -1; flex-basis: 100%; max-height: 280px; }
+.nlines > div { padding: 2px 0; }
+.nlines > .new { animation: nlog-in 0.5s ease-out both; }
+.nlines .empty { color: var(--muted); }
+@keyframes nlog-in { from { transform: translateY(100%); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .nlines > .new { animation: none; } }
 .nmap { width: 100%; max-width: 480px; }
 .ngrid { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; }
 .ngrid span { aspect-ratio: 1; border-radius: 3px; background: rgba(255, 255, 255, 0.04); display: grid; place-items: center; font: 500 10px/1 var(--mono); color: rgba(255, 255, 255, 0.32); box-sizing: border-box; }

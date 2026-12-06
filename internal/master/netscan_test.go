@@ -190,6 +190,22 @@ func TestNetScan(t *testing.T) {
 		t.Errorf("same MAC on two answering addresses: %+v", hs)
 	}
 
+	// The change log of the subnet: one line for the first scan, then each change.
+	var lv struct {
+		Log map[string][]netEvent `json:"log"`
+	}
+	_, lb := ro.do("GET", "/api/ui/network", "")
+	json.Unmarshal([]byte(lb), &lv)
+	var kinds []string
+	for _, e := range lv.Log["10.1.0.0/29"] {
+		kinds = append(kinds, e.Kind+" "+e.IP+" "+e.Name+" "+e.To)
+	}
+	want := []string{"first   ", "lost 10.1.0.5 kitchen pi ", "gone 10.1.0.5 kitchen pi ", "found 10.1.0.5 pi.fritz.box ",
+		"moved 10.1.0.5 kitchen pi 10.1.0.6", "found 10.1.0.5 pi.fritz.box "}
+	if strings.Join(kinds, "|") != strings.Join(want, "|") || lv.Log["10.1.0.0/29"][0].Count != 2 {
+		t.Errorf("change log:\n got %q\nwant %q", kinds, want)
+	}
+
 	// Kept across a restart.
 	if err := s.st.flush(time.Now(), true); err != nil {
 		t.Fatal(err)
@@ -198,17 +214,23 @@ func TestNetScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s2.net.f.Hosts["10.1.0.2"] == nil || !s2.st.st.NetScan.On {
+	if s2.net.f.Hosts["10.1.0.2"] == nil || !s2.st.st.NetScan.On || len(s2.net.f.Log["10.1.0.0/29"]) != 6 {
 		t.Error("not kept across a restart")
 	}
 
-	// A paused subnet keeps its addresses; a removed one forgets them at once.
+	// In a backup.
+	files, _, err := s.snapshot()
+	if err != nil || !strings.Contains(string(files[netScanFileName]), `"kind":"moved"`) {
+		t.Errorf("network scan not in the backup: %v", err)
+	}
+
+	// A paused subnet keeps its addresses and log; a removed one forgets them at once.
 	c.do("POST", "/api/ui/network/scan", `{"on":true,"interval_min":60,"keep_hours":8,"subnets":[{"cidr":"10.1.0.0/29","on":false},{"cidr":"192.168.9.0/24","on":true}]}`)
-	if s.net.f.Hosts["10.1.0.2"] == nil {
+	if s.net.f.Hosts["10.1.0.2"] == nil || s.net.f.Log["10.1.0.0/29"] == nil {
 		t.Error("paused subnet forgotten")
 	}
 	c.do("POST", "/api/ui/network/scan", `{"on":true,"interval_min":60,"keep_hours":8,"subnets":[{"cidr":"192.168.9.0/24","on":true}]}`)
-	if len(s.net.f.Hosts) != 0 {
+	if len(s.net.f.Hosts) != 0 || s.net.f.Log["10.1.0.0/29"] != nil {
 		t.Error("removed subnet not forgotten")
 	}
 
