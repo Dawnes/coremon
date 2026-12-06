@@ -3,7 +3,7 @@ package master
 // Settings → Upstream: the internet connection as a special virtual device.
 // When it is switched on, the master pings a few public addresses every
 // minute: green when all answer, amber when only some do, red when none do.
-// It is the top of the network map and has an Overview tile. It is never
+// It is the top of the network map and has a summary tile. It is never
 // the cause of "unreachable" for the devices below it.
 
 import (
@@ -35,7 +35,7 @@ type UpstreamSettings struct {
 	Addrs   []string `json:"addrs,omitempty"`
 	// IntervalSec: seconds between ping rounds (minUpInterval–maxUpInterval).
 	IntervalSec int `json:"interval_sec,omitempty"`
-	// HideTile: the Overview tile is not shown (zero value: shown).
+	// HideTile: the summary tile is not shown (zero value: shown).
 	HideTile bool `json:"hide_tile,omitempty"`
 }
 
@@ -240,7 +240,7 @@ func (s *Server) handleUpstreamSave(w http.ResponseWriter, r *http.Request) {
 		changes = append(changes, fmt.Sprintf("ping every %d s → %d s", old.IntervalSec, nu.IntervalSec))
 	}
 	if nu.HideTile != old.HideTile {
-		changes = append(changes, map[bool]string{true: "Overview tile hidden", false: "Overview tile shown"}[nu.HideTile])
+		changes = append(changes, map[bool]string{true: "summary tile hidden", false: "summary tile shown"}[nu.HideTile])
 	}
 	s.st.st.Upstream = nu
 	d := s.st.st.Virtuals[upstreamID]

@@ -35,6 +35,53 @@ type NetScanSettings struct {
 type NetSubnet struct {
 	CIDR string `json:"cidr"`
 	On   bool   `json:"on"`
+	// The DHCP range inside the subnet (both empty: none).
+	DHCPFrom string `json:"dhcp_from,omitempty"`
+	DHCPTo   string `json:"dhcp_to,omitempty"`
+}
+
+// parseDHCPRange checks a DHCP range of subnet n: both addresses inside it
+// (not its network or broadcast address), from not after to. Empty: none.
+func parseDHCPRange(n *net.IPNet, from, to string) (string, string, error) {
+	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+	if from == "" && to == "" {
+		return "", "", nil
+	}
+	if from == "" || to == "" {
+		return "", "", fmt.Errorf("%s: fill in both ends of the DHCP range", n)
+	}
+	ips := netHostIPs(n)
+	lo, hi := ipToU32(ips[0]), ipToU32(ips[len(ips)-1])
+	var v [2]uint32
+	for i, s := range []string{from, to} {
+		ip := net.ParseIP(s).To4()
+		if ip == nil {
+			return "", "", fmt.Errorf("%s: %q is not an IPv4 address", n, clip(s, 40))
+		}
+		if v[i] = ipToU32(ip); v[i] < lo || v[i] > hi {
+			return "", "", fmt.Errorf("%s: the DHCP range must be inside the subnet (%s to %s)", n, ips[0], ips[len(ips)-1])
+		}
+	}
+	if v[0] > v[1] {
+		return "", "", fmt.Errorf("%s: the DHCP range starts after it ends", n)
+	}
+	return u32ToIP(v[0]).String(), u32ToIP(v[1]).String(), nil
+}
+
+// inDHCP: ip lies in the DHCP range of one of the subnets.
+func inDHCP(subs []NetSubnet, ip string) bool {
+	x := net.ParseIP(ip).To4()
+	if x == nil {
+		return false
+	}
+	v := ipToU32(x)
+	for _, sn := range subs {
+		a, b := net.ParseIP(sn.DHCPFrom).To4(), net.ParseIP(sn.DHCPTo).To4()
+		if a != nil && b != nil && v >= ipToU32(a) && v <= ipToU32(b) {
+			return true
+		}
+	}
+	return false
 }
 
 var netScanIntervals = []int{15, 30, 60, 120, 360, 720, 1440}
@@ -372,6 +419,23 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 			h.DNS = n
 		}
 	}
+	// A MAC that answers at a new address: its old address is forgotten at
+	// once if that one did not answer, and its name moves along.
+	for ip := range answered {
+		h := s.net.f.Hosts[ip]
+		if h.MAC == "" {
+			continue
+		}
+		for oip, o := range s.net.f.Hosts {
+			if oip == ip || answered[oip] || o.MAC != h.MAC {
+				continue
+			}
+			if h.Note == "" {
+				h.Note = o.Note
+			}
+			delete(s.net.f.Hosts, oip)
+		}
+	}
 	for ip, h := range s.net.f.Hosts {
 		if scanned[ip] && !answered[ip] {
 			h.Up = false
@@ -431,6 +495,7 @@ type netHostView struct {
 	Vendor   string  `json:"vendor,omitempty"`
 	Device   *devRef `json:"device,omitempty"`
 	Master   bool    `json:"master,omitempty"`
+	DHCP     bool    `json:"dhcp,omitempty"` // inside a subnet's DHCP range
 	RemoveAt int64   `json:"remove_at"`
 }
 
@@ -457,7 +522,7 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]netHostView, 0, len(hosts))
 	for _, h := range hosts {
-		v := netHostView{netHost: h, RemoveAt: h.LastSeen + int64(cfg.KeepHours)*3600}
+		v := netHostView{netHost: h, RemoveAt: h.LastSeen + int64(cfg.KeepHours)*3600, DHCP: inDHCP(cfg.Subnets, h.IP)}
 		v.Vendor = s.ouiVendor(h.MAC)
 		if ref, ok := m.byIP[h.IP]; ok {
 			v.Device = &ref
@@ -520,8 +585,13 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		from, to, err := parseDHCPRange(n, sn.DHCPFrom, sn.DHCPTo)
+		if err != nil {
+			bad(err.Error())
+			return
+		}
 		nets = append(nets, n)
-		subs = append(subs, NetSubnet{CIDR: n.String(), On: sn.On})
+		subs = append(subs, NetSubnet{CIDR: n.String(), On: sn.On, DHCPFrom: from, DHCPTo: to})
 	}
 	anyOn := false
 	for _, sn := range subs {
@@ -573,7 +643,11 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 	subText := func(xs []NetSubnet) string {
 		var p []string
 		for _, x := range xs {
-			p = append(p, x.CIDR+map[bool]string{true: "", false: " (paused)"}[x.On])
+			t := x.CIDR
+			if x.DHCPFrom != "" {
+				t += " DHCP " + x.DHCPFrom + "-" + x.DHCPTo
+			}
+			p = append(p, t+map[bool]string{true: "", false: " (paused)"}[x.On])
 		}
 		return orNone(strings.Join(p, ", "))
 	}

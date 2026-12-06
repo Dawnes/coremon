@@ -575,21 +575,21 @@ const NAV = [
   ['about', 'info', 'About'],
 ];
 const SUBNAV = {
-  dashboard: () => [['overview', 'Overview'], ['devices', 'Devices'], ['apps', 'Application List'], ['map', 'Map']],
+  dashboard: () => [['cards', 'Device Cards'], ['list', 'Device List'], ['apps', 'Application List'], ['map', 'Map']],
   network: () => [['list', 'List'], ['map', 'Map']],
   about: () => [['about', 'About'], ['license', 'License']],
   activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
   settings: () => [['general', 'General'], ['upstream', 'Upstream'], ...(canChange() ? [['network', 'Network scan'], ['notifications', 'Notifications']] : []), ...(canChange() ? [['users', 'Users']] : []), ['identity', 'Identity'], ...(canChange() ? [['backups', 'Backups']] : []), ['updates', 'Updates']],
 };
 // The breadcrumb on a device page: back to the Dashboard page it was opened from.
-const crumbs = (name) => html`<div class="crumbs"><a href="#/dashboard/${lastDashSub}">${icon('back')}${(SUBNAV.dashboard().find(([k]) => k === lastDashSub) || [, 'Overview'])[1]}</a><span class="sep">›</span><span class="cur">${name}</span></div>`;
+const crumbs = (name) => html`<div class="crumbs"><a href="#/dashboard/${lastDashSub}">${icon('back')}${(SUBNAV.dashboard().find(([k]) => k === lastDashSub) || [, 'Device Cards'])[1]}</a><span class="sep">›</span><span class="cur">${name}</span></div>`;
 function currentRoute() {
   const p = location.hash.replace(/^#\/?/, '').split('/');
   if (SUBNAV[p[0]]) {
     const items = SUBNAV[p[0]]();
     return [p[0], items.some(([k]) => k === p[1]) ? p[1] : items[0][0]];
   }
-  if (p[0] === '') return ['dashboard', 'overview'];
+  if (p[0] === '') return ['dashboard', 'cards'];
   if (p[0] === 'device') return ['dashboard', lastDashSub];
   return [p[0], ''];
 }
@@ -617,7 +617,7 @@ function renderShell() {
       <aside class="side">
         <div class="brand"><img src="favicon.svg" alt=""><span>Coremon</span></div>
         <nav class="nav">${NAV.map(([h, ic, lbl]) => html`<a href="#/${h}" class="${active === h ? 'active' : ''} ${open.has(h) ? '' : 'shut'}" data-act="nav-fold" data-sec="${h}" aria-expanded="${open.has(h)}">${icon(ic)}<span class="lbl">${lbl}</span>${h === 'dashboard' ? html`<span id="nav-pending-main"></span>` : ''}${SUBNAV[h] ? html`<span class="chev">${icon('down')}</span>` : ''}</a>
-          ${SUBNAV[h] ? html`<div class="subnav ${open.has(h) ? '' : 'folded'}" data-sec="${h}">${SUBNAV[h]().map(([k, l]) => html`<a href="#/${h}/${k}" class="${active === h && sub === k ? 'active' : ''}">${l}${h === 'dashboard' && k === 'devices' ? html`<span id="nav-pending"></span>` : ''}</a>`)}</div>` : ''}`)}
+          ${SUBNAV[h] ? html`<div class="subnav ${open.has(h) ? '' : 'folded'}" data-sec="${h}">${SUBNAV[h]().map(([k, l]) => html`<a href="#/${h}/${k}" class="${active === h && sub === k ? 'active' : ''}">${l}${h === 'dashboard' && k === 'list' ? html`<span id="nav-pending"></span>` : ''}</a>`)}</div>` : ''}`)}
           <a href="#/account" class="mobonly ${active === 'account' ? 'active' : ''}" title="My Account">${icon('user')}</a></nav>
         <div class="foot"><div class="verinfo"><a class="who ${active === 'account' ? 'active' : ''}" href="#/account" title="My Account: password, 2FA and notification email">${icon('user')}<span><b>${session.user?.name}</b>${canChange() ? '' : html` <span class="badge info">read-only</span>`}<span class="dim small">My Account</span></span></a>
           <span title="Website and master version">Coremon v${session.version}</span>${releasedLabel() ? html`<span class="dim">${releasedLabel()}</span>` : ''}<span id="clock" class="dim" title="${clockTitle()}">Local time: ${hhmm(Date.now() / 1000)}</span></div>
@@ -646,7 +646,7 @@ function route() {
   const subViews = {
     settings: { general: SettingsGeneral, upstream: SettingsUpstream, network: NetScanPage, notifications: SettingsNotify, updates: SettingsUpdates, users: SettingsUsers, backups: SettingsBackups, identity: SettingsIdentity },
     activity: { jobs: Jobs, probes: RemoteProbes, notifications: NotifyLog, audit: Audit },
-    dashboard: { overview: Dashboard, devices: DeviceList, apps: AppList, map: MapPage },
+    dashboard: { cards: Dashboard, list: DeviceList, apps: AppList, map: MapPage },
     network: { list: NetListPage, map: NetMapPage },
     about: { about: AboutPage, license: LicensePage },
   };
@@ -765,7 +765,7 @@ const isVirtual = (a) => a?.monitor === 'virtual';
 // The virtual devices as list entries; withUp: also Upstream while it is on.
 const virtualDevs = (d, withUp = false) => (d.virtuals || []).filter((v) => !v.special || (withUp && d.upstream?.enabled))
   .map((v) => ({ ...v, facts: {}, status: 'active', ...(v.special ? { upstream: d.upstream } : {}) }));
-// The last ping round of Upstream (for the Devices page).
+// The last ping round of Upstream (for Device List).
 const upLast = (u) => Math.max(0, ...(u?.addrs || []).map((x) => x.at || 0));
 // "Connected via" choices: Upstream first, then every device except itself
 // and the devices below it (no loops).
@@ -1123,7 +1123,7 @@ async function saveLayout(groupsOrder, lists) {
 
 const FILTER_CHIPS = [['all', 'No filter'], ['problem', 'Problem'], ['attention', 'Attention'], ['down', 'Down'], ['reboot', 'Reboot']];
 const TYPE_TABS = [['all', 'All'], ['agent', 'Agents'], ['local', 'Agentless'], ['virtual', 'Virtual']];
-// Filter, type, search (and on Devices the sort) of the Overview and Devices
+// Filter, type, search (and on Device List the sort) of Device Cards and Device List
 // pages, kept while the website is open so going back to a list finds it as left.
 const listMem = { overview: {}, devices: {} };
 // The device type switch next to the filter chips.
@@ -1148,10 +1148,73 @@ function agentMatches(a, f, q, groups, type) {
 function filterChips(agents, cur, test) {
   return FILTER_CHIPS.map(([k, l]) => html`<button class="chip ${cur === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}<span class="n">${agents.filter((a) => test(a, k)).length}</span></button>`);
 }
-let lastDashSub = 'overview';
+let lastDashSub = 'cards';
+
+// The summary tiles at the top of Dashboard → Device Cards and Device List, from
+// GET overview. They count every device, whatever filter the page shows.
+function statTiles(d) {
+  const A = d.agents;
+  // Virtual devices count once they have Passive Pushes.
+  const active = [...A.filter((a) => a.status !== 'pending'), ...virtualDevs(d).filter((v) => v.checks?.svc_total)];
+  // Devices OK: every device (not pending) by its state;
+  // maintenance, unreachable, unknown and not yet checked are counted
+  // but are not OK.
+  const cnt = { ok: 0, att: 0, prob: 0, down: 0, other: 0 };
+  // Unreachable devices, per device they are cut off behind: the cause, once.
+  const behind = new Map();
+  for (const a of active) {
+    const ds = devState(a);
+    cnt[ds ? ds.s : 'other']++;
+    if (a.unreach && !a.maint) {
+      const c = behind.get(a.unreach.id) || { name: a.unreach.name, n: 0 };
+      c.n++;
+      behind.set(a.unreach.id, c);
+    }
+  }
+  const devTotal = active.length;
+  const svcClass = cnt.prob || cnt.down ? 'c-red' : cnt.att || cnt.ok < devTotal ? 'c-amber' : 'c-green';
+  const cntNote = [cnt.down && html`<span class="c-red">${cnt.down} down</span>`, cnt.prob && html`<span class="c-red">${cnt.prob} problem</span>`, cnt.att && html`<span class="c-amber">${cnt.att} attention</span>`].filter(Boolean);
+  const totUpd = active.reduce((s, a) => s + (a.updates?.total || 0), 0);
+  const totSec = active.reduce((s, a) => s + (a.updates?.security || 0), 0);
+  const reboot = active.filter((a) => a.updates?.reboot_required).length;
+  const reportOnly = A.filter((a) => a.status === 'report_only').length;
+  let oldest = null, anyOffline = false, anyUnchecked = false;
+  for (const a of A) {
+    if (a.status !== 'active' || a.below_min || isLocal(a) || a.maint) continue;
+    const ts = a.online ? a.updates?.checked_at : a.last_seen;
+    if (!a.online) anyOffline = true;
+    if (a.online && !ts && hasUpdates(a)) anyUnchecked = true;
+    if (!ts) continue;
+    if (!oldest || ts < oldest.ts) oldest = { ts, a };
+  }
+  if (anyOffline && oldest?.a.online) {
+    const off = A.filter((a) => a.status === 'active' && !a.below_min && !isLocal(a) && !a.online && a.last_seen).sort((x, y) => x.last_seen - y.last_seen)[0];
+    if (off) oldest = { ts: off.last_seen, a: off };
+  }
+  const age = oldest ? now() - oldest.ts : 0;
+  const interval = (d.settings?.check_interval_hours || 6) * 3600;
+  const fresh = age <= interval + 900;
+  const allCurrent = !!oldest && fresh && !anyOffline && !anyUnchecked;
+  const oc = !oldest || allCurrent ? 'c-green' : fresh || age <= Math.max(86400, interval * 2) ? 'c-amber' : 'c-red';
+  if (allCurrent) oldest = null;
+  const hours = d.settings?.check_interval_hours || 6;
+  return html`
+    <div class="panel stat ${svcClass}" title="Devices whose state is OK. Devices in maintenance, unreachable, unknown or not checked yet count, but not as OK. Virtual devices count only when they have Passive Pushes."><div class="label">Devices OK</div><div class="value">${cnt.ok}<small> / ${devTotal}</small></div>
+      <div class="statnote">${cntNote.length ? cntNote.map((x, i) => html`${i ? ' · ' : ''}${x}`) : 'nothing needs attention'}${reportOnly ? html` · <span title="Report-only devices only report; no checks, installs or reboots">${reportOnly} report only</span>` : ''}</div>
+      ${[...behind.values()].map((c) => html`<div class="statnote"><span class="c-unr" title="Unreachable devices are not counted as failures">${c.n} unreachable behind ${c.name}</span></div>`)}</div>
+    <div class="panel stat c-amber"><div class="label">Pending updates</div><div class="value">${totUpd}</div>
+      ${totSec ? html`<div class="statnote"><span class="c-red">${totSec} security</span></div>` : ''}</div>
+    <div class="panel stat c-violet"><div class="label">Reboot required</div><div class="value">${reboot}</div></div>
+    ${upTile(d.upstream)}
+    <div class="panel stat ${oc} ${oldest ? 'click' : ''}" ${oldest ? raw(`data-act="open-agent" data-id="${esc(oldest.a.id)}"`) : ''} title="${oldest ? 'Oldest information shown on this dashboard: ' + fmtDate(oldest.ts, true) : ''}">
+      <div class="label">Oldest information</div>
+      ${oldest ? html`<div class="value datev">${fmtDate(oldest.ts)}</div><div class="statnote">${ago(oldest.ts)} · ${oldest.a.name} (${oldest.a.online ? 'last update check' : 'offline'})</div>`
+        : allCurrent ? html`<div class="value datev">All current</div><div class="statnote">all checked within ${hours} h</div>`
+        : html`<div class="value">—</div><div class="statnote">nothing to report</div>`}</div>`;
+}
 
 function Dashboard() {
-  lastDashSub = 'overview';
+  lastDashSub = 'cards';
   // arrange: the layout is unlocked (admins only). Never stored: every
   // page load starts locked.
   const st = { filter: 'all', type: 'all', q: '', sel: new Set(), data: null, folded: new Set(), drag: null, arrange: false, ...listMem.overview };
@@ -1289,73 +1352,17 @@ function Dashboard() {
       : html`<button class="btn" data-act="arrange" title="Unlock the layout to drag devices and groups into another order or group">${icon('lock')} Unlock layout</button>`);
     setHTML($('#d-arrange-note'), arranging() ? html`<div class="notice blue">Layout unlocked: drag a device card to change its order or group, or a group header to reorder the groups. Lock the layout when done; it is locked again after a page reload.</div>` : '');
     const A = d.agents;
-    // Virtual devices count once they have Passive Pushes.
-    const active = [...A.filter((a) => a.status !== 'pending'), ...(d.vdev || []).filter((v) => v.checks?.svc_total)];
-    // Devices OK: every device (not pending) by its state;
-    // maintenance, unreachable, unknown and not yet checked are counted
-    // but are not OK.
-    const cnt = { ok: 0, att: 0, prob: 0, down: 0, other: 0 };
-    // Unreachable devices, per device they are cut off behind: the cause, once.
-    const behind = new Map();
-    for (const a of active) {
-      const ds = devState(a);
-      cnt[ds ? ds.s : 'other']++;
-      if (a.unreach && !a.maint) {
-        const c = behind.get(a.unreach.id) || { name: a.unreach.name, n: 0 };
-        c.n++;
-        behind.set(a.unreach.id, c);
-      }
-    }
-    const devTotal = active.length;
-    const svcClass = cnt.prob || cnt.down ? 'c-red' : cnt.att || cnt.ok < devTotal ? 'c-amber' : 'c-green';
-    const cntNote = [cnt.down && html`<span class="c-red">${cnt.down} down</span>`, cnt.prob && html`<span class="c-red">${cnt.prob} problem</span>`, cnt.att && html`<span class="c-amber">${cnt.att} attention</span>`].filter(Boolean);
-    const totUpd = active.reduce((s, a) => s + (a.updates?.total || 0), 0);
-    const totSec = active.reduce((s, a) => s + (a.updates?.security || 0), 0);
-    const reboot = active.filter((a) => a.updates?.reboot_required).length;
     const pending = A.filter((a) => a.status === 'pending').length;
-    const reportOnly = A.filter((a) => a.status === 'report_only').length;
     setPending(pending);
     setHTML($('#d-pend'), pending && canChange() ? html`<div class="notice row"><span><b>${pending} device${pending === 1 ? ' is' : 's are'} waiting for approval.</b> ${pending === 1 ? 'It receives' : 'They receive'} no commands until approved.</span><span class="spacer"></span>
       <button class="btn primary sm" data-act="review">${icon('check')} Review</button></div>` : '');
-    let oldest = null, anyOffline = false, anyUnchecked = false;
-    for (const a of A) {
-      if (a.status !== 'active' || a.below_min || isLocal(a) || a.maint) continue;
-      const ts = a.online ? a.updates?.checked_at : a.last_seen;
-      if (!a.online) anyOffline = true;
-      if (a.online && !ts && hasUpdates(a)) anyUnchecked = true;
-      if (!ts) continue;
-      if (!oldest || ts < oldest.ts) oldest = { ts, a };
-    }
-    if (anyOffline && oldest?.a.online) {
-      const off = A.filter((a) => a.status === 'active' && !a.below_min && !isLocal(a) && !a.online && a.last_seen).sort((x, y) => x.last_seen - y.last_seen)[0];
-      if (off) oldest = { ts: off.last_seen, a: off };
-    }
-    const age = oldest ? now() - oldest.ts : 0;
-    const interval = (d.settings?.check_interval_hours || 6) * 3600;
-    const fresh = age <= interval + 900;
-    const allCurrent = !!oldest && fresh && !anyOffline && !anyUnchecked;
-    const oc = !oldest || allCurrent ? 'c-green' : fresh || age <= Math.max(86400, interval * 2) ? 'c-amber' : 'c-red';
-    if (allCurrent) oldest = null;
-    const hours = d.settings?.check_interval_hours || 6;
-    setHTML($('#d-stats'), html`
-      <div class="panel stat ${svcClass}" title="Devices whose state is OK. Devices in maintenance, unreachable, unknown or not checked yet count, but not as OK. Virtual devices count only when they have Passive Pushes."><div class="label">Devices OK</div><div class="value">${cnt.ok}<small> / ${devTotal}</small></div>
-        <div class="statnote">${cntNote.length ? cntNote.map((x, i) => html`${i ? ' · ' : ''}${x}`) : 'nothing needs attention'}${reportOnly ? html` · <span title="Report-only devices only report; no checks, installs or reboots">${reportOnly} report only</span>` : ''}</div>
-        ${[...behind.values()].map((c) => html`<div class="statnote"><span class="c-unr" title="Unreachable devices are not counted as failures">${c.n} unreachable behind ${c.name}</span></div>`)}</div>
-      <div class="panel stat c-amber"><div class="label">Pending updates</div><div class="value">${totUpd}</div>
-        ${totSec ? html`<div class="statnote"><span class="c-red">${totSec} security</span></div>` : ''}</div>
-      <div class="panel stat c-violet"><div class="label">Reboot required</div><div class="value">${reboot}</div></div>
-      ${upTile(d.upstream)}
-      <div class="panel stat ${oc} ${oldest ? 'click' : ''}" ${oldest ? raw(`data-act="open-agent" data-id="${esc(oldest.a.id)}"`) : ''} title="${oldest ? 'Oldest information shown on this dashboard: ' + fmtDate(oldest.ts, true) : ''}">
-        <div class="label">Oldest information</div>
-        ${oldest ? html`<div class="value datev">${fmtDate(oldest.ts)}</div><div class="statnote">${ago(oldest.ts)} · ${oldest.a.name} (${oldest.a.online ? 'last update check' : 'offline'})</div>`
-          : allCurrent ? html`<div class="value datev">All current</div><div class="statnote">all checked within ${hours} h</div>`
-          : html`<div class="value">—</div><div class="statnote">nothing to report</div>`}</div>`);
+    setHTML($('#d-stats'), statTiles(d));
     // The tiles below also show the virtual devices; the counts above do not.
     const D = [...A, ...d.vdev].sort((x, y) => (x.order ?? 0) - (y.order ?? 0));
     setHTML($('#d-chips'), filterChips(D, st.filter, (a, f) => agentMatches(a, f, st.q, d.groups, st.type)));
     setHTML($('#d-type'), typeTabs(st.type));
     if (!D.length) {
-      setHTML($('#d-cards'), html`<div class="panel empty"><div class="big">🛰️</div><div>No devices yet.</div>${ifChange(html`<div style="margin-top:14px"><a class="btn primary" href="#/dashboard/devices/add">${icon('plus')} Add your first device</a></div>`)}</div>`);
+      setHTML($('#d-cards'), html`<div class="panel empty"><div class="big">🛰️</div><div>No devices yet.</div>${ifChange(html`<div style="margin-top:14px"><a class="btn primary" href="#/dashboard/list/add">${icon('plus')} Add your first device</a></div>`)}</div>`);
     } else {
       const groups = d.groups;
       const showHead = groups.length > 0;
@@ -1458,7 +1465,7 @@ function Dashboard() {
     interval: 5000,
     mount(el) {
       el.innerHTML = r(html`
-        ${subTabs('dashboard', 'overview')}<div class="page-head"><div><h1>Overview</h1><div class="sub">What needs your attention, at a glance</div></div><span class="spacer"></span>
+        ${subTabs('dashboard', 'cards')}<div class="page-head"><div><h1>Device Cards</h1><div class="sub">What needs your attention, at a glance</div></div><span class="spacer"></span>
           ${ifChange(html`<div><div class="row" style="gap:8px;justify-content:flex-end;flex-wrap:nowrap"><span id="d-arrange"></span><button class="btn" data-act="check-all">${icon('refresh')} Check now</button></div>
             <div id="d-mupd" class="c-red small" style="text-align:right;margin-top:6px;font-weight:600"></div></div>`)}</div>
         <div id="d-notice"></div><div id="d-pend"></div><div id="d-arrange-note"></div>
@@ -1490,11 +1497,11 @@ function Dashboard() {
         render();
       },
       approve: (t) => approveModal(st.data.agents.find((a) => a.id === t.dataset.id), st.data.groups),
-      // One waiting device: approve it here; more: the Devices page lists them.
+      // One waiting device: approve it here; more: Device List lists them.
       review: () => {
         const pend = st.data.agents.filter((a) => a.status === 'pending');
         if (pend.length === 1) approveModal(pend[0], st.data.groups);
-        else location.hash = '#/dashboard/devices';
+        else location.hash = '#/dashboard/list';
       },
       'bulk-clear': () => { st.sel.clear(); render(); },
       'bulk-check': () => runAction([...st.sel].filter((id) => hasUpdates(st.data.agents.find((a) => a.id === id))), 'updates', 'check', {}, { open: false }),
@@ -1532,9 +1539,9 @@ const clipText = (s, n) => (s && s.length > n ? s.slice(0, n - 1).trimEnd() + '�
 const osShort = (f) => (f.os_id && f.os_version ? f.os_id.charAt(0).toUpperCase() + f.os_id.slice(1) + ' ' + f.os_version : osLabel(f));
 
 // Dashboard > Devices: every device in a table, plus adding, approving and
-// grouping them. cmd 'add' (#/dashboard/devices/add) opens Add a device.
+// grouping them. cmd 'add' (#/dashboard/list/add) opens Add a device.
 function DeviceList([, cmd]) {
-  lastDashSub = 'devices';
+  lastDashSub = 'list';
   const st = { filter: 'all', type: 'all', q: '', data: null, sort: 'name', dir: 1, ...listMem.devices, tokens: [], probes: null, addType: 'agent', lastCmd: null, addM: null, grpM: null,
     open: new Set(), det: new Map(), hid: new Set() };
   const adm = deviceAdmin(st);
@@ -1687,8 +1694,9 @@ function DeviceList([, cmd]) {
   return {
     interval: 5000,
     mount(el) {
-      el.innerHTML = r(html`${subTabs('dashboard', 'devices')}<div class="page-head"><div><h1>Devices</h1><div class="sub">All devices at a glance${canChange() ? '; add, approve and group them here' : ''}</div></div><span class="spacer"></span>
+      el.innerHTML = r(html`${subTabs('dashboard', 'list')}<div class="page-head"><div><h1>Device List</h1><div class="sub">All devices at a glance${canChange() ? '; add, approve and group them here' : ''}</div></div><span class="spacer"></span>
           ${ifChange(html`<button class="btn" data-act="groups">${icon('group')} Groups</button><button class="btn primary" data-act="add">${icon('plus')} Add device</button>`)}</div>
+        <div class="stats" id="l-stats"></div>
         <div id="l-pend"></div>
         <div class="toolbar"><input type="search" class="search" id="l-q" placeholder="Search name, OS, IP, group…"><div class="chips" id="l-chips"></div><div class="tabs typetabs" id="l-type"></div>
           <button class="btn sm" id="l-fold" data-act="fold-all" disabled>Open all</button></div>
@@ -1700,12 +1708,13 @@ function DeviceList([, cmd]) {
       const d = await GET('overview');
       d.groups ||= []; d.vdev = virtualDevs(d, true); st.data = d;
       if (st.open.size) await foldLoad([...st.open]);
+      setHTML($('#l-stats'), statTiles(d));
       render();
       await adm.refreshTokens();
       if (first) {
         first = false;
         if (cmd === 'add') {
-          history.replaceState(null, '', location.pathname + location.search + '#/dashboard/devices');
+          history.replaceState(null, '', location.pathname + location.search + '#/dashboard/list');
           routedHash = location.hash;
           if (canChange()) await adm.openAdd();
         }
@@ -1715,6 +1724,7 @@ function DeviceList([, cmd]) {
       ...adm.acts,
       add: () => adm.openAdd(),
       groups: () => adm.openGroups(),
+      'open-agent': (t) => { location.hash = '#/device/' + t.dataset.id; },
       filter: (t) => { st.filter = t.dataset.f; render(); },
       type: (t) => { st.type = t.dataset.t; render(); },
       fold: async (t) => {
@@ -2843,7 +2853,7 @@ function upText(u) {
   const ms = u.rtt_us ? ` · ${fmtMs(u.rtt_us)}` : '';
   return html`<span class="${upClass[u.state] || 'dim'}">${upWord[u.state] || u.state}</span>${u.state === 'ok' || u.state === 'partial' || u.state === 'down' ? html`<span class="dim"> · ${u.answering} of ${u.total} answering${ms}</span>` : ''}`;
 }
-// The Upstream tile of the Overview (Settings → Upstream).
+// The Upstream summary tile on Device Cards and Device List (Settings → Upstream).
 function upTile(u) {
   if (!u || !u.show_tile) return '';
   if (!u.enabled) {
@@ -3887,7 +3897,7 @@ function versionLess(a, b) {
   return pa.length < pb.length;
 }
 
-// The managing part of the Devices page: the devices waiting for approval,
+// The managing part of Device List: the devices waiting for approval,
 // the Add a device dialog and the Groups dialog. st: the page state (data,
 // tokens, probes, addType, lastCmd; addM and grpM while a dialog is open).
 function deviceAdmin(st) {
@@ -3968,7 +3978,7 @@ function deviceAdmin(st) {
   }
   function openGroups() {
     st.grpM = openModal(html`<h3>Groups</h3>
-      <div class="muted small">Each device belongs to at most one group; choose it with Edit on the device's page. On the Overview, groups stay together and can be folded; unlock the layout there to drag devices and groups.</div>
+      <div class="muted small">Each device belongs to at most one group; choose it with Edit on the device's page. On Device Cards, groups stay together and can be folded; unlock the layout there to drag devices and groups.</div>
       <form class="row" style="margin-top:12px" data-submit="g-create">
         <input type="text" name="name" placeholder="New group name, e.g. Production" maxlength="48" style="width:260px" required autofocus>
         <button class="btn">${icon('plus')} Create group</button>
@@ -4286,7 +4296,7 @@ function Jobs() {
         ${u.checks.length ? html`<table class="tbl"><thead><tr><th>Device</th><th>Check</th><th>Next run</th></tr></thead><tbody>
         ${u.checks.map((c) => html`<tr><td><a href="#/device/${c.device_id}">${c.device}</a></td><td><b>${c.check}</b>${c.detail ? html` <span class="dim small">${c.detail}</span>` : ''}</td>
           <td class="nowrap">${c.running ? html`<span class="row small"><span class="spin" style="width:10px;height:10px"></span>running</span>` : at(c.at)}</td></tr>`)}</tbody></table>`
-          : html`<div class="panel-pad dim small">No agentless checks: add an agentless device with Add device on the Devices page.</div>`}</div>`);
+          : html`<div class="panel-pad dim small">No agentless checks: add an agentless device with Add device on Dashboard → Device List.</div>`}</div>`);
   }
   function showTab() {
     setHTML($('#j-tabs'), html`<button class="${st.tab === 'jobs' ? 'on' : ''}" data-act="jtab" data-t="jobs">Jobs</button><button class="${st.tab === 'upcoming' ? 'on' : ''}" data-act="jtab" data-t="upcoming">Upcoming tasks</button>`);
@@ -4637,7 +4647,7 @@ const NET_IV = { 15: '15 minutes', 30: '30 minutes', 60: '1 hour', 120: '2 hours
 const keepText = (h) => (h < 24 ? `${h} hour${h === 1 ? '' : 's'}` : h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h / 24} day${h === 24 ? '' : 's'}`);
 const ipNum = (s) => s.split('.').reduce((n, x) => n * 256 + +x, 0);
 const numIP = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
-const NAME_FROM = { device: 'Coremon device', master: 'this master', note: 'named here', dns: 'reverse DNS', vendor: 'maker' };
+const NAME_FROM = { device: 'Coremon device', master: 'this master', note: 'named here', dns: 'reverse DNS', vendor: 'MAC address vendor' };
 let addPrefill = null; // Network → List "Add as device": the Add dialog opens with these
 function netStatusLine(d) {
   const s = d.status, on = d.settings.on;
@@ -4663,10 +4673,11 @@ function NetScanPage() {
       <label class="bigswitch ${s.on ? 'on' : ''}"><input type="checkbox" name="on" data-change="ns-on" ${s.on ? 'checked' : ''}><span class="track"><span class="knob"></span></span><span class="state">${s.on ? 'On' : 'Off'}</span></label>
       <div class="dim small">The master pings every address of the subnets below.</div>
       <label class="field">Scan every<select name="iv" data-change="ns-iv" style="max-width:220px">${st.d.intervals.map((v) => html`<option value="${v}" ${v === s.interval_min ? 'selected' : ''}>${NET_IV[v]}</option>`)}</select></label>
-      <div class="field">Subnets<div class="stack" style="gap:6px;max-width:420px">
-        <div class="nsub-head"><span style="width:92px">Scan / Pause</span><span>Subnet</span></div>
-        ${subs.map((x, i) => html`<div class="row" style="gap:10px;flex-wrap:nowrap"><label class="minisw" title="On: scanned. Pause: kept, but not scanned and not listed."><input type="checkbox" name="son${i}" ${x.cidr && x.on ? 'checked' : ''} ${x.cidr ? '' : 'disabled'}><span class="track"></span><span class="on">On</span><span class="off">Pause</span></label><input type="text" name="sub${i}" value="${x.cidr}" placeholder="${i ? '' : 'e.g. 192.168.1.0/24'}" spellcheck="false" autocomplete="off"></div>`)}</div></div>
-      <div class="dim small">Up to ${L.subnets_max} private IPv4 subnets (10.x, 172.16–31.x or 192.168.x), /${L.prefix_min} to /${L.prefix_max}. A /24 is 254 pings. Pause a subnet to keep it without scanning it. Removing a subnet forgets everything found in it.</div>
+      <div class="field">Subnets<div class="stack" style="gap:6px;max-width:720px">
+        <div class="nsub-head"><span style="width:92px">Scan / Pause</span><span style="width:200px">Subnet</span><span>DHCP range (optional)</span></div>
+        ${subs.map((x, i) => html`<div class="row" style="gap:10px;flex-wrap:nowrap"><label class="minisw" title="On: scanned. Pause: kept, but not scanned and not listed."><input type="checkbox" name="son${i}" ${x.cidr && x.on ? 'checked' : ''} ${x.cidr ? '' : 'disabled'}><span class="track"></span><span class="on">On</span><span class="off">Pause</span></label><input type="text" name="sub${i}" value="${x.cidr}" placeholder="${i ? '' : 'e.g. 192.168.1.0/24'}" spellcheck="false" autocomplete="off" style="width:200px;flex:none">
+          <input type="text" name="dfrom${i}" value="${x.dhcp_from || ''}" placeholder="${i ? '' : 'from, e.g. 192.168.1.100'}" spellcheck="false" autocomplete="off" style="width:190px;flex:none"><span class="dim">–</span><input type="text" name="dto${i}" value="${x.dhcp_to || ''}" placeholder="${i ? '' : 'to, e.g. 192.168.1.199'}" spellcheck="false" autocomplete="off" style="width:190px;flex:none"></div>`)}</div></div>
+      <div class="dim small">Up to ${L.subnets_max} private IPv4 subnets (10.x, 172.16–31.x or 192.168.x), /${L.prefix_min} to /${L.prefix_max}. A /24 is 254 pings. Pause a subnet to keep it without scanning it. Removing a subnet forgets everything found in it. The DHCP range is marked on the List and the Map.</div>
       <label class="field" style="margin-top:18px">Keep devices that went dark<div class="row" style="gap:14px"><input type="range" name="keep" min="1" max="${L.keep_max}" step="1" value="${s.keep_hours}" style="width:320px"><b id="ns-keepv"></b></div></label>
       <div class="dim small">A device that stops answering stays listed (red) this long after it was last seen, then it is forgotten.</div>
       <div class="row" style="margin-top:18px"><button class="btn primary">Save</button></div>
@@ -4690,7 +4701,7 @@ function NetScanPage() {
     const d = st.d, s = d.status;
     setHTML($('#ns-status'), html`<div class="row" style="gap:12px;align-items:baseline"><div>${netStatusLine(d)}</div><span class="spacer"></span>
         <button class="btn sm" data-act="ns-now" ${d.settings.on && !s.scanning ? '' : 'disabled'} title="${d.settings.on ? 'Scan the subnets now' : 'Switch the scan on first'}">${icon('refresh')} Scan now</button></div>
-      <div class="dim small" style="margin-top:10px">Vendor list: ${s.oui_off ? 'switched off (Settings → General → Lookups)' : s.oui_at ? `${s.oui_count.toLocaleString()} makers, downloaded ${fmtDate(s.oui_at)} from the IEEE` : s.oui_error ? html`<span class="c-red">${s.oui_error}</span>` : 'downloaded from the IEEE once the scan is on'}${s.oui_at && s.oui_error ? html` · <span class="c-red">last try failed: ${s.oui_error}</span>` : ''}.</div>`);
+      <div class="dim small" style="margin-top:10px">Vendor list: ${s.oui_off ? 'switched off (Settings → General → Lookups)' : s.oui_at ? `${s.oui_count.toLocaleString()} vendors, downloaded ${fmtDate(s.oui_at)} from the IEEE` : s.oui_error ? html`<span class="c-red">${s.oui_error}</span>` : 'downloaded from the IEEE once the scan is on'}${s.oui_at && s.oui_error ? html` · <span class="c-red">last try failed: ${s.oui_error}</span>` : ''}.</div>`);
   }
   return {
     interval: 5000,
@@ -4712,7 +4723,7 @@ function NetScanPage() {
       'ns-now': async () => { await POST('network/scan/now', {}); toast('Scan started', 'ok'); setTimeout(() => view.refresh(), 800); },
       save: async (f) => {
         const subnets = [];
-        for (let i = 0; i < st.d.limits.subnets_max; i++) if (f[`sub${i}`].value.trim()) subnets.push({ cidr: f[`sub${i}`].value.trim(), on: f[`son${i}`].checked });
+        for (let i = 0; i < st.d.limits.subnets_max; i++) if (f[`sub${i}`].value.trim()) subnets.push({ cidr: f[`sub${i}`].value.trim(), on: f[`son${i}`].checked, dhcp_from: f[`dfrom${i}`].value.trim(), dhcp_to: f[`dto${i}`].value.trim() });
         const res = await POST('network/scan', { on: f.on.checked, interval_min: +f.iv.value, keep_hours: +f.keep.value, subnets });
         toast(res.settings.on ? 'Saved — the scan starts within a minute' : 'Saved — switched off', 'ok');
         st.built = false;
@@ -4731,7 +4742,7 @@ function NetListPage([, pick]) {
     return html`<tr class="${h.ip === st.pick ? 'picked' : ''}" id="nh-${h.ip.replace(/\./g, '-')}">
       <td class="dotcol"><span class="dot ${h.up ? 'on' : 'off'}" title="${h.up ? 'answered in the last scan' : 'not found in the last scan'}"></span></td>
       <td class="nowrap">${h.device ? html`<a href="#/device/${h.device.id}"><b>${h.name}</b></a>` : h.name ? html`<b>${h.name}</b>` : html`<span class="dim">unknown</span>`}${h.name_from ? html`<div class="dim small">${NAME_FROM[h.name_from]}${h.name_from !== 'dns' && h.dns ? ` · ${h.dns}` : ''}</div>` : ''}</td>
-      <td class="mono nowrap">${h.ip}</td>
+      <td class="mono nowrap">${h.ip}${h.dhcp ? html`<div class="dim small" style="font-family:inherit">DHCP</div>` : ''}</td>
       <td class="nowrap">${h.routed ? html`<span class="dim">(routed)</span>` : h.mac ? html`<span class="mono small">${h.mac}</span>${h.vendor ? html`<div class="dim small">${h.vendor}</div>` : ''}` : html`<span class="dim">—</span>`}</td>
       <td class="small nowrap">${fmtDate(h.first)}</td>
       <td class="small nowrap">${h.up ? when(h.last) : html`<span class="c-red">${when(h.last)}</span><div class="dim small">removed ${inText(h.remove_at)}</div>`}</td>
@@ -4761,7 +4772,7 @@ function NetListPage([, pick]) {
       return html`<tr class="grow"><td colspan="${cols}"><button type="button" class="grpbtn ${open ? 'open' : ''}" data-act="nl-fold" data-g="${g.cidr}" title="${open ? 'Fold' : 'Unfold'} ${g.cidr}">${icon('chev')}</button><span class="mono">${g.cidr}</span>
         <span class="dim small">· ${g.addrs.toLocaleString()} addresses · ${on} responding${dark ? ` · ${dark} dark` : ''}</span></td></tr>`;
     };
-    setHTML($('#nl-table'), html`<div class="panel scrollx"><table class="tbl syslist devlist"><thead><tr><th class="dotcol">●</th><th>Name</th><th>IP</th><th>MAC / maker</th><th>First seen</th><th>Last seen</th>${ifChange(html`<th class="w1"></th>`)}</tr></thead>
+    setHTML($('#nl-table'), html`<div class="panel scrollx"><table class="tbl syslist devlist"><thead><tr><th class="dotcol">●</th><th>Name</th><th>IP</th><th>MAC / vendor</th><th>First seen</th><th>Last seen</th>${ifChange(html`<th class="w1"></th>`)}</tr></thead>
       ${shown.length ? shown.map((g) => html`<tbody>${head(g)}${q || !st.closed.has(g.cidr) ? (g.shown.length ? g.shown.map(row) : html`<tr><td colspan="${cols}" class="dim">${d.settings.on ? 'No answers yet.' : 'Not scanned: the network scan is switched off.'}</td></tr>`) : ''}</tbody>`) : html`<tbody><tr><td colspan="${cols}" class="dim">No address matches the search.</td></tr></tbody>`}</table></div>`);
     if (st.pick && !st.scrolled) { st.scrolled = true; document.getElementById(`nh-${st.pick.replace(/\./g, '-')}`)?.scrollIntoView({ block: 'center' }); }
   }
@@ -4770,7 +4781,7 @@ function NetListPage([, pick]) {
     mount(el) {
       el.innerHTML = r(html`${subTabs('network', 'list')}
         <div class="page-head"><div><h1>List</h1><div class="sub">Every device that answered the network scan <span class="dim" id="nl-count"></span></div></div></div>
-        <div class="toolbar"><input type="search" class="search" id="nl-q" placeholder="Search name, IP, MAC, maker…"><div class="small" id="nl-status"></div></div>
+        <div class="toolbar"><input type="search" class="search" id="nl-q" placeholder="Search name, IP, MAC, vendor…"><div class="small" id="nl-status"></div></div>
         <div id="nl-table"></div>`);
       $('#nl-q').addEventListener('input', (e) => { st.q = e.target.value; render(); });
     },
@@ -4784,7 +4795,7 @@ function NetListPage([, pick]) {
       'nl-add': (t) => {
         const h = st.d.hosts.find((x) => x.ip === t.dataset.ip);
         addPrefill = { address: h.ip, name: h.name_from === 'note' ? h.name : (h.dns || '').split('.')[0] };
-        location.hash = '#/dashboard/devices/add';
+        location.hash = '#/dashboard/list/add';
       },
       'nl-name': (t) => {
         const h = st.d.hosts.find((x) => x.ip === t.dataset.ip);
@@ -4811,14 +4822,15 @@ function NetMapPage() {
     if (size >= 256) return Array.from({ length: size / 256 }, (_, i) => ({ base: base + i * 256, from: base + i * 256, to: base + i * 256 + 255 }));
     return [{ base: base - (base % 256), from: base, to: base + size - 1 }];
   }
-  function grid(b, byIP, first, last, label) {
+  function grid(b, byIP, first, last, label, dhcp) {
     const cells = [];
     for (let i = 0; i < 256; i++) {
       const n = b.base + i, ip = numIP(n), h = byIP.get(ip);
       const out = n < b.from || n > b.to || n === first || n === last;
+      const dh = !out && dhcp && n >= dhcp[0] && n <= dhcp[1];
       const cls = out ? 'out' : !h ? '' : h.up ? 'on' : 'off';
-      const tip = out ? '' : h ? `${ip}${h.name ? ` · ${h.name}` : ''}${h.vendor && h.vendor !== h.name ? ` · ${h.vendor}` : ''}\n${h.up ? 'online' : `dark since ${fmtDate(h.last)}`}` : `${ip} · free`;
-      cells.push(html`<span class="${cls} ${h?.device ? 'dev' : ''} ${h?.master ? 'me' : ''}" title="${tip}" ${h ? raw(`data-act="nm-go" data-ip="${ip}"`) : ''}>${out ? '' : i}</span>`);
+      const tip = out ? '' : (h ? `${ip}${h.name ? ` · ${h.name}` : ''}${h.vendor && h.vendor !== h.name ? ` · ${h.vendor}` : ''}\n${h.up ? 'online' : `dark since ${fmtDate(h.last)}`}` : `${ip} · free`) + (dh ? '\nDHCP' : '');
+      cells.push(html`<span class="${cls} ${dh ? 'dh' : ''} ${h?.device ? 'dev' : ''} ${h?.master ? 'me' : ''}" title="${tip}" ${h ? raw(`data-act="nm-go" data-ip="${ip}"`) : ''}>${out ? '' : i}</span>`);
     }
     const inBlock = [...byIP.values()].filter((h) => { const n = ipNum(h.ip); return n >= b.from && n <= b.to; });
     return html`<div class="nmap"><div class="row" style="gap:10px;margin-bottom:8px">${label ? html`<b class="mono">${numIP(b.base)}/24</b>` : ''}<span class="dim small">${inBlock.filter((h) => h.up).length} online · ${inBlock.filter((h) => !h.up).length} dark</span></div><div class="ngrid">${cells}</div></div>`;
@@ -4829,10 +4841,11 @@ function NetMapPage() {
     const subs = d.settings.subnets.filter((x) => x.on);
     if (!d.settings.on || !subs.length) return setHTML($('#nm-body'), html`<div class="panel empty">The network scan is switched off.${canChange() ? html` <a href="#/settings/network">Set it up</a>.` : ''}</div>`);
     const byIP = new Map(d.hosts.map((h) => [h.ip, h]));
-    setHTML($('#nm-body'), html`<div class="row dim small" style="gap:16px;margin-bottom:14px"><span><i class="lg ok"></i>online</span><span><i class="lg bad"></i>went dark</span><span><i class="lg none"></i>free</span><span><i class="lg ring"></i>Coremon device</span><span><i class="lg me"></i>this master</span><span>${netStatusLine(d)}</span></div>
+    setHTML($('#nm-body'), html`<div class="row dim small" style="gap:16px;margin-bottom:14px"><span><i class="lg ok"></i>online</span><span><i class="lg bad"></i>went dark</span><span><i class="lg none"></i>free</span><span><i class="lg ring"></i>Coremon device</span><span><i class="lg me"></i>this master</span>${subs.some((s) => s.dhcp_from) ? html`<span><i class="lg dh"></i>DHCP range</span>` : ''}<span>${netStatusLine(d)}</span></div>
       ${subs.map((s) => {
         const [ip, p] = s.cidr.split('/'), base = ipNum(ip), size = 2 ** (32 - +p), bl = blocks(s.cidr);
-        return html`<div class="panel panel-pad" style="margin-bottom:16px"><h2 style="margin:0 0 12px">${s.cidr}</h2><div class="nmaps">${bl.map((b) => grid(b, byIP, base, base + size - 1, bl.length > 1))}</div></div>`;
+        const dhcp = s.dhcp_from ? [ipNum(s.dhcp_from), ipNum(s.dhcp_to)] : null;
+        return html`<div class="panel panel-pad" style="margin-bottom:16px"><h2 style="margin:0 0 12px">${s.cidr}${dhcp ? html` <span class="dim small" style="font-weight:400">· DHCP ${s.dhcp_from} – ${s.dhcp_to}</span>` : ''}</h2><div class="nmaps">${bl.map((b) => grid(b, byIP, base, base + size - 1, bl.length > 1, dhcp))}</div></div>`;
       })}`);
   }
   return {
@@ -4872,12 +4885,12 @@ function SettingsUpstream() {
       <div class="dim small">Adds a special virtual device that other devices can be connected via, usually your internet router. It is the top of the network map, drawn as a cloud.
         It is only created and removed here; switching it off also clears every "Connected via" to it. It is never the cause of "unreachable" for the devices below it.</div>
       <label class="field">Name<input type="text" name="name" value="${u.name}" maxlength="64" placeholder="${d.default_name}" style="max-width:320px"></label>
-      <div class="dim small">Used for the cloud on the map, the Overview tile and the "Connected via" choice.</div>
+      <div class="dim small">Used for the cloud on the map, the summary tile and the "Connected via" choice.</div>
       <div class="field">Addresses to ping<div class="stack" style="gap:6px;max-width:320px">${[0, 1, 2].map((i) => html`<input type="text" name="addr${i}" value="${addrs[i] || ''}" placeholder="${d.defaults[i]}" spellcheck="false" autocomplete="off">`)}</div></div>
       <div class="dim small">IP addresses only, pinged by the master.</div>
       <label class="field">Ping every<div class="row" style="gap:8px"><input type="number" name="interval" value="${u.interval_sec}" min="${d.interval.min}" max="${d.interval.max}" step="1" required style="width:110px"><span class="muted">seconds</span></div></label>
       <div class="dim small">${d.interval.min} to ${d.interval.max} seconds, default ${d.interval.default}.</div>
-      <label class="checkrow"><input type="checkbox" name="tile" ${u.show_tile ? 'checked' : ''}> Show the ${u.name} tile on the Overview</label>
+      <label class="checkrow"><input type="checkbox" name="tile" ${u.show_tile ? 'checked' : ''}> Show the ${u.name} tile at the top of Device Cards and Device List</label>
       ${ifChange(html`<div class="row"><button class="btn primary">Save</button><button type="button" class="btn ghost" data-act="defaults">Default addresses</button></div>`)}
     </fieldset></form>`);
     st.built = true;
@@ -5186,8 +5199,8 @@ function SettingsGeneral() {
   function ouiBox(o) {
     if (!o) return;
     const off = st.ouiOff;
-    setHTML($('#oui-box'), html`<div class="dim small">Only while the network scan is on (Settings → Network scan): it names the maker of each device found.
-      ${o.oui_at ? html`${o.oui_count.toLocaleString()} makers, downloaded ${fmtDate(o.oui_at)}` : 'Not downloaded yet'}.
+    setHTML($('#oui-box'), html`<div class="dim small">Only while the network scan is on (Settings → Network scan): it names the vendor of each device found.
+      ${o.oui_at ? html`${o.oui_count.toLocaleString()} vendors, downloaded ${fmtDate(o.oui_at)}` : 'Not downloaded yet'}.
       ${ifChange(html`<button type="button" class="btn ghost sm" data-act="oui-check" ${st.ouiChecking || off ? 'disabled' : ''} title="${off ? 'Switch the list on and save first' : 'Download the list again now'}">${icon('refresh')} Check now</button>`)}</div>
       ${o.oui_error ? html`<div class="notice red small" style="margin:6px 0 0">Last download failed: ${o.oui_error}.${o.oui_at ? ' The previous list stays in use.' : ''}</div>` : ''}`);
   }
@@ -5288,7 +5301,7 @@ function SettingsGeneral() {
             <div id="vuln-box"></div>
             <label class="field">GitHub repository for releases<input type="text" name="gh" placeholder="owner/name" value="${s.github_repo}"></label>
             <div class="dim small mono" style="word-break:break-all">${d.index_url ? 'Version index: ' + d.index_url : ''}</div>
-            <label class="checkrow"><input type="checkbox" name="oui" ${s.oui_off ? '' : 'checked'}> Download the list of network card makers (IEEE), weekly</label>
+            <label class="checkrow"><input type="checkbox" name="oui" ${s.oui_off ? '' : 'checked'}> Download the list of network card vendors (IEEE), weekly</label>
             <div id="oui-box"></div>`)}
         ${block('history', 'History & display', 'What is kept, and what is shown in addition', html`
             <label class="field">Keep audit log and job history<span class="range"><input type="range" name="ret" min="${L.retention_min}" max="${L.retention_max}" step="1" value="${s.retention_days}"><b id="ret-val"></b></span></label>

@@ -61,12 +61,15 @@ func TestNetScan(t *testing.T) {
 	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
 
 	for b, want := range map[string]int{
-		`{"on":true,"interval_min":60,"keep_hours":8,"subnets":[{"cidr":"8.8.8.0/24","on":true}]}`:                                       400,
-		`{"on":true,"interval_min":60,"keep_hours":8,"subnets":[]}`:                                                                      400,
-		`{"on":true,"interval_min":45,"keep_hours":8,"subnets":[{"cidr":"10.1.0.0/24","on":true}]}`:                                      400,
-		`{"on":true,"interval_min":720,"keep_hours":8,"subnets":[{"cidr":"10.1.0.0/24","on":true}]}`:                                     400, // keep below the interval
-		`{"on":true,"interval_min":60,"keep_hours":8,"subnets":[{"cidr":"10.1.0.0/24","on":true},{"cidr":"10.1.0.128/25","on":true}]}`:   400, // overlap
-		`{"on":true,"interval_min":60,"keep_hours":8,"subnets":[{"cidr":"10.1.0.0/29","on":true},{"cidr":"192.168.9.0/24","on":false}]}`: 200,
+		`{"on":true,"interval_min":60,"keep_hours":8,"subnets":[{"cidr":"8.8.8.0/24","on":true}]}`:                                                                                   400,
+		`{"on":true,"interval_min":60,"keep_hours":8,"subnets":[]}`:                                                                                                                  400,
+		`{"on":true,"interval_min":45,"keep_hours":8,"subnets":[{"cidr":"10.1.0.0/24","on":true}]}`:                                                                                  400,
+		`{"on":true,"interval_min":720,"keep_hours":8,"subnets":[{"cidr":"10.1.0.0/24","on":true}]}`:                                                                                 400, // keep below the interval
+		`{"on":true,"interval_min":60,"keep_hours":8,"subnets":[{"cidr":"10.1.0.0/24","on":true},{"cidr":"10.1.0.128/25","on":true}]}`:                                               400, // overlap
+		`{"on":true,"interval_min":60,"keep_hours":8,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.5"}]}`:                                                           400, // one end only
+		`{"on":true,"interval_min":60,"keep_hours":8,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.5","dhcp_to":"10.1.0.7"}]}`:                                      400, // broadcast
+		`{"on":true,"interval_min":60,"keep_hours":8,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.6","dhcp_to":"10.1.0.5"}]}`:                                      400, // backwards
+		`{"on":true,"interval_min":60,"keep_hours":8,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.5","dhcp_to":"10.1.0.6"},{"cidr":"192.168.9.0/24","on":false}]}`: 200,
 	} {
 		if code, out := c.do("POST", "/api/ui/network/scan", b); code != want {
 			t.Errorf("%s: %d %s, want %d", b, code, out, want)
@@ -119,6 +122,7 @@ func TestNetScan(t *testing.T) {
 			Vendor   string  `json:"vendor"`
 			MAC      string  `json:"mac"`
 			Up       bool    `json:"up"`
+			DHCP     bool    `json:"dhcp"`
 			Device   *devRef `json:"device"`
 		} `json:"hosts"`
 	}
@@ -162,6 +166,28 @@ func TestNetScan(t *testing.T) {
 	s.netScanRound(cfg, time.Now())
 	if len(get(c).Hosts) != 1 {
 		t.Error("dark host not forgotten after the keep time")
+	}
+
+	// The pi comes back on .5, then moves to .6 with the same MAC: .5 is
+	// forgotten at once and its name moves along.
+	answer["10.1.0.5"] = true
+	s.netScanRound(cfg, time.Now())
+	c.do("POST", "/api/ui/network/hosts/10.1.0.5/name", `{"note":"kitchen pi"}`)
+	delete(answer, "10.1.0.5")
+	answer["10.1.0.6"] = true
+	neighbours = func() map[string]string { return map[string]string{"10.1.0.6": "b8:27:eb:00:00:01"} }
+	s.netScanRound(cfg, time.Now())
+	if hs := get(c).Hosts; len(hs) != 2 || hs[1].IP != "10.1.0.6" || hs[1].Name != "kitchen pi" || !hs[1].DHCP || hs[0].DHCP {
+		t.Errorf("MAC moved: %+v", hs)
+	}
+	// One MAC answering on two addresses at once: both stay.
+	answer["10.1.0.5"] = true
+	neighbours = func() map[string]string {
+		return map[string]string{"10.1.0.5": "b8:27:eb:00:00:01", "10.1.0.6": "b8:27:eb:00:00:01"}
+	}
+	s.netScanRound(cfg, time.Now())
+	if hs := get(c).Hosts; len(hs) != 3 {
+		t.Errorf("same MAC on two answering addresses: %+v", hs)
 	}
 
 	// Kept across a restart.

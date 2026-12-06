@@ -56,7 +56,7 @@ func TestVirtualAndUpstream(t *testing.T) {
 	if code, _ := c.do("POST", "/api/ui/virtuals/"+v.ID, `{"via":"l_pc"}`); code != 400 {
 		t.Error("loop accepted")
 	}
-	// Virtual devices are arranged on the Overview like other devices.
+	// Virtual devices are arranged on Device Cards like other devices.
 	c.do("POST", "/api/ui/groups", `{"name":"Net"}`)
 	gid := s.st.st.Groups[0].ID
 	if code, b := c.do("POST", "/api/ui/layout", `{"groups":[{"id":"`+gid+`","agents":["`+v.ID+`","l_rt"]},{"id":"","agents":["l_pc"]}]}`); code != 200 {

@@ -533,7 +533,7 @@ pre.unitlog { margin: 0; max-height: 300px; overflow: auto; padding: 10px 12px; 
 /* An offline device: a word that flashes red and yellow. */
 .flash-off { font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--red); animation: flash-off 1s steps(1, end) infinite; }
 @keyframes flash-off { 50% { color: var(--amber); } }
-/* The same on the red dot of an offline or down device on the Overview cards. */
+/* The same on the red dot of an offline or down device on Device Cards. */
 .card .dot.off { animation: flash-dot 1s steps(1, end) infinite; }
 @keyframes flash-dot { 50% { background: var(--amber); box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.2); } }
 @media (prefers-reduced-motion: reduce) { .flash-off, .card .dot.off { animation: none; } }
@@ -729,7 +729,7 @@ pre.legal { white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; lin
 .nmaps { display: flex; flex-wrap: wrap; gap: 24px; }
 .nmap { width: 100%; max-width: 480px; }
 .ngrid { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; }
-.ngrid span { aspect-ratio: 1; border-radius: 3px; background: rgba(255, 255, 255, 0.04); display: grid; place-items: center; font: 500 9px/1 var(--mono); color: rgba(255, 255, 255, 0.18); box-sizing: border-box; }
+.ngrid span { aspect-ratio: 1; border-radius: 3px; background: rgba(255, 255, 255, 0.04); display: grid; place-items: center; font: 500 10px/1 var(--mono); color: rgba(255, 255, 255, 0.32); box-sizing: border-box; }
 .ngrid span.on { background: rgba(74, 222, 128, 0.7); color: rgba(0, 0, 0, 0.55); cursor: pointer; }
 .ngrid span.off { background: rgba(248, 113, 113, 0.8); color: rgba(0, 0, 0, 0.55); cursor: pointer; }
 .ngrid span.out { background: transparent; }
@@ -738,6 +738,12 @@ pre.legal { white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; lin
 .ngrid span.on:hover, .ngrid span.off:hover { filter: brightness(1.2); }
 .lg.ring { background: transparent; border: 2px solid var(--cyan); box-sizing: border-box; }
 .lg.me { background: transparent; border: 2px solid var(--violet); box-sizing: border-box; }
+/* DHCP range: free cells tinted blue, used ones get a blue bottom edge. */
+.ngrid span.dh { background: rgba(96, 165, 250, 0.22); color: rgba(191, 219, 254, 0.6); }
+.ngrid span.dh.on, .ngrid span.dh.off { box-shadow: inset 0 -3px 0 #60a5fa; color: rgba(0, 0, 0, 0.55); }
+.ngrid span.dh.on { background: rgba(74, 222, 128, 0.7); }
+.ngrid span.dh.off { background: rgba(248, 113, 113, 0.8); }
+.lg.dh { background: rgba(96, 165, 250, 0.45); box-shadow: inset 0 -2px 0 #60a5fa; }
 .ver { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
 .ver.new { color: var(--text); }
 .arrow { color: var(--dim); margin: 0 6px; }

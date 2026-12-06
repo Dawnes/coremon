@@ -54,7 +54,8 @@ function showForm(s) {
     } catch (x) {
       err.textContent = message(x.message || '');
       form.password.classList.add('bad');
-      form.password.select();
+      form.password.value = '';
+      form.password.focus();
     }
   });
   form.username.focus();

@@ -489,11 +489,11 @@ func (n *notifyState) diff(now *ntfSnap, cfg *NotifySettings, at time.Time) ([]n
 					if prev.upSince > 0 {
 						body = "It was offline or partly online for " + spanText(at.Unix()-prev.upSince) + "."
 					}
-					evs = append(evs, ntfEvent{Kind: "upstream", Dev: upstreamID, Title: now.upName + " is online again", Body: body, Tags: []string{"globe_with_meridians"}, Click: link("dashboard/overview")})
+					evs = append(evs, ntfEvent{Kind: "upstream", Dev: upstreamID, Title: now.upName + " is online again", Body: body, Tags: []string{"globe_with_meridians"}, Click: link("dashboard/cards")})
 				}
 				delete(n.notified, "up")
 			case !baseline:
-				e := ntfEvent{Kind: "upstream", Dev: upstreamID, Title: now.upName + " is offline", Body: fmt.Sprintf("None of the %d addresses answer.", now.upTot), Tags: []string{"no_entry"}, Click: link("dashboard/overview")}
+				e := ntfEvent{Kind: "upstream", Dev: upstreamID, Title: now.upName + " is offline", Body: fmt.Sprintf("None of the %d addresses answer.", now.upTot), Tags: []string{"no_entry"}, Click: link("dashboard/cards")}
 				if cs == "partial" {
 					e.Title, e.Body, e.Tags = now.upName+" is partly online", fmt.Sprintf("%d of %d addresses answer.", now.upAnswer, now.upTot), []string{"warning"}
 				}
@@ -510,7 +510,7 @@ func (n *notifyState) diff(now *ntfSnap, cfg *NotifySettings, at time.Time) ([]n
 			}
 			sort.Strings(ids)
 			for _, id := range ids {
-				evs = append(evs, ntfEvent{Kind: "pending", Title: "New device waiting for approval", Body: now.pending[id] + ". Approve it in Coremon.", Tags: []string{"new"}, Click: link("dashboard/devices")})
+				evs = append(evs, ntfEvent{Kind: "pending", Title: "New device waiting for approval", Body: now.pending[id] + ". Approve it in Coremon.", Tags: []string{"new"}, Click: link("dashboard/list")})
 			}
 		}
 	}
@@ -813,7 +813,7 @@ func (n *notifyState) summary(cfg *NotifySettings, at time.Time) {
 	}
 	click := ""
 	if !cfg.NoLink && cfg.PublicURL != "" {
-		click = cfg.PublicURL + "/#/dashboard/overview"
+		click = cfg.PublicURL + "/#/dashboard/cards"
 	}
 	n.queue(cfg, "summary", "Coremon daily summary", strings.Join(lines, "\n"), prio, []string{"memo"}, click, at)
 }

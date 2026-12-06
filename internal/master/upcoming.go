@@ -143,7 +143,7 @@ func (s *Server) masterTasks(now time.Time) []upcomingTask {
 		}
 		add("netscan", "Network scan", plural(subs, "subnet")+" · "+itoa(addrs)+" addresses · every "+pushDur(int64(ns.IntervalMin)*60), scanAt)
 		if !set.OUIOff {
-			oAt, oDetail := now, "network card makers · every 7 days"
+			oAt, oDetail := now, "network card vendors · every 7 days"
 			if nf.OUIAt > 0 {
 				oAt = time.Unix(nf.OUIAt, 0).Add(ouiEvery)
 			}

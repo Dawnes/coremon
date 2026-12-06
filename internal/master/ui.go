@@ -180,7 +180,7 @@ func (s *Server) orderedAgents() []*Agent {
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	// A newer master that is not running yet (also while it installs):
-	// shown to administrators on the Overview.
+	// shown to administrators on Device Cards.
 	var upd map[string]any
 	if u := userFrom(r); u != nil && u.Role == RoleAdmin {
 		if o := s.currentOffer(); o != nil && versionLess(s.cfg.Version, o.Version) {

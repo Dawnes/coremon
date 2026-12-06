@@ -23,8 +23,8 @@ as **agentless** devices: the master itself pings them and checks their services
   count stays red — reboot required, a check failing but not yet down, a newer
   agent), **Problem** (a check or service down, a serious CVE, failed systemd
   services) or **Down**, with
-  the reasons on its tile. The Overview counts the devices that are OK; the
-  Devices list has a State column and filters for Problem, Attention and Down.
+  the reasons on its card. The summary tiles count the devices that are OK; the
+  Device List has a State column and filters for Problem, Attention and Down.
 * **OS support**: a service on every agent device, down once its OS release no
   longer gets security support (or a set number of days before). Decided by the
   master from the support dates; it cannot be removed, but pausing it mutes it.
@@ -96,8 +96,8 @@ as **agentless** devices: the master itself pings them and checks their services
   its own agent every minute: disk space per mount point (% used or GB free),
   memory in use and the 1-minute load per core, each down after a set number of
   readings in a row past its limit. Each one has a graph on the
-  device's System tab, and a D, M or C letter on its dashboard tile and on the
-  Devices page (green, red, or grey when unknown).
+  device's System tab, and a D, M or C letter on its card on Device Cards and on
+  Device List (green, red, or grey when unknown).
 * **Check history**: the ping and service history, round-trip times and disk,
   memory and load readings are kept 7 to 90 days (Settings → General → History
   & display, default 7), in full detail. A device's System tab has a range
@@ -114,7 +114,7 @@ as **agentless** devices: the master itself pings them and checks their services
   cause is shown once, and their checks keep running. A **virtual** device (only
   a name, a group and a Connected via) stands for something Coremon cannot
   check, such as an unmanaged switch: devices can be connected via it, it is
-  drawn on the network map, shown on the dashboard and on the Devices page, and
+  drawn on the network map, shown on Device Cards and Device List, and
   it passes on the state of the devices above it. Its own page lists the
   devices connected via it.
 * **Upstream**: Settings → Upstream adds the internet connection as a special
@@ -122,7 +122,7 @@ as **agentless** devices: the master itself pings them and checks their services
   interval of 30 seconds to an hour (by default
   the public DNS servers 9.9.9.9, 86.54.11.100 and 1.1.1.1): online when all
   answer, partly online when some do, offline when none do. It has its own
-  tile on the Overview and is the top of the network map. The device that is
+  summary tile and is the top of the network map. The device that is
   the default gateway of most agents is suggested as the router to connect via it.
 * **Map**: a live drawing of every device, as the network (who is connected via
   whom, with the break where a device is down), as monitoring (the master or a
@@ -217,10 +217,10 @@ the agent then runs under supervise-daemon).
 
 1. **Dashboard → Devices → Add device → Agent → Generate install command.**
 2. Run the command as root on the device (it needs `curl`).
-3. **Approve** the new device and pick its group: the Overview shows a bar with
-   **Review** while a device is waiting, and the Devices page lists them at the top.
+3. **Approve** the new device and pick its group: Device Cards shows a bar with
+   **Review** while a device is waiting, and Device List lists them at the top.
 
-Groups are made, renamed and ordered with **Groups** on the Devices page. A
+Groups are made, renamed and ordered with **Groups** on the Device List page. A
 device's name, group and Connected via are changed with **More → Edit** on its
 own page, where **More** also has Maintenance and Remove.
 
