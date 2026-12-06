@@ -85,7 +85,7 @@ func inDHCP(subs []NetSubnet, ip string) bool {
 	return false
 }
 
-var netScanIntervals = []int{15, 30, 60, 120, 360, 720, 1440}
+var netScanIntervals = []int{5, 15, 30, 60, 120, 180, 360, 540, 720, 1440}
 
 const (
 	defaultNetInterval = 60
@@ -95,7 +95,7 @@ const (
 	minNetPrefix       = 20 // at most 4094 addresses per subnet
 	maxNetPrefix       = 30
 	netPingTimeout     = time.Second
-	netPingsAtOnce     = 8
+	netPingsAtOnce     = 10
 	netLookupsAtOnce   = 16
 	maxNetNote         = 48
 )

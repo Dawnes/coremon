@@ -82,6 +82,28 @@ func jobAllowed(a *Agent, j *Job) bool {
 
 func readOnlyAction(feature string) bool { return feature == "apps" }
 
+// lockIntake follows a report-only lock set on the device itself: the
+// device becomes report only. When the lock goes, it stays report only
+// until an admin allows changes.
+func (s *Server) lockIntake(a *Agent, locked bool) {
+	if locked == a.ReportLock {
+		return
+	}
+	a.ReportLock = locked
+	s.st.markAgents()
+	if !locked {
+		s.audit.writeAgent("agent", "", "agent.report_unlocked", a, "report-only lock removed on the device; still report only until changes are allowed")
+		return
+	}
+	detail := "already report only"
+	if a.Status == StatusActive {
+		a.Status = StatusReportOnly
+		detail = fmt.Sprintf("set to report only, %d queued job(s) cancelled", s.cancelQueued(a, "report only is locked on the device"))
+		s.st.markDirty()
+	}
+	s.audit.writeAgent("agent", "", "agent.report_locked", a, "report-only locked on the device: "+detail)
+}
+
 func (s *Server) syncMode(a *Agent, actor string) *Job {
 	if a.Status == StatusPending || a.Removing {
 		return nil
@@ -239,6 +261,7 @@ func (s *Server) pollCore(ctx context.Context, agentID string, req proto.PollReq
 			a.Features = []proto.FeatureInfo{}
 		}
 		a.ReportOnly = req.ReportOnly
+		s.lockIntake(a, req.ReportLocked)
 		s.syncMode(a, "scheduler")
 		if req.Probe != nil {
 			s.probeIntake(a, req.Probe, time.Now())

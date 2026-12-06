@@ -47,7 +47,7 @@ func (a *Agent) setPins(p [2]string) error {
 	}
 	cfg := a.cfg
 	cfg.MasterKeys = p
-	if err := saveJSON(a.opt.ConfigPath, cfg, 0o600); err != nil {
+	if err := saveConfig(a.opt.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("store master keys: %w", err)
 	}
 	a.cfg = cfg
@@ -66,7 +66,7 @@ func (a *Agent) dropToken() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.cfg.Token = ""
-	if err := saveJSON(a.opt.ConfigPath, a.cfg, 0o600); err != nil {
+	if err := saveConfig(a.opt.ConfigPath, a.cfg); err != nil {
 		log.Printf("warning: could not remove token from config: %v", err)
 	}
 }

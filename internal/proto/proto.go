@@ -116,7 +116,10 @@ type PollRequest struct {
 	Features    []FeatureInfo `json:"features"`
 	Running     []string      `json:"running"`
 	ReportOnly  bool          `json:"report_only"`
-	Pins        [2]string     `json:"pins"`
+	// ReportLocked: report-only is set in the device's own agent.json and
+	// cannot be switched off by the master.
+	ReportLocked bool      `json:"report_locked,omitempty"`
+	Pins         [2]string `json:"pins"`
 	// Probe: set by agents that check agentless devices for the master.
 	Probe *ProbeReport `json:"probe,omitempty"`
 	// Metrics: the agent's own disk, memory and load readings.

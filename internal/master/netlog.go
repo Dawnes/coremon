@@ -8,7 +8,7 @@ import (
 	"sort"
 )
 
-const netLogMax = 12
+const netLogMax = 15
 
 // netEvent: one change. Kind: found, lost, back, gone (forgotten after the
 // keep time), moved (forgotten: its MAC answers at To) or first (the first

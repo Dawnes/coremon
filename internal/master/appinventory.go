@@ -20,7 +20,8 @@ type invSystem struct {
 	OS      string    `json:"os"`
 	Online  bool      `json:"online"`
 	Status  string    `json:"status"`
-	Update  string    `json:"update,omitempty"` // version of the waiting update
+	Locked  bool      `json:"report_locked,omitempty"` // report only, locked on the device itself
+	Update  string    `json:"update,omitempty"`        // version of the waiting update
 	Vulns   *appVulns `json:"vulns,omitempty"`
 	Missing string    `json:"vuln_status,omitempty"` // why there is no CVE result (system level)
 }
@@ -70,7 +71,7 @@ func (s *Server) handleAppInventory(w http.ResponseWriter, r *http.Request) {
 				v = &invVersion{Version: ap.Version, Full: ap.Full}
 				byApp[ap.Name][ap.Full] = v
 			}
-			sys := invSystem{ID: a.ID, Name: a.Name, GroupID: a.GroupID, OS: releaseName(a.Facts), Online: s.online(a, now), Status: a.Status, Update: upd[ap.Package]}
+			sys := invSystem{ID: a.ID, Name: a.Name, GroupID: a.GroupID, OS: releaseName(a.Facts), Online: s.online(a, now), Status: a.Status, Locked: a.ReportLock, Update: upd[ap.Package]}
 			if vv != nil {
 				if x := vv.Apps[ap.Name]; x != nil {
 					c := *x

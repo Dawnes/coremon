@@ -916,7 +916,7 @@ function agentDot(a) {
     return html`<span class="dot ${L.up ? 'on' : 'off'}" title="${L.up ? 'up: answers ping' : 'down since ' + fmtDate(L.since)}"></span>`;
   }
   if (a.status === 'pending') return html`<span class="dot pend" title="pending approval"></span>`;
-  if (a.status === 'report_only') return html`<span class="dot pause" title="report only${a.online ? '' : ' · offline'}"></span>`;
+  if (a.status === 'report_only') return html`<span class="dot pause" title="${a.report_locked ? 'report locked' : 'report only'}${a.online ? '' : ' · offline'}"></span>`;
   return html`<span class="dot ${a.online ? 'on' : 'off'}" title="${a.online ? 'online' : 'offline since ' + fmtDate(a.last_seen)}"></span>`;
 }
 function osLabel(f) { return f.os_name || [f.os_id, f.os_version].filter(Boolean).join(' ') || 'unknown OS'; }
@@ -978,10 +978,14 @@ function verPill(a) {
   const tip = a.core_latest ? (latest ? 'latest agent version' : `latest is ${a.core_latest}`) : 'no agent versions on the master yet';
   return html`<span class="verpill ${latest ? 'ok' : 'old'}" title="${tip}">agent ${a.core_version}</span>${a.desired_core ? html`<span class="verpill busy" title="change requested"><span class="spin" style="width:9px;height:9px"></span> → ${a.desired_core}</span>` : ''}`;
 }
+// The report-only badge; "report locked" when the device itself locked it.
+const roBadge = (a) => (a.report_locked
+  ? html`<span class="badge info" title="Report only, locked on the device itself: the master cannot allow changes">${icon('lock')} report locked</span>`
+  : html`<span class="badge info" title="Only reports: no checks, installs or reboots">${icon('pause')} report only</span>`);
 function updBadges(a) {
   const u = a.updates;
   const out = [];
-  if (a.status === 'report_only') out.push(html`<span class="badge info" title="Only reports: no checks, installs or reboots">${icon('pause')} report only</span>`);
+  if (a.status === 'report_only') out.push(roBadge(a));
   if (u?.security) out.push(html`<span class="badge sec">${u.security} security</span>`);
   const cve = cveBadge(a);
   if (cve) out.push(cve);
@@ -1279,7 +1283,7 @@ function Dashboard() {
     else if (a.maint) accent = 'a-maint';
     else if (a.below_min) accent = 'a-upd';
     else if (a.unreach) accent = 'a-unr';
-    const ro = a.status === 'report_only' ? html`<span class="badge info" title="Only reports: no checks, installs or reboots">${icon('pause')} report only</span>` : '';
+    const ro = a.status === 'report_only' ? roBadge(a) : '';
     const selectable = a.status === 'active' && !a.below_min && canChange();
     let mid;
     if (a.maint) {
@@ -1549,7 +1553,7 @@ function DeviceList([, cmd]) {
   const byText = (x, y) => String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' });
   const statusText = (a) => (a.upstream ? { ok: 'online', partial: 'partly online', down: 'offline' }[a.upstream.state] || 'waiting'
     : isVirtual(a) ? (a.unreach ? 'unreachable' : '') : a.maint ? 'maintenance' : a.unreach ? 'unreachable' : isLocal(a) ? (probeOut(a) ? 'unknown' : !a.local.checked ? 'waiting' : a.local.up ? (a.local.svc_down ? `${a.local.svc_down} service${a.local.svc_down === 1 ? '' : 's'} down` : 'online') : 'down')
-    : a.status === 'pending' ? 'pending' : a.below_min ? 'update required' : !a.online ? 'offline' : agentChecksDown(a) ? checksDownShort(agentChecksDown(a)) : a.status === 'report_only' ? 'report only' : 'online');
+    : a.status === 'pending' ? 'pending' : a.below_min ? 'update required' : !a.online ? 'offline' : agentChecksDown(a) ? checksDownShort(agentChecksDown(a)) : a.status === 'report_only' ? (a.report_locked ? 'report locked' : 'report only') : 'online');
   const lastTs = (a) => (a.upstream ? upLast(a.upstream) : isLocal(a) ? a.local.last_check || 0 : a.online ? a.updates?.checked_at || 0 : a.last_seen || 0);
   const COLS = [
     ['status', '●', (a) => statusText(a), 'dotcol'],
@@ -1780,7 +1784,7 @@ function MapPage() {
     if (!a.online) return ['bad', `offline since ${fmtDate(a.last_seen)}`, true];
     const x = agentChecksDown(a);
     if (x) return ['bad', `online · ${checksDownText(x)}${checksFailText(x) ? ` · ${checksFailText(x)}` : ''}`];
-    return ['ok', a.status === 'report_only' ? 'online (report only)' : 'online'];
+    return ['ok', a.status === 'report_only' ? (a.report_locked ? 'online (report locked)' : 'online (report only)') : 'online'];
   }
   // The remote probe that checks a device (agentless, or an agent device's services), or null.
   const checker = (a) => (a ? (isLocal(a) ? a.local.probe : a.checks?.probe) || null : null);
@@ -2220,7 +2224,7 @@ function AgentPage([id, tab]) {
       ${crumbs(a.name)}
       <div class="page-head syshead">
         <div class="headinfo"><div class="row">${agentDot(a)}<h1>${a.name}</h1>
-          ${a.status === 'report_only' ? html`<span class="badge info">${icon('pause')} report only</span>` : ''}${a.status === 'pending' ? html`<span class="badge upd">pending approval</span>` : ''}
+          ${a.status === 'report_only' ? roBadge(a) : ''}${a.status === 'pending' ? html`<span class="badge upd">pending approval</span>` : ''}
           <span class="tag">${icon('folder')} ${g ? g.name : 'Ungrouped'}</span>${verPill(a)}</div>
           <div class="sub" title="${a.below_min ? '' : `${osLabel(f)} · ${f.kernel || ''} · ${f.arch} · ${f.virt}`}">${a.below_min ? html`agent ${a.core_version} · upgrade only · ${a.online ? 'online' : raw('offline, last seen ' + r(when(a.last_seen)))}` : html`${osLabel(f)} · ${f.kernel || ''} · ${f.arch} · ${f.virt} · <span title="${lastReboot(a)}">${a.online ? 'online, up ' + dur(f.uptime_sec) : raw('offline, last seen ' + r(when(a.last_seen)))}</span>`}</div>
           ${a.status !== 'pending' ? viaLine(a) : ''}
@@ -2239,7 +2243,8 @@ function AgentPage([id, tab]) {
       ${a.below_min ? html`<div class="notice row"><span><b>Agent update required.</b> Agent ${a.core_version} is older than the lowest allowed version ${a.min_agent}:
         the master stores and shows none of this device's data and runs nothing on it until the agent is updated.</span><span class="spacer"></span>
         ${ifChange(html`<button class="btn primary sm" data-act="agent-update" ${a.online ? '' : 'disabled'}>${icon('up')} Update agent to ${a.core_latest}</button>`)}</div>` : ''}
-      ${a.status === 'report_only' && !a.below_min ? html`<div class="notice blue"><b>Report only:</b> this device only reports.
+      ${a.status === 'report_only' && !a.below_min && a.report_locked ? html`<div class="notice blue">${icon('lock')} <b>Report locked:</b> this device only reports. Report only is locked on the device itself (<code>report_only_locked</code> in its agent.json); change it there.</div>` : ''}
+      ${a.status === 'report_only' && !a.below_min && !a.report_locked ? html`<div class="notice blue"><b>Report only:</b> this device only reports.
         <span class="small">${a.agent_report_only ? html`${icon('check')} Confirmed by the agent.`
           : html`Waiting for the agent to confirm${a.online ? '…' : ' (the device is offline)'}.`}</span></div>` : ''}
       ${a.status === 'active' && a.agent_report_only ? html`<div class="notice blue small">Changes allowed — waiting for the agent to confirm${a.online ? '…' : ' (the device is offline)'}.</div>` : ''}
@@ -2253,7 +2258,7 @@ function AgentPage([id, tab]) {
     if (a.status === 'pending') return [['reject', 'trash', 'Reject', { danger: true }]];
     const items = [['agent-edit', 'edit', 'Edit', { title: 'Name, Connected via and group' }]];
     if (!a.below_min && a.status === 'active') items.push(['report-only', 'pause', 'Report only', { title: 'Only report: no update checks, installs or reboots' }]);
-    if (!a.below_min && a.status === 'report_only') items.push(['allow-changes', 'play', 'Allow changes']);
+    if (!a.below_min && a.status === 'report_only') items.push(['allow-changes', 'play', 'Allow changes', a.report_locked ? { off: true, title: 'Report only is locked on the device itself; the lock can only be removed there' } : {}]);
     if (!a.maint && !a.is_master) items.push(['maint-start', 'pause', 'Maintenance', { title: 'Pause all checks for a while; no failures are reported' }]);
     items.push(['remove', 'trash', 'Remove…', { danger: true }]);
     return items;
@@ -4140,7 +4145,7 @@ function AppList() {
     openModal(html`<h3>${app} ${v.version}</h3><div class="muted small mono">${v.full} · ${v.systems.length} device${v.systems.length === 1 ? '' : 's'}</div>
       <div class="tbl-wrap" style="margin-top:12px;max-height:60vh"><table class="tbl"><thead><tr><th>Device</th><th>OS</th><th>Update</th><th>Security</th></tr></thead>
       <tbody>${v.systems.map((s) => html`<tr class="click" data-act="go" data-id="${s.id}" title="Open ${s.name}">
-        <td class="nowrap"><span class="dot ${s.online ? 'on' : 'off'}"></span> <b>${s.name}</b>${s.online ? '' : html` <span class="small c-red">offline</span>`}${s.status === 'report_only' ? html` <span class="badge info xs">report only</span>` : ''}</td>
+        <td class="nowrap"><span class="dot ${s.online ? 'on' : 'off'}"></span> <b>${s.name}</b>${s.online ? '' : html` <span class="small c-red">offline</span>`}${s.status === 'report_only' ? html` <span class="badge info xs">${s.report_locked ? 'report locked' : 'report only'}</span>` : ''}</td>
         <td class="small muted">${s.os}</td>
         <td class="mono small">${s.update ? html`<span class="badge upd xs">${s.update}</span>` : html`<span class="dim">—</span>`}</td>
         <td class="nowrap">${vulnBadges(s.vulns, s.vuln_status)}</td></tr>`)}</tbody></table></div>
@@ -4643,7 +4648,7 @@ function settingsHead(sub, title, desc) {
 // Settings → Upstream: the internet connection as a virtual device, pinged
 // by the master every minute.
 // ---- Network: the master's sweep of private subnets (netscan.go) ----
-const NET_IV = { 15: '15 minutes', 30: '30 minutes', 60: '1 hour', 120: '2 hours', 360: '6 hours', 720: '12 hours', 1440: '24 hours' };
+const NET_IV = { 5: '5 minutes', 15: '15 minutes', 30: '30 minutes', 60: '1 hour', 120: '2 hours', 180: '3 hours', 360: '6 hours', 540: '9 hours', 720: '12 hours', 1440: '24 hours' };
 const keepText = (h) => (h < 24 ? `${h} hour${h === 1 ? '' : 's'}` : h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h / 24} day${h === 24 ? '' : 's'}`);
 const ipNum = (s) => s.split('.').reduce((n, x) => n * 256 + +x, 0);
 const numIP = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');

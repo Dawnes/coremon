@@ -52,6 +52,7 @@ type agentView struct {
 	DesiredCore  string                     `json:"desired_core"`
 	IsMaster     bool                       `json:"is_master"`
 	AgentReport  bool                       `json:"agent_report_only"`
+	ReportLock   bool                       `json:"report_locked,omitempty"` // report only, locked on the device itself
 	OSSupport    *osSupport                 `json:"os_support,omitempty"`
 	IgnoredUnits []string                   `json:"ignored_units,omitempty"` // failed services ignored by an admin
 	BelowMin     bool                       `json:"below_min"`
@@ -101,6 +102,7 @@ func (s *Server) view(a *Agent, full bool) agentView {
 	v.CoreLatest = s.repo.coreLatest()
 	v.CoreIsLatest = v.CoreLatest != "" && a.CoreVersion == v.CoreLatest
 	v.AgentReport = a.ReportOnly
+	v.ReportLock = a.ReportLock
 	v.OSSupport = s.supportFor(a.Facts.OSID, a.Facts.OSVersion, time.Now())
 	v.IgnoredUnits = a.IgnoredUnits
 	for _, f := range a.Features {
@@ -351,6 +353,10 @@ func (s *Server) handleAgentUpdate(w http.ResponseWriter, r *http.Request) {
 			j = s.syncMode(a, actor(r))
 			s.audit.writeJob(actor(r), clientIP(r), "agent.report_only", a, fmt.Sprintf("%d queued job(s) cancelled", n), j)
 		case !*req.ReportOnly && a.Status != StatusActive:
+			if a.ReportLock {
+				http.Error(w, "report only is locked on the device itself (report_only_locked in its agent.json); remove the lock there first", http.StatusConflict)
+				return
+			}
 			a.Status = StatusActive
 			j = s.syncMode(a, actor(r))
 			s.audit.writeJob(actor(r), clientIP(r), "agent.allow_changes", a, "", j)
@@ -392,6 +398,9 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.Status = StatusActive
+	if a.ReportLock {
+		a.Status = StatusReportOnly
+	}
 	s.osSupportCheck(a, time.Now())
 	s.st.markDirty()
 	s.wake(a.ID)

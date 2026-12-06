@@ -21,6 +21,9 @@ type Config struct {
 
 	MasterKeys [2]string `json:"master_keys"`
 	Token      string    `json:"token,omitempty"`
+	// ReportOnlyLocked keeps the device in report-only mode; only a change
+	// of this file (and a restart) lifts it, never the master.
+	ReportOnlyLocked bool `json:"report_only_locked"`
 }
 
 func validKeys(p [2]string) error {
@@ -69,6 +72,17 @@ func saveJSON(path string, v any, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// saveConfig writes the agent's own changes to agent.json, keeping the
+// report_only_locked value that is in the file now: it may have been
+// changed by hand since the agent started.
+func saveConfig(path string, c Config) error {
+	var disk Config
+	if loadJSON(path, &disk) == nil {
+		c.ReportOnlyLocked = disk.ReportOnlyLocked
+	}
+	return saveJSON(path, c, 0o600)
 }
 
 func (c *Config) validate() error {

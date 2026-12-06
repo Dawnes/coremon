@@ -46,6 +46,13 @@ func TestNetSubnetRules(t *testing.T) {
 	if s.KeepHours != 12 {
 		t.Errorf("keep raised to the interval: %d", s.KeepHours)
 	}
+	for _, iv := range []int{5, 180, 540} {
+		s := NetScanSettings{IntervalMin: iv, KeepHours: 1}
+		s.normalize()
+		if s.IntervalMin != iv || s.KeepHours != netMinKeep(iv) {
+			t.Errorf("interval %d: got %d, keep %d", iv, s.IntervalMin, s.KeepHours)
+		}
+	}
 }
 
 func TestNetScan(t *testing.T) {

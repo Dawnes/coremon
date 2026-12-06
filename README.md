@@ -241,6 +241,34 @@ with its regular contact. The defaults follow common monitoring practice: disk
 more than 90% used for 3 readings, memory more than 90% for 5, and load more than
 1.5 per core for 5. While the agent is offline they show as unknown.
 
+### Report only, locked on the device
+
+An admin can set a device to **report only** with **More → Report only**: it
+keeps reporting, but runs no update checks, installs, reboots or remote
+commands until an admin allows changes again. To make sure the master can
+never switch that off, lock it on the device itself (agent 0.3.27 or later),
+as root, in either of two ways:
+
+* With the agent's command, which also restarts the agent:
+
+  ```sh
+  coremon-agent report-lock on      # lock
+  coremon-agent report-lock off     # remove the lock
+  coremon-agent report-lock status  # show the setting
+  ```
+
+* By hand: set `"report_only_locked": true` in `/etc/coremon/agent.json`
+  (`false` is the default), then restart the agent with
+  `systemctl restart coremon-agent` (OpenRC: `rc-service coremon-agent restart`).
+  The setting is read when the agent starts.
+
+A locked device tells the master so with every contact: the master sets it to
+report only, shows **report locked** on its card, in the Device List and on its
+page, and offers no **Allow changes**. Agent updates and removal from the master
+still work, as for any report-only device, and a reinstall keeps the lock. After
+the lock is removed, the device stays report only until an admin chooses
+**More → Allow changes**.
+
 ## Updating
 
 **Settings → Updates** shows the available versions. Updating the master runs

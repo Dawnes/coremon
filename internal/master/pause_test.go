@@ -12,6 +12,59 @@ import (
 	"coremon/internal/proto"
 )
 
+func TestReportLock(t *testing.T) {
+	pub, _ := keys(t)
+	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.2.8")
+	srv := httptest.NewTLSServer(s.routes())
+	defer srv.Close()
+	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
+	c := newUIClient(t, srv.URL)
+	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
+
+	now := time.Now().Unix()
+	s.st.mu.Lock()
+	a := &Agent{ID: "a_1", Name: "web-01", Status: StatusActive, Protocol: 3, LastSeen: now}
+	p := &Agent{ID: "a_2", Name: "new-01", Status: StatusPending, Protocol: 3, LastSeen: now}
+	s.st.st.Agents[a.ID], s.st.st.Agents[p.ID] = a, p
+	s.st.st.Jobs = []*Job{{ID: "j_q1", AgentID: "a_1", Type: proto.CmdAction, Status: JobQueued, Created: now}}
+	s.lockIntake(a, true)
+	s.lockIntake(p, true)
+	status, job := a.Status, s.st.st.Jobs[0].Status
+	s.st.mu.Unlock()
+	if status != StatusReportOnly || job != JobCancelled {
+		t.Fatalf("lock: status %q, job %q", status, job)
+	}
+	if code, body := c.do("GET", "/api/ui/agents/a_1", ""); code != 200 || !strings.Contains(body, `"report_locked":true`) {
+		t.Fatalf("view: %d %s", code, body)
+	}
+	if code, _ := c.do("POST", "/api/ui/agents/a_1", `{"report_only":false}`); code != 409 {
+		t.Fatalf("allow changes while locked: %d", code)
+	}
+	if code, body := c.do("POST", "/api/ui/agents/a_2/approve", `{"name":"new-01"}`); code != 200 || !strings.Contains(body, `"status":"report_only"`) {
+		t.Fatalf("approve locked: %d %s", code, body)
+	}
+
+	// The lock removed on the device: still report only until an admin allows changes.
+	s.st.mu.Lock()
+	s.lockIntake(a, false)
+	status = a.Status
+	s.st.mu.Unlock()
+	if status != StatusReportOnly {
+		t.Fatalf("unlock changed the status: %q", status)
+	}
+	if code, _ := c.do("POST", "/api/ui/agents/a_1", `{"report_only":false}`); code != 200 {
+		t.Fatalf("allow changes after unlock: %d", code)
+	}
+	e := s.audit.list("a_1", "", 10)
+	acts := []string{}
+	for _, x := range e {
+		acts = append(acts, x.Action)
+	}
+	if strings.Join(acts, ",") != "agent.allow_changes,agent.report_unlocked,agent.report_locked" {
+		t.Errorf("audit: %v", acts)
+	}
+}
+
 func TestReportOnly(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.2.8")

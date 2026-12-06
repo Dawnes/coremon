@@ -47,6 +47,7 @@ type Agent struct {
 	exitReq   chan int
 	agentKey  ed25519.PrivateKey
 	mode      Mode
+	locked    bool // report_only_locked from agent.json, read at start
 	pr        *prober
 	met       *meter
 	gs        *guestWatch
@@ -65,9 +66,14 @@ func (a *Agent) reportOnly() bool {
 	return a.mode.ReportOnly
 }
 
+var errReportLocked = errors.New("report-only mode is locked on this device (report_only_locked in agent.json): change it there")
+
 func (a *Agent) setMode(reportOnly bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if !reportOnly && a.locked {
+		return errReportLocked
+	}
 	if a.mode.ReportOnly == reportOnly {
 		return nil
 	}
@@ -106,7 +112,13 @@ func Run(ctx context.Context, opt Options) (int, error) {
 		log.Printf("mode file unreadable (%v): staying in report-only mode until the master decides", err)
 		a.mode = Mode{ReportOnly: true}
 	}
-	if a.mode.ReportOnly {
+	a.locked = a.cfg.ReportOnlyLocked
+	if a.locked {
+		if err := a.setMode(true); err != nil {
+			return 1, fmt.Errorf("report-only lock: %w", err)
+		}
+		log.Printf("starting in report-only mode, locked in %s", opt.ConfigPath)
+	} else if a.mode.ReportOnly {
 		log.Printf("starting in report-only mode")
 	}
 	key, err := loadAgentKey(filepath.Join(opt.StateDir, "agent.key"))
@@ -198,16 +210,17 @@ func (a *Agent) pollLoop(ctx context.Context) {
 		met, metTaken := a.met.take(time.Now())
 		guests := a.gs.take(time.Now())
 		err := a.cl.postJSON(ctx, "/api/agent/poll", proto.PollRequest{
-			Protocol:    proto.ProtocolVersion,
-			CoreVersion: a.opt.Version,
-			Facts:       collectFacts(),
-			Features:    a.infos,
-			Running:     a.runningIDs(),
-			ReportOnly:  a.reportOnly(),
-			Pins:        pinsNow(a.cl),
-			Probe:       &rep,
-			Metrics:     met,
-			Guests:      guests,
+			Protocol:     proto.ProtocolVersion,
+			CoreVersion:  a.opt.Version,
+			Facts:        collectFacts(),
+			Features:     a.infos,
+			Running:      a.runningIDs(),
+			ReportOnly:   a.reportOnly(),
+			ReportLocked: a.locked,
+			Pins:         pinsNow(a.cl),
+			Probe:        &rep,
+			Metrics:      met,
+			Guests:       guests,
 		}, &resp, timeout)
 		if err != nil {
 			a.pr.putBack(taken)

@@ -39,6 +39,7 @@ type agentRun struct {
 	CoreVersion string                     `json:"core_version,omitempty"`
 	Protocol    int                        `json:"protocol,omitempty"`
 	ReportOnly  bool                       `json:"report_only,omitempty"`
+	ReportLock  bool                       `json:"report_locked,omitempty"`
 	Pins        [2]string                  `json:"pins"`
 	PinsAt      int64                      `json:"pins_at,omitempty"`
 	Facts       proto.Facts                `json:"facts"`
@@ -65,7 +66,7 @@ type jobsData struct {
 // run: the agent's reported data. core leaves out what changes without
 // news: the last-seen times and when the health was collected.
 func (a *Agent) run(core bool) *agentRun {
-	r := &agentRun{LastSeen: a.LastSeen, BootAt: a.BootAt, CoreVersion: a.CoreVersion, Protocol: a.Protocol, ReportOnly: a.ReportOnly,
+	r := &agentRun{LastSeen: a.LastSeen, BootAt: a.BootAt, CoreVersion: a.CoreVersion, Protocol: a.Protocol, ReportOnly: a.ReportOnly, ReportLock: a.ReportLock,
 		Pins: a.Pins, PinsAt: a.PinsAt, Facts: a.Facts, Features: a.Features, DesiredCore: a.DesiredCore, Removing: a.Removing,
 		State: a.State, StateAt: a.StateAt, ProbeCap: a.ProbeCap, ProbeVer: a.ProbeVer, ProbeAt: a.ProbeAt, Guests: a.Guests}
 	r.Facts.UptimeSec = 0 // BootAt instead
@@ -83,7 +84,7 @@ func (a *Agent) run(core bool) *agentRun {
 func (a *Agent) setRun(r *agentRun) {
 	a.LastSeen, a.BootAt, a.CoreVersion, a.Protocol, a.ReportOnly = r.LastSeen, r.BootAt, r.CoreVersion, r.Protocol, r.ReportOnly
 	a.Pins, a.PinsAt, a.Facts, a.Features, a.DesiredCore, a.Removing = r.Pins, r.PinsAt, r.Facts, r.Features, r.DesiredCore, r.Removing
-	a.State, a.StateAt = r.State, r.StateAt
+	a.State, a.StateAt, a.ReportLock = r.State, r.StateAt, r.ReportLock
 	a.ProbeCap, a.ProbeVer, a.ProbeAt = r.ProbeCap, r.ProbeVer, r.ProbeAt
 	a.Guests = r.Guests
 	if a.LastSeen > 0 && a.BootAt > 0 && a.LastSeen >= a.BootAt {

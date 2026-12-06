@@ -71,11 +71,17 @@ if [ "$ENROLLED" = 1 ]; then
   echo "coremon: already enrolled - updating the agent, master address and master keys (registration kept)"
 fi
 umask 077
+# A report-only lock set on this device survives a reinstall.
+LOCKED=false
+if grep -Eq '"report_only_locked"[[:space:]]*:[[:space:]]*true' /etc/coremon/agent.json 2>/dev/null; then
+  LOCKED=true
+fi
 cat > /etc/coremon/agent.json <<EOF
 {
   "master_url": "$MASTER",
   "master_keys": ["$KEY1", "$KEY2"],
-  "token": "$TOKEN"
+  "token": "$TOKEN",
+  "report_only_locked": $LOCKED
 }
 EOF
 
