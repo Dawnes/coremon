@@ -68,7 +68,7 @@ var consoleForbiddenPairs = []struct {
 }
 
 // Stopping, disabling or killing the agent itself.
-var consoleAgentVerbs = []string{"stop", "disable", "kill", "mask", "restart", "try-restart", "reload-or-restart", "pkill", "killall"}
+var consoleAgentVerbs = []string{"stop", "disable", "kill", "mask", "restart", "reload", "try-restart", "reload-or-restart", "pkill", "killall"}
 
 // The only systemctl, service and rc-service actions allowed on the agent's
 // own service: looking at it.

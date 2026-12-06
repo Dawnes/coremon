@@ -19,6 +19,7 @@ func TestConsoleDenied(t *testing.T) {
 		"zpool destroy tank", "mdadm --create /dev/md0 -l1 -n2 /dev/sda /dev/sdb", "cryptsetup luksFormat /dev/sdb",
 		"systemctl stop coremon-agent", "systemctl disable coremon-agent.service", "pkill coremon-agent", "kill $(pidof coremon-agent)",
 		"rc-service coremon-agent stop", "systemctl restart coremon-agent",
+		"coremon-agent reload", "coremon-agent restart", "coremon-agent stop", "/usr/local/bin/coremon-agent stop",
 		"coremon-agent report-lock off", "/usr/local/bin/coremon-agent report-lock on", "report-lock off", "coremon-agent console-exec / sh",
 		"systemctl edit coremon-agent", "systemctl revert ssh", "systemctl link /tmp/x.service", "systemctl set-environment LD_PRELOAD=/tmp/x.so",
 		"systemctl set-property coremon-agent CPUQuota=1%", "systemctl enable coremon-agent", "service coremon-agent start",

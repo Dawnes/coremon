@@ -248,6 +248,22 @@ with its regular contact. The defaults follow common monitoring practice: disk
 more than 90% used for 3 readings, memory more than 90% for 5, and load more than
 1.5 per core for 5. While the agent is offline they show as unknown.
 
+### The agent on the device
+
+On the device itself (as root, except `status`, `version` and `-h`):
+
+```sh
+coremon-agent -h                # all commands and options
+coremon-agent status            # running?, version, master, agent ID, report only / lock
+coremon-agent restart           # restart and read the config again ("reload" does the same)
+coremon-agent stop              # stop it; it starts again at the next boot
+coremon-agent version
+```
+
+Restart and stop go through the service (systemd or OpenRC); stop leaves
+autostart as it is. Only one agent runs at a time: starting a second one stops
+with "coremon-agent is already running".
+
 ### Report only, locked on the device
 
 An admin can set a device to **report only** with **More → Report only**: it

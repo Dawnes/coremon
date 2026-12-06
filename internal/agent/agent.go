@@ -91,6 +91,9 @@ func (a *Agent) setMode(reportOnly bool) error {
 }
 
 func Run(ctx context.Context, opt Options) (int, error) {
+	if err := takeRunLock(); err != nil {
+		return 1, err
+	}
 	a := &Agent{opt: opt, running: map[string]bool{}, exitReq: make(chan int, 1),
 		feats: map[string]feature.Feature{}, locks: map[string]*sync.Mutex{}, heartbeat: 60, pr: newProber(), met: newMeter(), gs: newGuestWatch()}
 	for _, f := range features() {
