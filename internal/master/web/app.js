@@ -2243,7 +2243,7 @@ function AgentPage([id, tab]) {
       ${a.below_min ? html`<div class="notice row"><span><b>Agent update required.</b> Agent ${a.core_version} is older than the lowest allowed version ${a.min_agent}:
         the master stores and shows none of this device's data and runs nothing on it until the agent is updated.</span><span class="spacer"></span>
         ${ifChange(html`<button class="btn primary sm" data-act="agent-update" ${a.online ? '' : 'disabled'}>${icon('up')} Update agent to ${a.core_latest}</button>`)}</div>` : ''}
-      ${a.status === 'report_only' && !a.below_min && a.report_locked ? html`<div class="notice blue">${icon('lock')} <b>Report locked:</b> this device only reports. Report only is locked on the device itself (<code>report_only_locked</code> in its agent.json); change it there.</div>` : ''}
+      ${a.status === 'report_only' && !a.below_min && a.report_locked ? html`<div class="notice blue">${icon('lock')} <b>Report locked:</b> this device only reports. Status is locked on the device itself and can not be changed remote.</div>` : ''}
       ${a.status === 'report_only' && !a.below_min && !a.report_locked ? html`<div class="notice blue"><b>Report only:</b> this device only reports.
         <span class="small">${a.agent_report_only ? html`${icon('check')} Confirmed by the agent.`
           : html`Waiting for the agent to confirm${a.online ? '…' : ' (the device is offline)'}.`}</span></div>` : ''}

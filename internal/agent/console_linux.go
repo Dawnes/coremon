@@ -33,6 +33,22 @@ var consoleOffLimits = []string{
 	"/var/backups/passwd.bak", "/var/backups/shadow.bak", "/var/backups/gshadow.bak",
 }
 
+// Coremon's own files (config with the report-only lock, mode, agent key):
+// hidden from every console line, so the console cannot change how the
+// agent behaves.
+var consoleHiddenDirs = []string{"/etc/coremon", "/var/lib/coremon"}
+
+// Read-only for a console line (only in its own view of the files): the
+// agent program, and where services and scheduled jobs are defined, so
+// that nothing can be planted that runs later outside the console. A "*"
+// is a file name pattern. Missing ones are skipped.
+var consoleReadOnly = []string{
+	"/usr/local/bin/coremon-agent",
+	"/etc/systemd", "/run/systemd", "/lib/systemd", "/usr/lib/systemd", "/usr/local/lib/systemd",
+	"/etc/init.d", "/etc/conf.d", "/etc/runlevels", "/etc/local.d",
+	"/etc/cron*", "/etc/anacrontab", "/etc/periodic", "/var/spool/cron", "/var/spool/at", "/var/spool/anacron",
+}
+
 // The capabilities a console line runs without, so that it cannot undo
 // the hiding (mount), look past it (another process's view of the files,
 // raw disks, kernel memory) or load kernel code.
@@ -160,7 +176,82 @@ func consoleHide() error {
 			return fmt.Errorf("hiding %s: %w", f, err)
 		}
 	}
+	for _, d := range consoleHiddenDirs {
+		if st, err := os.Stat(d); err != nil || !st.IsDir() {
+			continue
+		}
+		if err := consoleCover(d, true); err != nil {
+			return fmt.Errorf("hiding %s: %w", d, err)
+		}
+	}
+	return consoleMakeReadOnly()
+}
+
+// consoleCover hides a directory behind an empty read-only one, or a file
+// behind /dev/null.
+func consoleCover(p string, dir bool) error {
+	if dir {
+		return syscall.Mount("tmpfs", p, "tmpfs", syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "size=4k,mode=0500")
+	}
+	return syscall.Mount("/dev/null", p, "", syscall.MS_BIND, "")
+}
+
+// consoleMakeReadOnly makes the consoleReadOnly paths (and the running
+// agent program) read-only in this mount namespace. Where that is refused
+// (some containers) the path is hidden instead: never left writable.
+func consoleMakeReadOnly() error {
+	paths := []string{}
+	if exe, err := os.Executable(); err == nil {
+		paths = append(paths, exe)
+	}
+	for _, p := range consoleReadOnly {
+		if strings.Contains(p, "*") {
+			m, _ := filepath.Glob(p)
+			paths = append(paths, m...)
+		} else {
+			paths = append(paths, p)
+		}
+	}
+	done := map[string]bool{}
+	for _, p := range paths {
+		real, err := filepath.EvalSymlinks(p)
+		if err != nil || done[real] {
+			continue // missing, or the same place as one already done (/lib → /usr/lib)
+		}
+		done[real] = true
+		st, err := os.Stat(real)
+		if err != nil {
+			continue
+		}
+		if consoleBindReadOnly(real) == nil {
+			continue
+		}
+		if err := consoleCover(real, st.IsDir()); err != nil {
+			return fmt.Errorf("protecting %s: %w", real, err)
+		}
+	}
 	return nil
+}
+
+// consoleBindReadOnly mounts p over itself and makes that mount read-only.
+// The remount keeps the flags the place already has: in a container they
+// are locked and a remount without them is refused.
+func consoleBindReadOnly(p string) error {
+	if err := syscall.Mount(p, p, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
+		return err
+	}
+	var sf syscall.Statfs_t
+	if err := syscall.Statfs(p, &sf); err != nil {
+		return err
+	}
+	flags := uintptr(syscall.MS_BIND | syscall.MS_REMOUNT | syscall.MS_RDONLY)
+	for st, ms := range map[int64]uintptr{2: syscall.MS_NOSUID, 4: syscall.MS_NODEV, 8: syscall.MS_NOEXEC,
+		1024: syscall.MS_NOATIME, 2048: syscall.MS_NODIRATIME, 4096: syscall.MS_RELATIME} {
+		if int64(sf.Flags)&st != 0 {
+			flags |= ms
+		}
+	}
+	return syscall.Mount("", p, "", flags, "")
 }
 
 // consoleLimitCaps takes consoleDropCaps out of every capability set the

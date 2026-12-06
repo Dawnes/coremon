@@ -164,8 +164,15 @@ as **agentless** devices: the master itself pings them and checks their services
   never runs: formatting, partitioning and wiping disks, creating, changing or
   removing filesystems and volumes, switching the device off and stopping the
   agent. The account and sudo files (/etc/passwd, /etc/shadow, /etc/sudoers and
-  the like) are hidden from every command, also an administrator's; on systemd
-  devices commands also run without access to disks. Read-only users may be
+  the like) are hidden from every command, also an administrator's, and so are
+  Coremon's own files (/etc/coremon, /var/lib/coremon). The agent program and
+  where services and scheduled jobs are defined (systemd and OpenRC service
+  folders, cron) are read-only for commands, so nothing can be set up that runs
+  later outside the console; commands that would reach systemd another way
+  (busctl, dbus-send, systemctl edit/link/set-environment, at) are refused, as
+  is anything beyond looking at the agent's own service. All of this applies
+  only to the commands: the device itself is not changed. On systemd devices
+  commands also run without access to disks. Read-only users may be
   allowed cd, ls, pwd, uname, uptime and ps. Devices in report-only mode refuse
   remote commands. Opening a console is written to the audit log.
 * **Updates**: update the master and the agents from the website.

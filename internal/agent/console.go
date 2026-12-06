@@ -6,8 +6,10 @@ package agent
 //     forbidden commands below;
 //   - read-only: only cd, ls, pwd, uname, uptime and ps, started directly
 //     (no shell, plain words only).
-// In both modes the account and sudo files (consoleOffLimits) are hidden
-// from the line, and lines naming them are refused. Every line stops after
+// In both modes the account and sudo files (consoleOffLimits) and
+// Coremon's own files are hidden from the line, lines naming the first are
+// refused, and service, cron and agent program files are read-only, all
+// in the line's own view of the files only. Every line stops after
 // proto.ConsoleLimitSec seconds, gets no input and no terminal, and sends at
 // most proto.ConsoleMaxOutput bytes of output. cd and pwd are answered here:
 // the master keeps the current directory of the session.
@@ -42,6 +44,11 @@ var consoleForbidden = []string{
 	"reboot", "shutdown", "poweroff", "halt",
 	"systemd-run", "nsenter",
 	"visudo", "vipw", "vigr", // the off-limits files (consoleOffLimitWords)
+	// Talking to systemd past systemctl (it would start work outside the
+	// console), and scheduling a command for later.
+	"busctl", "dbus-send", "gdbus", "machinectl", "at", "batch",
+	// The agent's own commands (its files are hidden from the console too).
+	"report-lock", "console-exec",
 }
 
 // Forbidden when both words appear in the line: the first word, and any
@@ -51,6 +58,9 @@ var consoleForbiddenPairs = []struct {
 	args []string
 }{
 	{"systemctl", []string{"reboot", "poweroff", "halt", "kexec", "soft-reboot"}},
+	// systemd writes these itself, outside the console's view of the files,
+	// or passes them to every service it starts.
+	{"systemctl", []string{"edit", "revert", "link", "set-environment", "unset-environment", "import-environment"}},
 	{"zpool", []string{"create", "destroy", "labelclear"}},
 	{"mdadm", []string{"--create", "-c", "--zero-superblock"}},
 	{"cryptsetup", []string{"luksformat", "erase", "lukserase"}},
@@ -59,6 +69,30 @@ var consoleForbiddenPairs = []struct {
 
 // Stopping, disabling or killing the agent itself.
 var consoleAgentVerbs = []string{"stop", "disable", "kill", "mask", "restart", "try-restart", "reload-or-restart", "pkill", "killall"}
+
+// The only systemctl, service and rc-service actions allowed on the agent's
+// own service: looking at it.
+var consoleAgentLook = map[string]bool{"status": true, "show": true, "is-active": true, "is-enabled": true, "is-failed": true}
+
+// consoleAgentLine: the line does more than look at the agent's service.
+func consoleAgentLine(words, base []string) bool {
+	for i, b := range base {
+		if b == "systemctl" || b == "service" || b == "rc-service" || b == "rc-update" {
+			mentions, verb := false, ""
+			for _, w := range words[i+1:] {
+				if strings.Contains(w, "coremon") {
+					mentions = true
+				} else if verb == "" && !strings.HasPrefix(w, "-") {
+					verb = w
+				}
+			}
+			if mentions && !consoleAgentLook[verb] {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // Never read or changed from the console: a line with a word containing
 // one of these is refused, and the files themselves are hidden from every
@@ -115,6 +149,9 @@ func consoleDenied(line string) bool {
 				}
 			}
 		}
+	}
+	if consoleAgentLine(words, base) {
+		return true
 	}
 	for _, w := range words {
 		if strings.Contains(w, "coremon") {
