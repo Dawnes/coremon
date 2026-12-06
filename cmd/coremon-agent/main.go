@@ -54,7 +54,7 @@ func main() {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	code, err := agent.Run(ctx, agent.Options{ConfigPath: *cfg, StateDir: *state, Version: version})
+	code, err := agent.Run(ctx, agent.Options{ConfigPath: *cfg, StateDir: *state, Version: version, RunLock: true})
 	if err != nil {
 		var running *agent.AlreadyRunning
 		if errors.As(err, &running) {

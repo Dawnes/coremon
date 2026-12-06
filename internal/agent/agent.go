@@ -30,6 +30,7 @@ type Options struct {
 	ConfigPath string
 	StateDir   string
 	Version    string
+	RunLock    bool // take the one-agent-at-a-time lock (the real program; not tests)
 }
 
 type Agent struct {
@@ -91,8 +92,10 @@ func (a *Agent) setMode(reportOnly bool) error {
 }
 
 func Run(ctx context.Context, opt Options) (int, error) {
-	if err := takeRunLock(); err != nil {
-		return 1, err
+	if opt.RunLock {
+		if err := takeRunLock(); err != nil {
+			return 1, err
+		}
 	}
 	a := &Agent{opt: opt, running: map[string]bool{}, exitReq: make(chan int, 1),
 		feats: map[string]feature.Feature{}, locks: map[string]*sync.Mutex{}, heartbeat: 60, pr: newProber(), met: newMeter(), gs: newGuestWatch()}
