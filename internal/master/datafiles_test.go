@@ -134,18 +134,15 @@ func TestDataFiles(t *testing.T) {
 func TestBootTime(t *testing.T) {
 	a := &Agent{}
 	a.Facts.UptimeSec = 1000
-	a.setBoot(10_000)
-	if a.BootAt != 9000 {
-		t.Fatalf("boot %d", a.BootAt)
+	if a.setBoot(10_000) || a.BootAt != 9000 {
+		t.Fatalf("boot %d (the first boot time is no reboot)", a.BootAt)
 	}
 	a.Facts.UptimeSec = 1029
-	a.setBoot(10_030) // a second off
-	if a.BootAt != 9000 {
+	if a.setBoot(10_030) || a.BootAt != 9000 { // a second off
 		t.Errorf("wobble moved the boot time: %d", a.BootAt)
 	}
 	a.Facts.UptimeSec = 20
-	a.setBoot(20_000)
-	if a.BootAt != 19_980 {
+	if !a.setBoot(20_000) || a.BootAt != 19_980 {
 		t.Errorf("reboot not seen: %d", a.BootAt)
 	}
 }
@@ -180,5 +177,30 @@ func TestFirstCheck(t *testing.T) {
 	s.schedulerTick()
 	if n := count(); n != 1 {
 		t.Errorf("checked again without a round: %d jobs", n)
+	}
+
+	// A reboot is checked right away, once; during maintenance it waits.
+	s.st.mu.Lock()
+	a := s.st.st.Agents["a_1"]
+	a.Maint = &Maintenance{Since: now, By: "admin"}
+	s.bootCheck = map[string]bool{"a_1": true}
+	s.st.mu.Unlock()
+	s.schedulerTick()
+	if n := count(); n != 1 {
+		t.Errorf("checked during maintenance: %d jobs", n)
+	}
+	s.st.mu.Lock()
+	a.Maint = nil
+	s.st.mu.Unlock()
+	s.schedulerTick()
+	if n := count(); n != 2 {
+		t.Fatalf("no check after the reboot: %d jobs", n)
+	}
+	for _, j := range s.st.st.Jobs {
+		j.Status = JobSuccess
+	}
+	s.schedulerTick()
+	if n := count(); n != 2 {
+		t.Errorf("checked again after the reboot check: %d jobs", n)
 	}
 }

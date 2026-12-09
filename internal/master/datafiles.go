@@ -94,14 +94,18 @@ func (a *Agent) setRun(r *agentRun) {
 
 // setBoot keeps the boot time unless it really moved (a reboot): the
 // uptime is reported in whole seconds, so now-uptime wobbles a little.
-func (a *Agent) setBoot(now int64) {
+// setBoot records the boot time from the reported uptime; rebooted: it
+// moved on, so the device was restarted since the last contact.
+func (a *Agent) setBoot(now int64) (rebooted bool) {
 	if a.Facts.UptimeSec <= 0 {
-		return
+		return false
 	}
 	b := now - a.Facts.UptimeSec
 	if d := b - a.BootAt; a.BootAt == 0 || d > bootJitter || d < -bootJitter {
+		rebooted = a.BootAt != 0 && d > bootJitter
 		a.BootAt = b
 	}
+	return rebooted
 }
 
 func (s *store) agentsJSON(core bool) ([]byte, error) {

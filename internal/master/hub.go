@@ -254,7 +254,15 @@ func (s *Server) pollCore(ctx context.Context, agentID string, req proto.PollReq
 		a.Facts.OS, a.Facts.Arch = f.OS, f.Arch
 	} else {
 		a.Facts = sanitizeFacts(req.Facts)
-		a.setBoot(now)
+		if a.setBoot(now) {
+			// "Reboot required" and the update list come from the last
+			// check: check again now instead of at the next round.
+			if s.bootCheck == nil {
+				s.bootCheck = map[string]bool{}
+			}
+			s.bootCheck[a.ID] = true
+			go s.schedulerTick()
+		}
 
 		a.Features = sanitizeFeatures(req.Features)
 		if a.Features == nil {
@@ -621,6 +629,12 @@ func (s *Server) schedulerTick() {
 		// No results at all (new agent, or agents.dat lost): check it now
 		// instead of waiting for the next round; once per agent.
 		first := len(a.StateAt) == 0 && !s.firstCheck[a.ID]
+		// Rebooted since its last check: check it now (waits here while the
+		// device is in maintenance or report only).
+		if s.bootCheck[a.ID] {
+			first = true
+			delete(s.bootCheck, a.ID)
+		}
 		for i := range a.Features {
 			f := &a.Features[i]
 			spec := f.Action("check")
