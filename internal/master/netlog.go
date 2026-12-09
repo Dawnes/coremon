@@ -18,6 +18,7 @@ type netEvent struct {
 	Kind  string `json:"kind"`
 	IP    string `json:"ip,omitempty"`
 	Name  string `json:"name,omitempty"`
+	MAC   string `json:"mac,omitempty"` // to show the device's current name later
 	To    string `json:"to,omitempty"`
 	Count int    `json:"count,omitempty"`
 }
@@ -57,9 +58,9 @@ func (e *netEvents) subnetOf(ip string) string {
 	return ""
 }
 
-func (e *netEvents) add(kind, ip, name, to string) {
-	if c := e.subnetOf(ip); c != "" {
-		e.got[c] = append(e.got[c], netEvent{At: e.now, Kind: kind, IP: ip, Name: name, To: to})
+func (e *netEvents) add(kind string, h *netHost, name, to string) {
+	if c := e.subnetOf(h.IP); c != "" {
+		e.got[c] = append(e.got[c], netEvent{At: e.now, Kind: kind, IP: h.IP, Name: name, MAC: h.MAC, To: to})
 	}
 }
 
@@ -105,11 +106,13 @@ func netLabel(h *netHost, own map[string]bool, m netMatch) string {
 	case own[h.IP]:
 		return "Coremon master"
 	case m.byIP[h.IP].Name != "":
-		return m.byIP[h.IP].Name
+		return m.name(m.byIP[h.IP])
 	case h.MAC != "" && m.byMAC[h.MAC].Name != "":
-		return m.byMAC[h.MAC].Name
+		return m.name(m.byMAC[h.MAC])
 	case h.Note != "":
 		return h.Note
+	case h.DNS != "":
+		return h.DNS
 	}
-	return h.DNS
+	return h.Local
 }

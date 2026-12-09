@@ -169,14 +169,19 @@ func u32ToIP(v uint32) net.IP { return net.IPv4(byte(v>>24), byte(v>>16), byte(v
 // ---- the hosts ----
 
 type netHost struct {
-	IP        string `json:"ip"`
-	MAC       string `json:"mac,omitempty"`
-	DNS       string `json:"dns,omitempty"`
-	Note      string `json:"note,omitempty"`
-	FirstSeen int64  `json:"first"`
-	LastSeen  int64  `json:"last"`
-	Up        bool   `json:"up"`
-	Routed    bool   `json:"routed,omitempty"`
+	IP  string `json:"ip"`
+	MAC string `json:"mac,omitempty"`
+	DNS string `json:"dns,omitempty"`
+	// Local: the name the device announces itself (mDNS or NetBIOS), asked
+	// once, only when it has no other name; LocalTried: the MAC it was asked
+	// for ("-" without one), so a new device at this address is asked again.
+	Local      string `json:"local,omitempty"`
+	LocalTried string `json:"local_tried,omitempty"`
+	Note       string `json:"note,omitempty"`
+	FirstSeen  int64  `json:"first"`
+	LastSeen   int64  `json:"last"`
+	Up         bool   `json:"up"`
+	Routed     bool   `json:"routed,omitempty"`
 }
 
 type netScanFile struct {
@@ -222,6 +227,9 @@ func readARP() map[string]string {
 	}
 	return out
 }
+
+// localName: the name the device at ip announces (mDNS, NetBIOS); replaced in tests.
+var localName = func(ctx context.Context, ip string) string { return probe.LocalName(ctx, ip, time.Second) }
 
 // reverseName: the first reverse-DNS name of ip, without the final dot (replaced in tests).
 var reverseName = func(ctx context.Context, ip string) string {
@@ -409,11 +417,54 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 	}
 	wg.Wait()
 
-	now := time.Now().Unix()
-	keep := int64(cfg.KeepHours) * 3600
 	s.st.mu.Lock()
 	match := s.netMatches()
 	s.st.mu.Unlock()
+
+	// Addresses with no name at all ask the device itself, once per MAC.
+	locals := map[string]string{}
+	var ask []string
+	s.net.mu.Lock()
+	named := map[string]bool{} // MACs that have a name at some address (it moves along)
+	for _, h := range s.net.f.Hosts {
+		if h.MAC != "" && (h.Note != "" || h.DNS != "" || h.Local != "") {
+			named[h.MAC] = true
+		}
+	}
+	for ip := range answered {
+		if routedOf[ip] {
+			continue
+		}
+		h, mac := s.net.f.Hosts[ip], macs[ip]
+		tried := mac
+		if tried == "" {
+			tried = "-"
+		}
+		_, byIP := match.byIP[ip]
+		_, byMAC := match.byMAC[mac]
+		if own[ip] || byIP || (mac != "" && (byMAC || named[mac])) || names[ip] != "" || (h != nil && (h.Note != "" || h.DNS != "" || h.LocalTried == tried)) {
+			continue
+		}
+		ask = append(ask, ip)
+	}
+	s.net.mu.Unlock()
+	for _, ip := range ask {
+		wg.Add(1)
+		lsem <- struct{}{}
+		go func(ip string) {
+			defer func() { <-lsem; wg.Done() }()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			n := localName(ctx, ip)
+			cancel()
+			mu.Lock()
+			locals[ip] = clip(cleanText(n, 253), 253)
+			mu.Unlock()
+		}(ip)
+	}
+	wg.Wait()
+
+	now := time.Now().Unix()
+	keep := int64(cfg.KeepHours) * 3600
 	ev := newNetEvents(cfg, now)
 	s.net.mu.Lock()
 	label := func(h *netHost) string { return netLabel(h, own, match) }
@@ -438,6 +489,12 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 		if n := names[ip]; n != "" {
 			h.DNS = n
 		}
+		if n, ok := locals[ip]; ok {
+			h.Local, h.LocalTried = n, macs[ip]
+			if h.LocalTried == "" {
+				h.LocalTried = "-"
+			}
+		}
 	}
 	// A MAC that answers at a new address: its old address is forgotten at
 	// once if that one did not answer, and its name moves along.
@@ -454,28 +511,28 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 			if h.Note == "" {
 				h.Note = o.Note
 			}
-			ev.add("moved", oip, label(o), ip)
+			ev.add("moved", o, label(o), ip)
 			movedTo[ip] = true
 			delete(s.net.f.Hosts, oip)
 		}
 	}
 	for _, ip := range found {
 		if !movedTo[ip] {
-			ev.add("found", ip, label(s.net.f.Hosts[ip]), "")
+			ev.add("found", s.net.f.Hosts[ip], label(s.net.f.Hosts[ip]), "")
 		}
 	}
 	for _, ip := range back {
-		ev.add("back", ip, label(s.net.f.Hosts[ip]), "")
+		ev.add("back", s.net.f.Hosts[ip], label(s.net.f.Hosts[ip]), "")
 	}
 	for ip, h := range s.net.f.Hosts {
 		if scanned[ip] && !answered[ip] {
 			if h.Up {
-				ev.add("lost", ip, label(h), "")
+				ev.add("lost", h, label(h), "")
 			}
 			h.Up = false
 		}
 		if now-h.LastSeen > keep {
-			ev.add("gone", ip, label(h), "")
+			ev.add("gone", h, label(h), "")
 			delete(s.net.f.Hosts, ip)
 		}
 	}
@@ -491,16 +548,36 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 type netMatch struct {
 	byIP  map[string]devRef
 	byMAC map[string]devRef
+	label map[string]string // device ID → name shown in the network pages
+}
+
+// name: how a matched device is named on the network pages.
+func (m netMatch) name(r devRef) string {
+	if l := m.label[r.ID]; l != "" {
+		return l
+	}
+	return r.Name
+}
+
+// agentNetName: an agent device's Coremon name with the host name it
+// reports, "web-01 (srv-web01)"; once when they are the same.
+func agentNetName(a *Agent) string {
+	h := strings.TrimSpace(a.Facts.Hostname)
+	if h == "" || strings.EqualFold(h, a.Name) {
+		return a.Name
+	}
+	return a.Name + " (" + h + ")"
 }
 
 // netMatches: the devices by address and MAC. Caller holds s.st.mu.
 func (s *Server) netMatches() netMatch {
-	m := netMatch{byIP: map[string]devRef{}, byMAC: map[string]devRef{}}
+	m := netMatch{byIP: map[string]devRef{}, byMAC: map[string]devRef{}, label: map[string]string{}}
 	for _, a := range s.st.st.Agents {
 		if a.Status == StatusPending {
 			continue
 		}
 		ref := devRef{ID: a.ID, Name: a.Name}
+		m.label[a.ID] = agentNetName(a)
 		for _, ip := range a.Facts.IPs {
 			if c := canonIP(ip); c != "" {
 				m.byIP[c] = ref
@@ -527,7 +604,7 @@ func (s *Server) netMatches() netMatch {
 type netHostView struct {
 	netHost
 	Name     string  `json:"name,omitempty"`
-	NameFrom string  `json:"name_from,omitempty"` // device, master, note, dns, vendor
+	NameFrom string  `json:"name_from,omitempty"` // device, master, note, dns, local, vendor
 	Vendor   string  `json:"vendor,omitempty"`
 	Device   *devRef `json:"device,omitempty"`
 	Master   bool    `json:"master,omitempty"`
@@ -573,20 +650,60 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 		case own[h.IP]:
 			v.Master, v.Name, v.NameFrom = true, "Coremon master", "master"
 		case v.Device != nil:
-			v.Name, v.NameFrom = v.Device.Name, "device"
+			v.Name, v.NameFrom = m.name(*v.Device), "device"
 		case h.Note != "":
 			v.Name, v.NameFrom = h.Note, "note"
 		case h.DNS != "":
 			v.Name, v.NameFrom = h.DNS, "dns"
+		case h.Local != "":
+			v.Name, v.NameFrom = h.Local, "local"
 		case v.Vendor != "":
 			v.Name, v.NameFrom = v.Vendor, "vendor"
 		}
 		out = append(out, v)
 	}
+
+	// Log lines show the device's current name while its MAC still matches.
+	nameOf := map[string]string{}
+	for mac, ref := range m.byMAC {
+		nameOf[mac] = m.name(ref)
+	}
+	for _, v := range out {
+		if v.MAC != "" && v.Name != "" && v.NameFrom != "vendor" {
+			nameOf[v.MAC] = v.Name
+		}
+	}
+	for _, l := range netLog {
+		for i := range l {
+			if n := nameOf[l[i].MAC]; l[i].MAC != "" && n != "" {
+				l[i].Name = n
+			}
+		}
+	}
+
+	// Per subnet with a DHCP range: how many of its addresses answered the
+	// last scan.
+	dhcpUse := map[string]map[string]int{}
+	if last, _ := status["last_scan"].(int64); last > 0 {
+		for _, sn := range cfg.Subnets {
+			a, b := net.ParseIP(sn.DHCPFrom).To4(), net.ParseIP(sn.DHCPTo).To4()
+			if a == nil || b == nil {
+				continue
+			}
+			lo, hi := ipToU32(a), ipToU32(b)
+			up := 0
+			for _, v := range out {
+				if x := net.ParseIP(v.IP).To4(); v.Up && x != nil && ipToU32(x) >= lo && ipToU32(x) <= hi {
+					up++
+				}
+			}
+			dhcpUse[sn.CIDR] = map[string]int{"size": int(hi - lo + 1), "up": up}
+		}
+	}
 	sort.Slice(out, func(i, j int) bool {
 		return ipToU32(net.ParseIP(out[i].IP).To4()) < ipToU32(net.ParseIP(out[j].IP).To4())
 	})
-	writeJSON(w, map[string]any{"settings": cfg, "hosts": out, "log": netLog, "status": status, "intervals": netScanIntervals,
+	writeJSON(w, map[string]any{"settings": cfg, "hosts": out, "log": netLog, "dhcp_use": dhcpUse, "status": status, "intervals": netScanIntervals,
 		"limits": map[string]int{"keep_max": maxNetKeep, "subnets_max": maxNetSubnets, "prefix_min": minNetPrefix, "prefix_max": maxNetPrefix}})
 }
 

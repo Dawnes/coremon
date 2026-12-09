@@ -4652,7 +4652,9 @@ const NET_IV = { 5: '5 minutes', 15: '15 minutes', 30: '30 minutes', 60: '1 hour
 const keepText = (h) => (h < 24 ? `${h} hour${h === 1 ? '' : 's'}` : h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h / 24} day${h === 24 ? '' : 's'}`);
 const ipNum = (s) => s.split('.').reduce((n, x) => n * 256 + +x, 0);
 const numIP = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
-const NAME_FROM = { device: 'Coremon device', master: 'this master', note: 'named here', dns: 'reverse DNS', vendor: 'MAC address vendor' };
+const NAME_FROM = { device: 'Coremon device', master: 'this master', note: 'named here', dns: 'reverse DNS', local: 'mDNS / NetBIOS', vendor: 'MAC address vendor' };
+// "34% in use" of a subnet's DHCP range ('' before the first scan).
+const dhcpPct = (d, cidr) => { const u = d.dhcp_use?.[cidr]; return u && u.size ? `${Math.round((u.up * 100) / u.size)}% in use` : ''; };
 let addPrefill = null; // Network → List "Add as device": the Add dialog opens with these
 function netStatusLine(d) {
   const s = d.status, on = d.settings.on;
@@ -4676,8 +4678,8 @@ function NetScanPage() {
     while (subs.length < L.subnets_max) subs.push({ cidr: '', on: false });
     setHTML($('#ns-form'), html`<form class="form" data-submit="save">
       <label class="bigswitch ${s.on ? 'on' : ''}"><input type="checkbox" name="on" data-change="ns-on" ${s.on ? 'checked' : ''}><span class="track"><span class="knob"></span></span><span class="state">${s.on ? 'On' : 'Off'}</span></label>
-      <div class="dim small">The master pings every address of the subnets below.</div>
-      <label class="field">Scan every<select name="iv" data-change="ns-iv" style="max-width:220px">${st.d.intervals.map((v) => html`<option value="${v}" ${v === s.interval_min ? 'selected' : ''}>${NET_IV[v]}</option>`)}</select></label>
+      <div class="dim small">Enable this feature.</div>
+      <label class="field" style="margin-top:18px">Scan every<select name="iv" data-change="ns-iv" style="max-width:220px">${st.d.intervals.map((v) => html`<option value="${v}" ${v === s.interval_min ? 'selected' : ''}>${NET_IV[v]}</option>`)}</select></label>
       <div class="field">Subnets<div class="stack" style="gap:6px;max-width:720px">
         <div class="nsub-head"><span style="width:92px">Scan / Pause</span><span style="width:200px">Subnet</span><span>DHCP range (optional)</span></div>
         ${subs.map((x, i) => html`<div class="row" style="gap:10px;flex-wrap:nowrap"><label class="minisw" title="On: scanned. Pause: kept, but not scanned and not listed."><input type="checkbox" name="son${i}" ${x.cidr && x.on ? 'checked' : ''} ${x.cidr ? '' : 'disabled'}><span class="track"></span><span class="on">On</span><span class="off">Pause</span></label><input type="text" name="sub${i}" value="${x.cidr}" placeholder="${i ? '' : 'e.g. 192.168.1.0/24'}" spellcheck="false" autocomplete="off" style="width:200px;flex:none">
@@ -4759,7 +4761,7 @@ function NetListPage([, pick]) {
     if (!d) return;
     setHTML($('#nl-status'), netStatusLine(d));
     const q = st.q.toLowerCase();
-    const match = (h) => !q || [h.ip, h.name, h.mac, h.vendor, h.dns].some((x) => (x || '').toLowerCase().includes(q));
+    const match = (h) => !q || [h.ip, h.name, h.mac, h.vendor, h.dns, h.local].some((x) => (x || '').toLowerCase().includes(q));
     // One group per subnet that is On, in the Scan page's order; paused subnets are left out.
     const groups = d.settings.subnets.filter((s) => s.on).map((s) => {
       const [ip, p] = s.cidr.split('/'), from = ipNum(ip), size = 2 ** (32 - +p);
@@ -4775,7 +4777,7 @@ function NetListPage([, pick]) {
     const head = (g) => {
       const open = q || !st.closed.has(g.cidr), on = g.hosts.filter((h) => h.up).length, dark = g.hosts.length - on;
       return html`<tr class="grow"><td colspan="${cols}"><button type="button" class="grpbtn ${open ? 'open' : ''}" data-act="nl-fold" data-g="${g.cidr}" title="${open ? 'Fold' : 'Unfold'} ${g.cidr}">${icon('chev')}</button><span class="mono">${g.cidr}</span>
-        <span class="dim small">· ${g.addrs.toLocaleString()} addresses · ${on} responding${dark ? ` · ${dark} dark` : ''}</span></td></tr>`;
+        <span class="dim small">· ${g.addrs.toLocaleString()} addresses · ${on} responding${dark ? ` · ${dark} dark` : ''}${dhcpPct(d, g.cidr) ? ` · DHCP ${dhcpPct(d, g.cidr)}` : ''}</span></td></tr>`;
     };
     setHTML($('#nl-table'), html`<div class="panel scrollx"><table class="tbl syslist devlist"><thead><tr><th class="dotcol">●</th><th>Name</th><th>IP</th><th>MAC / vendor</th><th>First seen</th><th>Last seen</th>${ifChange(html`<th class="w1"></th>`)}</tr></thead>
       ${shown.length ? shown.map((g) => html`<tbody>${head(g)}${q || !st.closed.has(g.cidr) ? (g.shown.length ? g.shown.map(row) : html`<tr><td colspan="${cols}" class="dim">${d.settings.on ? 'No answers yet.' : 'Not scanned: the network scan is switched off.'}</td></tr>`) : ''}</tbody>`) : html`<tbody><tr><td colspan="${cols}" class="dim">No address matches the search.</td></tr></tbody>`}</table></div>`);
@@ -4880,7 +4882,7 @@ function NetMapPage() {
       ${subs.map((s) => {
         const [ip, p] = s.cidr.split('/'), base = ipNum(ip), size = 2 ** (32 - +p), bl = blocks(s.cidr);
         const dhcp = s.dhcp_from ? [ipNum(s.dhcp_from), ipNum(s.dhcp_to)] : null;
-        return html`<div class="panel panel-pad" style="margin-bottom:16px"><h2 style="margin:0 0 12px">${s.cidr}${dhcp ? html` <span class="dim small" style="font-weight:400">· DHCP ${s.dhcp_from} – ${s.dhcp_to}</span>` : ''}</h2><div class="nsplit ${bl.length > 1 ? 'multi' : ''}"><div class="nmaps">${bl.map((b) => grid(b, byIP, base, base + size - 1, bl.length > 1, dhcp))}</div>${logBox(s.cidr)}</div></div>`;
+        return html`<div class="panel panel-pad" style="margin-bottom:16px"><h2 style="margin:0 0 12px">${s.cidr}${dhcp ? html` <span class="dim small" style="font-weight:400">· DHCP ${s.dhcp_from} – ${s.dhcp_to}${dhcpPct(d, s.cidr) ? ` (${dhcpPct(d, s.cidr)})` : ''}</span>` : ''}</h2><div class="nsplit ${bl.length > 1 ? 'multi' : ''}"><div class="nmaps">${bl.map((b) => grid(b, byIP, base, base + size - 1, bl.length > 1, dhcp))}</div>${logBox(s.cidr)}</div></div>`;
       })}`);
   }
   return {

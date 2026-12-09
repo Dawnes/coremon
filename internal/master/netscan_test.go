@@ -55,6 +55,16 @@ func TestNetSubnetRules(t *testing.T) {
 	}
 }
 
+func TestAgentNetName(t *testing.T) {
+	a := &Agent{Name: "web-01"}
+	for host, want := range map[string]string{"": "web-01", "WEB-01": "web-01", "srv-web01": "web-01 (srv-web01)"} {
+		a.Facts.Hostname = host
+		if got := agentNetName(a); got != want {
+			t.Errorf("%q: %q, want %q", host, got, want)
+		}
+	}
+}
+
 func TestNetScan(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -102,8 +112,16 @@ func TestNetScan(t *testing.T) {
 		}
 		return 0, errors.New("timeout")
 	}
-	oldRev := reverseName
-	defer func() { neighbours, reverseName = readARP, oldRev }()
+	oldRev, oldLocal := reverseName, localName
+	defer func() { neighbours, reverseName, localName = readARP, oldRev, oldLocal }()
+	asked := map[string]int{}
+	localName = func(_ context.Context, ip string) string {
+		asked[ip]++
+		if ip == "10.1.0.3" {
+			return "laser.local"
+		}
+		return ""
+	}
 	neighbours = func() map[string]string { return map[string]string{"10.1.0.5": "b8:27:eb:00:00:01"} }
 	reverseName = func(_ context.Context, ip string) string {
 		if ip == "10.1.0.5" {
@@ -207,8 +225,9 @@ func TestNetScan(t *testing.T) {
 	for _, e := range lv.Log["10.1.0.0/29"] {
 		kinds = append(kinds, e.Kind+" "+e.IP+" "+e.Name+" "+e.To)
 	}
-	want := []string{"first   ", "lost 10.1.0.5 kitchen pi ", "gone 10.1.0.5 kitchen pi ", "found 10.1.0.5 pi.fritz.box ",
-		"moved 10.1.0.5 kitchen pi 10.1.0.6", "found 10.1.0.5 pi.fritz.box "}
+	// Every line of the pi shows its current name (found by its MAC).
+	want := []string{"first   ", "lost 10.1.0.5 kitchen pi ", "gone 10.1.0.5 kitchen pi ", "found 10.1.0.5 kitchen pi ",
+		"moved 10.1.0.5 kitchen pi 10.1.0.6", "found 10.1.0.5 kitchen pi "}
 	if strings.Join(kinds, "|") != strings.Join(want, "|") || lv.Log["10.1.0.0/29"][0].Count != 2 {
 		t.Errorf("change log:\n got %q\nwant %q", kinds, want)
 	}
@@ -229,6 +248,31 @@ func TestNetScan(t *testing.T) {
 	files, _, err := s.snapshot()
 	if err != nil || !strings.Contains(string(files[netScanFileName]), `"kind":"moved"`) {
 		t.Errorf("network scan not in the backup: %v", err)
+	}
+
+	// Devices with a name are never asked for their own; one without any is
+	// asked once and named by it.
+	if len(asked) != 0 {
+		t.Errorf("named devices asked for their name: %v", asked)
+	}
+	answer["10.1.0.3"] = true
+	s.netScanRound(cfg, time.Now())
+	s.netScanRound(cfg, time.Now())
+	if asked["10.1.0.3"] != 1 || len(asked) != 1 {
+		t.Errorf("asked: %v", asked)
+	}
+	if h := get(c).Hosts[1]; h.IP != "10.1.0.3" || h.Name != "laser.local" || h.NameFrom != "local" {
+		t.Errorf("own name: %+v", h)
+	}
+	// DHCP range use: answering addresses in the range / its size.
+	var dv struct {
+		Use map[string]map[string]int `json:"dhcp_use"`
+	}
+	_, db := c.do("GET", "/api/ui/network", "")
+	json.Unmarshal([]byte(db), &dv)
+	t.Logf("dhcp use: %v", dv.Use)
+	if u := dv.Use["10.1.0.0/29"]; u == nil || u["size"] == 0 || u["up"] > u["size"] {
+		t.Errorf("dhcp use: %v", dv.Use)
 	}
 
 	// A paused subnet keeps its addresses and log; a removed one forgets them at once.

@@ -288,7 +288,7 @@ func rdataText(m []byte, typ uint16, off, n int) (string, error) {
 			return "", errDNSBroken
 		}
 		return net.IP(rd).String(), nil
-	case 2, 5: // NS, CNAME
+	case 2, 5, 12: // NS, CNAME, PTR
 		name, _, err := readName(m, off)
 		return name, err
 	case 15: // MX
