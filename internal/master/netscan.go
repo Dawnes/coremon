@@ -679,10 +679,21 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	for mac, ref := range m.byMAC {
 		nameOf[mac] = m.name(ref)
 	}
+	// One MAC at several addresses: the one online, then the one seen last,
+	// then the lowest address.
+	best := map[string]netHostView{}
 	for _, v := range out {
-		if v.MAC != "" && v.Name != "" && v.NameFrom != "vendor" {
-			nameOf[v.MAC] = v.Name
+		if v.MAC == "" || v.Name == "" || v.NameFrom == "vendor" {
+			continue
 		}
+		b, ok := best[v.MAC]
+		if !ok || (v.Up && !b.Up) || (v.Up == b.Up && (v.LastSeen > b.LastSeen ||
+			v.LastSeen == b.LastSeen && ipToU32(net.ParseIP(v.IP).To4()) < ipToU32(net.ParseIP(b.IP).To4()))) {
+			best[v.MAC] = v
+		}
+	}
+	for mac, v := range best {
+		nameOf[mac] = v.Name
 	}
 	for _, l := range netLog {
 		for i := range l {

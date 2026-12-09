@@ -231,9 +231,10 @@ func TestNetScan(t *testing.T) {
 	for _, e := range lv.Log["10.1.0.0/29"] {
 		kinds = append(kinds, e.Kind+" "+e.IP+" "+e.Name+" "+e.To)
 	}
-	// Every line of the pi shows its current name (found by its MAC).
-	want := []string{"first   ", "lost 10.1.0.5 kitchen pi ", "gone 10.1.0.5 kitchen pi ", "found 10.1.0.5 kitchen pi ",
-		"moved 10.1.0.5 kitchen pi 10.1.0.6", "found 10.1.0.5 kitchen pi "}
+	// Every line of the pi shows its current name (found by its MAC); it now
+	// answers at .5 and .6 alike, so the lower address's name counts.
+	want := []string{"first   ", "lost 10.1.0.5 pi.fritz.box ", "gone 10.1.0.5 pi.fritz.box ", "found 10.1.0.5 pi.fritz.box ",
+		"moved 10.1.0.5 pi.fritz.box 10.1.0.6", "found 10.1.0.5 pi.fritz.box "}
 	if strings.Join(kinds, "|") != strings.Join(want, "|") || lv.Log["10.1.0.0/29"][0].Count != 2 {
 		t.Errorf("change log:\n got %q\nwant %q", kinds, want)
 	}
