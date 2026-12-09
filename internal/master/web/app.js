@@ -4649,7 +4649,12 @@ function settingsHead(sub, title, desc) {
 // by the master every minute.
 // ---- Network: the master's sweep of private subnets (netscan.go) ----
 const NET_IV = { 5: '5 minutes', 15: '15 minutes', 30: '30 minutes', 60: '1 hour', 120: '2 hours', 180: '3 hours', 360: '6 hours', 540: '9 hours', 720: '12 hours', 1440: '24 hours' };
-const keepText = (h) => (h < 24 ? `${h} hour${h === 1 ? '' : 's'}` : h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h / 24} day${h === 24 ? '' : 's'}`);
+// The keep times the slider offers (minutes): half hours up to a day, then whole hours to 7 days.
+const KEEP_STEPS = [...Array.from({ length: 48 }, (_, i) => (i + 1) * 30), ...Array.from({ length: 144 }, (_, i) => 1440 + (i + 1) * 60)];
+const keepText = (m) => {
+  const part = (n, w) => (n ? `${n} ${w}${n === 1 ? '' : 's'}` : '');
+  return [part(Math.floor(m / 1440), 'day'), part(Math.floor((m % 1440) / 60), 'hour'), part(m % 60, 'minute')].filter(Boolean).join(' ');
+};
 const ipNum = (s) => s.split('.').reduce((n, x) => n * 256 + +x, 0);
 const numIP = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
 const NAME_FROM = { device: 'Coremon device', master: 'this master', note: 'named here', dns: 'reverse DNS', local: 'mDNS / NetBIOS', vendor: 'MAC address vendor' };
@@ -4667,27 +4672,42 @@ function netStatusLine(d) {
 // long a device that went dark stays listed.
 function NetScanPage() {
   const st = { d: null, built: false };
+  // The slider moves over KEEP_STEPS; its lowest step follows the scan interval.
   const keepShow = (f) => {
-    const min = Math.max(1, Math.ceil(+f.iv.value / 60));
+    const min = KEEP_STEPS.findIndex((m) => m >= +f.iv.value);
     f.keep.min = min;
     if (+f.keep.value < min) f.keep.value = min;
-    $('#ns-keepv').textContent = keepText(+f.keep.value);
+    $('#ns-keepv').textContent = keepText(KEEP_STEPS[+f.keep.value]);
   };
+  const keepIndex = (m) => { const i = KEEP_STEPS.findIndex((x) => x >= m); return i < 0 ? KEEP_STEPS.length - 1 : i; };
   function build() {
     const s = st.d.settings, L = st.d.limits, subs = [...s.subnets];
     while (subs.length < L.subnets_max) subs.push({ cidr: '', on: false });
-    setHTML($('#ns-form'), html`<form class="form" data-submit="save">
-      <label class="bigswitch ${s.on ? 'on' : ''}"><input type="checkbox" name="on" data-change="ns-on" ${s.on ? 'checked' : ''}><span class="track"><span class="knob"></span></span><span class="state">${s.on ? 'On' : 'Off'}</span></label>
-      <div class="dim small">Enable this feature.</div>
-      <label class="field" style="margin-top:18px">Scan every<select name="iv" data-change="ns-iv" style="max-width:220px">${st.d.intervals.map((v) => html`<option value="${v}" ${v === s.interval_min ? 'selected' : ''}>${NET_IV[v]}</option>`)}</select></label>
-      <div class="field">Subnets<div class="stack" style="gap:6px;max-width:720px">
-        <div class="nsub-head"><span style="width:92px">Scan / Pause</span><span style="width:200px">Subnet</span><span>DHCP range (optional)</span></div>
-        ${subs.map((x, i) => html`<div class="row" style="gap:10px;flex-wrap:nowrap"><label class="minisw" title="On: scanned. Pause: kept, but not scanned and not listed."><input type="checkbox" name="son${i}" ${x.cidr && x.on ? 'checked' : ''} ${x.cidr ? '' : 'disabled'}><span class="track"></span><span class="on">On</span><span class="off">Pause</span></label><input type="text" name="sub${i}" value="${x.cidr}" placeholder="${i ? '' : 'e.g. 192.168.1.0/24'}" spellcheck="false" autocomplete="off" style="width:200px;flex:none">
-          <input type="text" name="dfrom${i}" value="${x.dhcp_from || ''}" placeholder="${i ? '' : 'from, e.g. 192.168.1.100'}" spellcheck="false" autocomplete="off" style="width:190px;flex:none"><span class="dim">–</span><input type="text" name="dto${i}" value="${x.dhcp_to || ''}" placeholder="${i ? '' : 'to, e.g. 192.168.1.199'}" spellcheck="false" autocomplete="off" style="width:190px;flex:none"></div>`)}</div></div>
-      <div class="dim small">Up to ${L.subnets_max} private IPv4 subnets (10.x, 172.16–31.x or 192.168.x), /${L.prefix_min} to /${L.prefix_max}. A /24 is 254 pings. Pause a subnet to keep it without scanning it. Removing a subnet forgets everything found in it. The DHCP range is marked on the List and the Map.</div>
-      <label class="field" style="margin-top:18px">Keep devices that went dark<div class="row" style="gap:14px"><input type="range" name="keep" min="1" max="${L.keep_max}" step="1" value="${s.keep_hours}" style="width:320px"><b id="ns-keepv"></b></div></label>
-      <div class="dim small">A device that stops answering stays listed (red) this long after it was last seen, then it is forgotten.</div>
-      <div class="row" style="margin-top:18px"><button class="btn primary">Save</button></div>
+    setHTML($('#ns-form'), html`<form class="nsform" data-submit="save">
+      <section>
+        <label class="bigswitch ${s.on ? 'on' : ''}" style="align-self:flex-start"><input type="checkbox" name="on" data-change="ns-on" ${s.on ? 'checked' : ''}><span class="track"><span class="knob"></span></span><span class="state">${s.on ? 'On' : 'Off'}</span></label>
+        <div class="nhint">Enable this feature.</div>
+      </section>
+      <section>
+        <label class="ntitle" for="ns-iv">Scan every</label>
+        <select id="ns-iv" name="iv" data-change="ns-iv" style="width:220px">${st.d.intervals.map((v) => html`<option value="${v}" ${v === s.interval_min ? 'selected' : ''}>${NET_IV[v]}</option>`)}</select>
+      </section>
+      <section>
+        <div class="ntitle">Subnets</div>
+        <div class="nsubgrid">
+          <span class="nsub-head">Scan / Pause</span><span class="nsub-head">Subnet</span><span class="nsub-head" style="grid-column:span 3">DHCP range (optional)</span>
+          ${subs.map((x, i) => html`<label class="minisw" title="On: scanned. Pause: kept, but not scanned and not listed."><input type="checkbox" name="son${i}" ${x.cidr && x.on ? 'checked' : ''} ${x.cidr ? '' : 'disabled'}><span class="track"></span><span class="on">On</span><span class="off">Pause</span></label>
+            <input type="text" name="sub${i}" value="${x.cidr}" placeholder="${i ? '' : 'e.g. 192.168.1.0/24'}" spellcheck="false" autocomplete="off">
+            <input type="text" name="dfrom${i}" value="${x.dhcp_from || ''}" placeholder="${i ? '' : 'from, e.g. 192.168.1.100'}" spellcheck="false" autocomplete="off"><span class="dim">–</span><input type="text" name="dto${i}" value="${x.dhcp_to || ''}" placeholder="${i ? '' : 'to, e.g. 192.168.1.199'}" spellcheck="false" autocomplete="off">`)}
+        </div>
+        <div class="nhint">Up to ${L.subnets_max} private IPv4 subnets (10.x, 172.16–31.x or 192.168.x), /${L.prefix_min} to /${L.prefix_max}. A /24 is 254 pings. Pause a subnet to keep it without scanning it. Removing a subnet forgets everything found in it. The DHCP range is marked on the List and the Map.</div>
+      </section>
+      <section>
+        <label class="ntitle" for="ns-keep">Keep devices that went dark</label>
+        <div class="row" style="gap:14px"><input type="range" id="ns-keep" name="keep" min="0" max="${KEEP_STEPS.length - 1}" step="1" value="${keepIndex(s.keep_min)}" style="width:320px"><b id="ns-keepv"></b></div>
+        <div class="nhint">A device that stops answering stays listed (red) this long after it was last seen, then it is forgotten.</div>
+      </section>
+      <div><button class="btn primary">Save</button></div>
     </form>`);
     const f = $('#ns-form form');
     f.keep.addEventListener('input', () => keepShow(f));
@@ -4731,7 +4751,7 @@ function NetScanPage() {
       save: async (f) => {
         const subnets = [];
         for (let i = 0; i < st.d.limits.subnets_max; i++) if (f[`sub${i}`].value.trim()) subnets.push({ cidr: f[`sub${i}`].value.trim(), on: f[`son${i}`].checked, dhcp_from: f[`dfrom${i}`].value.trim(), dhcp_to: f[`dto${i}`].value.trim() });
-        const res = await POST('network/scan', { on: f.on.checked, interval_min: +f.iv.value, keep_hours: +f.keep.value, subnets });
+        const res = await POST('network/scan', { on: f.on.checked, interval_min: +f.iv.value, keep_min: KEEP_STEPS[+f.keep.value], subnets });
         toast(res.settings.on ? 'Saved — the scan starts within a minute' : 'Saved — switched off', 'ok');
         st.built = false;
         view.refresh();
@@ -4829,8 +4849,10 @@ function NetMapPage() {
     const d = fmtDate(ts).slice(0, 10);
     return d === fmtDate(now()).slice(0, 10) ? 'today' : d === fmtDate(now() - 86400).slice(0, 10) ? 'yesterday' : `on ${d}`;
   };
+  // Names in the log: at most 20 characters, cut off with "…".
+  const logName = (n) => ([...n].length > 20 ? [...n].slice(0, 19).join('') + '…' : n);
   function logText(e) {
-    const nm = e.name ? ` (${e.name})` : '', t = `at ${hhmm(e.at)} ${day(e.at)}`;
+    const nm = e.name ? ` (${logName(e.name)})` : '', t = `at ${hhmm(e.at)} ${day(e.at)}`;
     switch (e.kind) {
       case 'first': return `First scan: ${e.count} address${e.count === 1 ? '' : 'es'} found ${t}`;
       case 'found': return `Discovered ${e.ip}${nm} ${t}`;
@@ -4851,7 +4873,7 @@ function NetMapPage() {
     st.seen[cidr] = l.length ? key(l[l.length - 1]) : '';
     return html`<div class="nlog" aria-live="polite"><div class="nlines ${l.length >= 6 ? 'full' : ''}">${l.length ? l.map((e, i) => {
       const n = i - (l.length - fresh);
-      return html`<div class="${n >= 0 ? 'new' : ''}" ${n > 0 ? raw(`style="animation-delay:${n * 90}ms"`) : ''}>${logText(e)}</div>`;
+      return html`<div class="${n >= 0 ? 'new' : ''}" ${n > 0 ? raw(`style="animation-delay:${n * 90}ms"`) : ''} title="${e.name && [...e.name].length > 20 ? e.name : ''}">${logText(e)}</div>`;
     }) : html`<div class="empty">No changes yet.</div>`}</div></div>`;
   }
   function blocks(cidr) {

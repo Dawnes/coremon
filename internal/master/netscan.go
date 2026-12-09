@@ -29,7 +29,7 @@ import (
 type NetScanSettings struct {
 	On          bool        `json:"on"`
 	IntervalMin int         `json:"interval_min"`
-	KeepHours   int         `json:"keep_hours"`
+	KeepMin     int         `json:"keep_min"` // see netKeepOK
 	Subnets     []NetSubnet `json:"subnets"`
 }
 
@@ -89,8 +89,8 @@ var netScanIntervals = []int{5, 15, 30, 60, 120, 180, 360, 540, 720, 1440}
 
 const (
 	defaultNetInterval = 60
-	defaultNetKeep     = 8
-	maxNetKeep         = 7 * 24
+	defaultNetKeep     = 8 * 60 // minutes
+	maxNetKeep         = 7 * 24 * 60
 	maxNetSubnets      = 5
 	minNetPrefix       = 20 // at most 4094 addresses per subnet
 	maxNetPrefix       = 30
@@ -100,17 +100,28 @@ const (
 	maxNetNote         = 48
 )
 
-// netMinKeep: the keep time never goes below the interval (whole hours, at least 1).
-func netMinKeep(intervalMin int) int { return max(1, (intervalMin+59)/60) }
+// netMinKeep: the keep time (minutes) never goes below the scan interval,
+// rounded up to a half hour.
+func netMinKeep(intervalMin int) int { return max(30, (intervalMin+29)/30*30) }
+
+// netKeepOK: a keep time the slider offers: half hours up to a day, whole
+// hours above it, from netMinKeep to maxNetKeep.
+func netKeepOK(keep, intervalMin int) bool {
+	step := 30
+	if keep > 24*60 {
+		step = 60
+	}
+	return keep >= netMinKeep(intervalMin) && keep <= maxNetKeep && keep%step == 0
+}
 
 func (n *NetScanSettings) normalize() {
 	if !containsInt(netScanIntervals, n.IntervalMin) {
 		n.IntervalMin = defaultNetInterval
 	}
-	if n.KeepHours == 0 {
-		n.KeepHours = defaultNetKeep
+	if n.KeepMin == 0 {
+		n.KeepMin = defaultNetKeep
 	}
-	n.KeepHours = clamp(n.KeepHours, netMinKeep(n.IntervalMin), maxNetKeep)
+	n.KeepMin = clamp(n.KeepMin, netMinKeep(n.IntervalMin), maxNetKeep)
 	if n.Subnets == nil {
 		n.Subnets = []NetSubnet{}
 	}
@@ -464,7 +475,7 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 	wg.Wait()
 
 	now := time.Now().Unix()
-	keep := int64(cfg.KeepHours) * 3600
+	keep := int64(cfg.KeepMin) * 60
 	ev := newNetEvents(cfg, now)
 	s.net.mu.Lock()
 	label := func(h *netHost) string { return netLabel(h, own, match) }
@@ -639,7 +650,7 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]netHostView, 0, len(hosts))
 	for _, h := range hosts {
-		v := netHostView{netHost: h, RemoveAt: h.LastSeen + int64(cfg.KeepHours)*3600, DHCP: inDHCP(cfg.Subnets, h.IP)}
+		v := netHostView{netHost: h, RemoveAt: h.LastSeen + int64(cfg.KeepMin)*60, DHCP: inDHCP(cfg.Subnets, h.IP)}
 		v.Vendor = s.ouiVendor(h.MAC)
 		if ref, ok := m.byIP[h.IP]; ok {
 			v.Device = &ref
@@ -717,8 +728,8 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 		bad("choose how often to scan")
 		return
 	}
-	if req.KeepHours < netMinKeep(req.IntervalMin) || req.KeepHours > maxNetKeep {
-		bad(fmt.Sprintf("keep dark devices %d to %d hours (not less than the scan interval)", netMinKeep(req.IntervalMin), maxNetKeep))
+	if !netKeepOK(req.KeepMin, req.IntervalMin) {
+		bad(fmt.Sprintf("keep dark devices %s to 7 days, in half hours up to a day and whole hours above it (not less than the scan interval)", pushDur(int64(netMinKeep(req.IntervalMin))*60)))
 		return
 	}
 	if len(req.Subnets) > maxNetSubnets {
@@ -758,7 +769,7 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 		bad("set at least one subnet to On")
 		return
 	}
-	nu := NetScanSettings{On: req.On, IntervalMin: req.IntervalMin, KeepHours: req.KeepHours, Subnets: subs}
+	nu := NetScanSettings{On: req.On, IntervalMin: req.IntervalMin, KeepMin: req.KeepMin, Subnets: subs}
 	if nu.Subnets == nil {
 		nu.Subnets = []NetSubnet{}
 	}
@@ -802,8 +813,8 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 	if nu.IntervalMin != old.IntervalMin {
 		changes = append(changes, fmt.Sprintf("every %s", pushDur(int64(nu.IntervalMin)*60)))
 	}
-	if nu.KeepHours != old.KeepHours {
-		changes = append(changes, fmt.Sprintf("keep dark devices %d h", nu.KeepHours))
+	if nu.KeepMin != old.KeepMin {
+		changes = append(changes, "keep dark devices "+pushDur(int64(nu.KeepMin)*60))
 	}
 	subText := func(xs []NetSubnet) string {
 		var p []string
