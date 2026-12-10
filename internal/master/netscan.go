@@ -124,6 +124,7 @@ const (
 	netPingTimeout     = time.Second
 	netPingsAtOnce     = 10
 	netLookupsAtOnce   = 16
+	netLocalRetry      = 24 * time.Hour // ask an unnamed device for its own name again
 	maxNetNote         = 48
 )
 
@@ -215,10 +216,12 @@ type netHost struct {
 	MAC string `json:"mac,omitempty"`
 	DNS string `json:"dns,omitempty"`
 	// Local: the name the device announces itself (mDNS or NetBIOS), asked
-	// once, only when it has no other name; LocalTried: the MAC it was asked
-	// for ("-" without one), so a new device at this address is asked again.
+	// only when it has no other name: once when it answers, else again once
+	// a day (LocalAt: last asked); LocalTried: the MAC it was asked for ("-"
+	// without one), so a new device at this address is asked at once.
 	Local      string `json:"local,omitempty"`
 	LocalTried string `json:"local_tried,omitempty"`
+	LocalAt    int64  `json:"local_at,omitempty"`
 	Note       string `json:"note,omitempty"`
 	FirstSeen  int64  `json:"first"`
 	LastSeen   int64  `json:"last"`
@@ -490,7 +493,8 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 		}
 		_, byIP := match.byIP[ip]
 		_, byMAC := match.byMAC[mac]
-		if own[ip] || byIP || (mac != "" && (byMAC || named[mac])) || names[ip] != "" || (h != nil && (h.Note != "" || h.DNS != "" || h.LocalTried == tried)) {
+		asked := h != nil && h.LocalTried == tried && (h.Local != "" || time.Since(time.Unix(h.LocalAt, 0)) < netLocalRetry)
+		if own[ip] || byIP || (mac != "" && (byMAC || named[mac])) || names[ip] != "" || (h != nil && (h.Note != "" || h.DNS != "")) || asked {
 			continue
 		}
 		ask = append(ask, ip)
@@ -538,7 +542,7 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 			h.DNS = n
 		}
 		if n, ok := locals[ip]; ok {
-			h.Local, h.LocalTried = n, macs[ip]
+			h.Local, h.LocalTried, h.LocalAt = n, macs[ip], now
 			if h.LocalTried == "" {
 				h.LocalTried = "-"
 			}
@@ -745,6 +749,9 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 		for i := range l {
 			if n := nameOf[l[i].MAC]; l[i].MAC != "" && n != "" {
 				l[i].Name = n
+			}
+			if l[i].Name == "" && l[i].MAC != "" {
+				l[i].Vendor = s.ouiVendor(l[i].MAC)
 			}
 		}
 	}

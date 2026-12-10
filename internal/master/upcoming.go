@@ -136,12 +136,31 @@ func (s *Server) masterTasks(now time.Time) []upcomingTask {
 		}
 		s.net.mu.Lock()
 		nf := s.net.f
+		// Devices that never told their own name are asked again once a day,
+		// within the first scan after that day has passed.
+		unnamed, firstTry := 0, int64(0)
+		for _, h := range nf.Hosts {
+			if h.LocalTried == "" || h.Local != "" || h.DNS != "" || h.Note != "" || (h.MAC != "" && nf.MACs[h.MAC] != nil && nf.MACs[h.MAC].Name != "") {
+				continue
+			}
+			unnamed++
+			if firstTry == 0 || h.LocalAt < firstTry {
+				firstTry = h.LocalAt
+			}
+		}
 		s.net.mu.Unlock()
 		scanAt := now
 		if nf.LastScan > 0 {
 			scanAt = time.Unix(nf.LastScan, 0).Add(time.Duration(ns.IntervalMin) * time.Minute)
 		}
 		add("netscan", "Network scan", plural(subs, "subnet")+" · "+itoa(addrs)+" addresses · every "+pushDur(int64(ns.IntervalMin)*60), scanAt)
+		if unnamed > 0 {
+			at, step := scanAt, time.Duration(ns.IntervalMin)*time.Minute
+			if due := time.Unix(firstTry, 0).Add(netLocalRetry); due.After(at) {
+				at = at.Add(((due.Sub(at) + step - 1) / step) * step)
+			}
+			add("netnames", "Name lookup (mDNS / NetBIOS)", plural(unnamed, "device")+" without a name asked again · once a day, with the network scan", at)
+		}
 		if !set.OUIOff {
 			oAt, oDetail := now, "network card vendors · every 7 days"
 			if nf.OUIAt > 0 {

@@ -14,13 +14,15 @@ const netLogMax = 15
 // keep time), moved (forgotten: its MAC answers at To) or first (the first
 // scan of the subnet, Count addresses found).
 type netEvent struct {
-	At    int64  `json:"at"`
-	Kind  string `json:"kind"`
-	IP    string `json:"ip,omitempty"`
-	Name  string `json:"name,omitempty"`
-	MAC   string `json:"mac,omitempty"` // to show the device's current name later
-	To    string `json:"to,omitempty"`
-	Count int    `json:"count,omitempty"`
+	At   int64  `json:"at"`
+	Kind string `json:"kind"`
+	IP   string `json:"ip,omitempty"`
+	Name string `json:"name,omitempty"`
+	MAC  string `json:"mac,omitempty"` // to show the device's current name later
+	// Vendor: filled in for the website only, when there is no name.
+	Vendor string `json:"vendor,omitempty"`
+	To     string `json:"to,omitempty"`
+	Count  int    `json:"count,omitempty"`
 }
 
 var netKindOrder = map[string]int{"moved": 0, "found": 1, "back": 2, "lost": 3, "gone": 4}

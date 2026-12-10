@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -268,6 +269,26 @@ func TestNetScan(t *testing.T) {
 	if asked["10.1.0.3"] != 1 || len(asked) != 1 {
 		t.Errorf("asked: %v", asked)
 	}
+	// A device that does not answer is asked again once a day; one that
+	// answered is not.
+	answer["10.1.0.4"] = true
+	s.netScanRound(cfg, time.Now())
+	s.netScanRound(cfg, time.Now())
+	if asked["10.1.0.4"] != 1 {
+		t.Errorf("silent device asked %d times in one day", asked["10.1.0.4"])
+	}
+	s.net.mu.Lock()
+	s.net.f.Hosts["10.1.0.4"].LocalAt -= 25 * 3600
+	s.net.f.Hosts["10.1.0.3"].LocalAt -= 25 * 3600
+	s.net.mu.Unlock()
+	if !slices.ContainsFunc(s.masterTasks(time.Now()), func(u upcomingTask) bool { return u.Key == "netnames" }) {
+		t.Error("name lookup retry not in the upcoming tasks")
+	}
+	s.netScanRound(cfg, time.Now())
+	if asked["10.1.0.4"] != 2 || asked["10.1.0.3"] != 1 {
+		t.Errorf("after a day: %v", asked)
+	}
+	delete(answer, "10.1.0.4")
 	if h := get(c).Hosts[1]; h.IP != "10.1.0.3" || h.Name != "laser.local" || h.NameFrom != "local" {
 		t.Errorf("own name: %+v", h)
 	}

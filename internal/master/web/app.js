@@ -4963,15 +4963,16 @@ function NetMapPage() {
   };
   // Names in the log: at most 20 characters, cut off with "…".
   const logName = (n) => ([...n].length > 20 ? [...n].slice(0, 19).join('') + '…' : n);
+  // Without a name, the vendor of its network card, dimmed.
   function logText(e) {
-    const nm = e.name ? ` (${logName(e.name)})` : '';
+    const nm = e.name ? ` (${logName(e.name)})` : e.vendor ? html` <span class="dim">(${logName(e.vendor)})</span>` : '';
     switch (e.kind) {
       case 'first': return `First scan: ${e.count} address${e.count === 1 ? '' : 'es'} found`;
-      case 'found': return `Discovered ${e.ip}${nm}`;
-      case 'lost': return `Lost ${e.ip}${nm}`;
-      case 'back': return `Back online ${e.ip}${nm}`;
-      case 'moved': return `Forgotten ${e.ip}${nm}: moved to ${e.to}`;
-      default: return `Forgotten ${e.ip}${nm}`;
+      case 'found': return html`Discovered ${e.ip}${nm}`;
+      case 'lost': return html`Lost ${e.ip}${nm}`;
+      case 'back': return html`Back online ${e.ip}${nm}`;
+      case 'moved': return html`Forgotten ${e.ip}${nm}: moved to ${e.to}`;
+      default: return html`Forgotten ${e.ip}${nm}`;
     }
   }
   // The log of one subnet; lines added since the last render slide in.
@@ -4985,7 +4986,7 @@ function NetMapPage() {
     st.seen[cidr] = l.length ? key(l[l.length - 1]) : '';
     return html`<div class="nlog" aria-live="polite"><div class="nlines ${l.length >= 6 ? 'full' : ''}">${l.length ? l.map((e, i) => {
       const n = i - (l.length - fresh);
-      return html`<div class="${n >= 0 ? 'new' : ''}" ${n > 0 ? raw(`style="animation-delay:${n * 90}ms"`) : ''} title="${e.name && [...e.name].length > 20 ? e.name : ''}"><span class="nltime">${stamp(e.at)}</span> ${logText(e)}</div>`;
+      return html`<div class="${n >= 0 ? 'new' : ''}" ${n > 0 ? raw(`style="animation-delay:${n * 90}ms"`) : ''} title="${[...(e.name || e.vendor || '')].length > 20 ? e.name || e.vendor : ''}"><span class="nltime">${stamp(e.at)}</span> ${logText(e)}</div>`;
     }) : html`<div class="empty">No changes yet.</div>`}</div></div>`;
   }
   function blocks(cidr) {
