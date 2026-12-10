@@ -486,7 +486,7 @@ function openJob(id) {
         offset = d.offset;
         if (atBottom) term.scrollTop = term.scrollHeight;
       }
-      const t = j.finished ? `finished ${fmtDate(j.finished, true)} · took ${dur(j.finished - (j.started || j.created))}` : j.started ? `started ${fmtDate(j.started, true)}` : `queued ${fmtDate(j.created, true)} — waiting for agent`;
+      const t = j.finished ? `finished ${fmtDate(j.finished, true)} · took ${dur(j.finished - (j.started || j.created))}` : j.started ? `started ${fmtDate(j.started, true)}` : `queued ${fmtDate(j.created, true)} - waiting for agent`;
       $('#jm-time', m.el).textContent = t;
       $('#jm-err', m.el).textContent = j.error || '';
       if (!term.childElementCount && j.status === 'queued') term.innerHTML = '<span class="dim">Waiting for the agent to pick up this job…</span>';
@@ -576,7 +576,7 @@ const NAV = [
 ];
 const SUBNAV = {
   dashboard: () => [['cards', 'Device Cards'], ['list', 'Device List'], ['apps', 'Application List'], ['map', 'Map']],
-  network: () => [['list', 'List'], ['map', 'Map']],
+  network: () => [['list', 'List'], ['matrix', 'Matrix'], ['macs', 'MAC Addresses']],
   about: () => [['about', 'About'], ['license', 'License']],
   activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
   settings: () => [['general', 'General'], ['upstream', 'Upstream'], ...(canChange() ? [['network', 'Network scan'], ['notifications', 'Notifications']] : []), ...(canChange() ? [['users', 'Users']] : []), ['identity', 'Identity'], ...(canChange() ? [['backups', 'Backups']] : []), ['updates', 'Updates']],
@@ -647,7 +647,7 @@ function route() {
     settings: { general: SettingsGeneral, upstream: SettingsUpstream, network: NetScanPage, notifications: SettingsNotify, updates: SettingsUpdates, users: SettingsUsers, backups: SettingsBackups, identity: SettingsIdentity },
     activity: { jobs: Jobs, probes: RemoteProbes, notifications: NotifyLog, audit: Audit },
     dashboard: { cards: Dashboard, list: DeviceList, apps: AppList, map: MapPage },
-    network: { list: NetListPage, map: NetMapPage },
+    network: { list: NetListPage, matrix: NetMapPage, macs: NetMacPage },
     about: { about: AboutPage, license: LicensePage },
   };
   const views = { device: (p) => (/^l_/.test(p[0]) ? LocalPage(p) : /^v_/.test(p[0]) ? VirtualPage(p) : AgentPage(p)), account: SettingsAccount };
@@ -793,7 +793,7 @@ function probeItems(pa, cur, curName, skip = '') {
   if (cur && !ag.some((p) => p.id === cur)) items.push({ v: cur, label: curName || cur });
   return items;
 }
-const VIA_HINT = 'The device it sits behind on the network, such as a switch, a router or the host of a VM. When that device is down or in maintenance and this one fails too, it shows as unreachable instead of down. Its checks keep running.';
+const VIA_HINT = 'The device it sits behind on the network, such as a switch, a router or the host of a VM. When that device is down or in maintenance and this one fails too, it shows as unreachable instead of down.';
 // Disk, memory and CPU load as letters D M C: green ok, red down, grey unknown.
 function statLetters(a) {
   const S = !isLocal(a) && a.status !== 'pending' && a.checks?.stats;
@@ -807,7 +807,7 @@ function viaLine(a) {
 }
 function unrNotice(a) {
   if (!a.unreach) return '';
-  return html`<div class="notice unr"><b>Unreachable</b> — it does not answer, and <a href="#/device/${a.unreach.id}"><b>${a.unreach.name}</b></a>, which it is connected via, is down or in maintenance. It is not counted as a failure of its own; its checks keep running.</div>`;
+  return html`<div class="notice unr"><b>Unreachable</b> â€” it does not answer, and <a href="#/device/${a.unreach.id}"><b>${a.unreach.name}</b></a>, which it is connected via, is down or in maintenance.</div>`;
 }
 const hhmm = (ts) => { const o = zparts(new Date(ts * 1000)); return `${o.hour}:${o.minute}`; };
 const maintUntil = (m) => (m.until ? `until ${hhmm(m.until)}` : 'until ended');
@@ -975,12 +975,12 @@ const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 
 function verPill(a) {
   if (!a.core_version) return '';
   const latest = a.core_is_latest;
-  const tip = a.core_latest ? (latest ? 'latest agent version' : `latest is ${a.core_latest}`) : 'no agent versions on the master yet';
+  const tip = a.core_latest ? (latest ? 'latest agent version' : `latest is ${a.core_latest}`) : 'no agent files on the master yet';
   return html`<span class="verpill ${latest ? 'ok' : 'old'}" title="${tip}">agent ${a.core_version}</span>${a.desired_core ? html`<span class="verpill busy" title="change requested"><span class="spin" style="width:9px;height:9px"></span> → ${a.desired_core}</span>` : ''}`;
 }
 // The report-only badge; "report locked" when the device itself locked it.
 const roBadge = (a) => (a.report_locked
-  ? html`<span class="badge info" title="Report only, locked on the device itself: the master cannot allow changes">${icon('lock')} report locked</span>`
+  ? html`<span class="badge info" title="Report only, locked on the device itself.">${icon('lock')} report locked</span>`
   : html`<span class="badge info" title="Only reports: no checks, installs or reboots">${icon('pause')} report only</span>`);
 function updBadges(a) {
   const u = a.updates;
@@ -1339,7 +1339,7 @@ function Dashboard() {
       </div>` : '';
     const body = folded ? '' : list.length
       ? html`<div class="cards">${list.map(card)}</div>`
-      : html`<div class="gempty">${g.id ? (arranging() ? 'Empty group — drag devices here' : 'Empty group') : 'No ungrouped devices'}</div>`;
+      : html`<div class="gempty">${g.id ? (arranging() ? 'Empty group. Drag devices here.' : 'Empty group') : 'No ungrouped devices'}</div>`;
     return html`<section class="gsec" data-gid="${g.id}">${head}<div class="gbody" data-gid="${g.id}">${body}</div></section>`;
   }
   function render() {
@@ -1354,7 +1354,7 @@ function Dashboard() {
     if (ab) setHTML(ab, st.arrange
       ? html`<button class="btn primary" data-act="arrange" title="Lock the layout again">${icon('unlock')} Lock layout</button>`
       : html`<button class="btn" data-act="arrange" title="Unlock the layout to drag devices and groups into another order or group">${icon('lock')} Unlock layout</button>`);
-    setHTML($('#d-arrange-note'), arranging() ? html`<div class="notice blue">Layout unlocked: drag a device card to change its order or group, or a group header to reorder the groups. Lock the layout when done; it is locked again after a page reload.</div>` : '');
+    setHTML($('#d-arrange-note'), arranging() ? html`<div class="notice blue">Layout unlocked: drag a device card to change its order or group, or a group header to reorder the groups. Lock the layout when done.</div>` : '');
     const A = d.agents;
     const pending = A.filter((a) => a.status === 'pending').length;
     setPending(pending);
@@ -1469,7 +1469,7 @@ function Dashboard() {
     interval: 5000,
     mount(el) {
       el.innerHTML = r(html`
-        ${subTabs('dashboard', 'cards')}<div class="page-head"><div><h1>Device Cards</h1><div class="sub">What needs your attention, at a glance</div></div><span class="spacer"></span>
+        ${subTabs('dashboard', 'cards')}<div class="page-head"><div><h1>Device Cards</h1><div class="sub">Overview with detailed cards per device</div></div><span class="spacer"></span>
           ${ifChange(html`<div><div class="row" style="gap:8px;justify-content:flex-end;flex-wrap:nowrap"><span id="d-arrange"></span><button class="btn" data-act="check-all">${icon('refresh')} Check now</button></div>
             <div id="d-mupd" class="c-red small" style="text-align:right;margin-top:6px;font-weight:600"></div></div>`)}</div>
         <div id="d-notice"></div><div id="d-pend"></div><div id="d-arrange-note"></div>
@@ -1527,7 +1527,7 @@ function Dashboard() {
         let res;
         try { res = await POST(`agents/${a.id}/core`, {}); }
         catch (e) { throw new Error(`${a.name}: agent update not requested: ${e.message || e}`); }
-        if (res.job) openJob(res.job); else toast('Update requested — it runs when the device is online', 'ok');
+        if (res.job) openJob(res.job); else toast('Update requested. Waiting for device to come online.', 'ok');
         view.refresh();
       },
     },
@@ -2174,7 +2174,7 @@ async function pingModal(a) {
 function maintButton(a) {
   return ifChange(a.maint
     ? html`<button class="btn primary sm" data-act="maint-end" title="Restore all checks now">${icon('play')} End Maintenance</button>`
-    : html`<button class="btn sm" data-act="maint-start" title="Pause all checks for a while; no failures are reported">${icon('pause')} Maintenance</button>`);
+    : html`<button class="btn sm" data-act="maint-start" title="Pause all checks.">${icon('pause')} Maintenance</button>`);
 }
 function maintNotice(a) {
   if (!a.maint) return '';
@@ -2259,7 +2259,7 @@ function AgentPage([id, tab]) {
     const items = [['agent-edit', 'edit', 'Edit', { title: 'Name, Connected via and group' }]];
     if (!a.below_min && a.status === 'active') items.push(['report-only', 'pause', 'Report only', { title: 'Only report: no update checks, installs or reboots' }]);
     if (!a.below_min && a.status === 'report_only') items.push(['allow-changes', 'play', 'Allow changes', a.report_locked ? { off: true, title: 'Report only is locked on the device itself; the lock can only be removed there' } : {}]);
-    if (!a.maint && !a.is_master) items.push(['maint-start', 'pause', 'Maintenance', { title: 'Pause all checks for a while; no failures are reported' }]);
+    if (!a.maint && !a.is_master) items.push(['maint-start', 'pause', 'Maintenance', { title: 'Pause all checks.' }]);
     items.push(['remove', 'trash', 'Remove…', { danger: true }]);
     return items;
   }
@@ -2444,7 +2444,7 @@ function AgentPage([id, tab]) {
     const hist = [];
     let hpos = 0, run = null, closed = false, timer = null;
     const m = openModal(html`<h3>Console · ${a.name}</h3>
-      <div class="dim small" style="margin-bottom:8px">Each command stops after 15 seconds and gets no keyboard input. Type <b>exit</b> to end the session.</div>
+      <div class="dim small" style="margin-bottom:8px">Each command runs for max 15 seconds and gets no interactive input. Type <b>exit</b> to end the session.</div>
       <div class="console"><pre id="con-out"></pre><div class="conline"><span>console&gt;</span><input id="con-in" autocomplete="off" spellcheck="false" autofocus></div><div class="concwd" id="con-cwd" title="Current directory">/root</div></div>
       <div class="actions"><button type="button" class="btn warn" data-act="stop" disabled>Stop</button><button type="button" class="btn ghost" data-act="close">Close</button></div>`, {
       wide: true,
@@ -2522,7 +2522,7 @@ function AgentPage([id, tab]) {
     const a = st.data.agent, ign = (a.ignored_units || []).includes(u);
     openModal(html`<h3>${u}</h3>
       <div class="muted small">A failed systemd service on <b>${a.name}</b>${ign ? ' (ignored: it does not make the device a Problem)' : ''}. Coremon gets only its name with the regular reports.
-        ${canChange() ? html`Fetch the status and the last 75 log lines since the last boot from the device: the agent sends them once, for this window only; Coremon does not keep them.` : 'Administrators can fetch its status and log lines from the device.'}</div>
+        ${canChange() ? html`Fetch the status and the last 75 log lines since the last boot from the device: the agent sends them once, for this window only.` : 'Administrators can fetch its status and log lines from the device.'}</div>
       <div id="ul-out" style="margin-top:12px"></div>
       <div class="actions"><button type="button" class="btn ghost" data-act="close">Close</button>${ifChange(html`<button type="button" class="btn primary" data-act="fetch" ${a.online ? '' : raw('disabled title="The agent is not connected"')}>${icon('refresh')} Fetch log from device</button>`)}</div>`, {
       wide: true,
@@ -2711,7 +2711,7 @@ function AgentPage([id, tab]) {
       'apps-view': (t) => { st.appsAll = t.dataset.v === '1'; render(); },
       'agent-update': async () => {
         const res = await POST(`agents/${id}/core`, {});
-        if (res.job) openJob(res.job); else toast('Update requested — it runs when the device is online', 'ok');
+        if (res.job) openJob(res.job); else toast('Update requested. Waiting for device to come online.', 'ok');
         refresh();
       },
       check: () => runAction([id], 'updates', 'check', {}),
@@ -2776,7 +2776,7 @@ function AgentPage([id, tab]) {
       reboot: async () => {
         const ag = a();
         const body = html`The device restarts within a few seconds and shows offline until it is back.
-          ${ag.is_master ? html`<div class="notice red" style="margin:14px 0 0"><b>This is the device the Coremon master runs on.</b> The website is unavailable for a minute or two until it has restarted; this page reconnects by itself.</div>` : ''}`;
+          ${ag.is_master ? html`<div class="notice red" style="margin:14px 0 0"><b>This is the device the Coremon master runs on.</b> The system is unavailable for a minute or two until it has restarted.</div>` : ''}`;
         if (!(await confirmBox(`Reboot ${ag.name} now?`, body, { okText: 'Reboot', danger: true }))) return;
         await runAction([id], 'system', 'reboot', {}, { open: false });
       },
@@ -3111,7 +3111,7 @@ function svcSteps(s) {
 }
 function svcState(s) {
   if (s.paused) return html`<span class="badge mute xs">paused</span>`;
-  if (s.stale) return html`<span class="badge mute xs" title="The agent is offline: no readings come in">unknown</span>`;
+  if (s.stale) return html`<span class="badge mute xs" title="The agent is offline.">unknown</span>`;
   // Measured: readings in a row past the limit, instead of retries.
   const tries = s.metric ? (n) => `${n} of ${s.readings} past the limit` : s.method === 'pve_guest' ? (n) => `${n} of ${s.readings} not running` : (n) => `retry ${n} of ${s.retries}`;
   if (!s.checked) return s.fails ? html`<span class="badge upd xs" title="${s.last_error || ''}">${tries(s.fails)}</span>` : html`<span class="badge mute xs">waiting</span>`;
@@ -3200,7 +3200,7 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
         <label class="field" style="flex:1"><span id="m-lim-lbl"></span><input type="number" name="limit" step="any" min="0" value="${keep ? svc.limit : metricDef[m][0]}" required></label>
         <label class="field" style="flex:1">Readings in a row<input type="number" name="readings" min="1" max="30" value="${keep ? svc.readings : metricDef[m][1]}" required></label></div>
       <div class="dim small">${m === 'load'
-        ? 'The 1-minute load average divided by the number of CPU cores: above 1.5 for 5 minutes is the usual alarm.'
+        ? 'The 1-minute load average divided by the number of CPU cores.'
         : m === 'memory' ? 'Used memory is the total minus what the system can still give out without swapping; swap is not looked at. Above 90% for 5 minutes is the usual alarm.'
           : 'As df: the space reserved for root counts as used. Percent used suits most disks; GB free suits large ones.'}
         Measured by the agent on the device every minute and sent with its regular contact: the service is down after this many readings in a row past the limit, and up again at the first reading within it.</div>`);
@@ -3544,7 +3544,7 @@ function LocalPage([id, tab]) {
   function lmenu(a) {
     if (!canChange()) return [];
     return [['edit', 'edit', 'Edit', { title: 'Name, address, Checked by, Connected via and group' }],
-      ...(a.maint ? [] : [['maint-start', 'pause', 'Maintenance', { title: 'Pause all checks for a while; no failures are reported' }]]),
+      ...(a.maint ? [] : [['maint-start', 'pause', 'Maintenance', { title: 'Pause all checks.' }]]),
       ['delete', 'trash', 'Delete…', { danger: true }]];
   }
   return {
@@ -3637,7 +3637,7 @@ function osSupportRow(st, s) {
     <td class="dim small nowrap" title="Decided by the master from the OS support dates (Settings → Updates)">every 24 h<br>${s.days ? `down ${s.days} days before the end` : 'down once support ended'}</td>
     <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
       <button class="btn ghost sm iconbtn" data-act="svc-check" data-sid="${s.id}" title="Check now" ${st.checking.has(s.id) || s.paused ? 'disabled' : ''}>${st.checking.has(s.id) ? html`<span class="spin"></span>` : icon('refresh')}</button>
-      ${ifChange(html`${pauseBtn(s.paused, 'svc-pause', `data-sid="${esc(s.id)}"`)}<button class="btn ghost sm iconbtn" data-act="svc-edit" data-sid="${s.id}" title="Edit">${icon('edit')}</button><button class="btn danger sm iconbtn" disabled title="Part of every agent device: pause it to mute it">${icon('trash')}</button>`)}</div></td>
+      ${ifChange(html`${pauseBtn(s.paused, 'svc-pause', `data-sid="${esc(s.id)}"`)}<button class="btn ghost sm iconbtn" data-act="svc-edit" data-sid="${s.id}" title="Edit">${icon('edit')}</button><button class="btn danger sm iconbtn" disabled title="Part of every agent device: pause it to ignore it">${icon('trash')}</button>`)}</div></td>
   </tr>`;
 }
 function osSupportModal(dev, s, done) {
@@ -3860,7 +3860,7 @@ function serviceActs(st, id, render) {
       toast(paused ? 'Ping resumed' : 'Ping paused', 'ok');
     },
     'ping-remove': async () => {
-      if (!(await confirmBox('Delete the ping?', 'The device is no longer pinged and its ping history is removed. You can add the ping again with Add service.', { okText: 'Delete ping', danger: true }))) return;
+      if (!(await confirmBox('Delete the ping?', 'The device is no longer pinged and its history is removed. You can add the ping again with Add service.', { okText: 'Delete ping', danger: true }))) return;
       setAgent(await POST(`locals/${id}/pingstate`, { state: 'removed' }));
       toast('Ping deleted', 'ok');
     },
@@ -3938,7 +3938,7 @@ function deviceAdmin(st) {
           <span title="Connected via: the device it sits behind on the network">${pick('via', viaItems(st.data, '').map((x) => ({ ...x, label: `Connected via: ${x.label}`, find: `${x.find || ''} ${x.label}` })), '', { style: 'width:250px' })}</span>
           <button class="btn primary">${icon('plus')} Add device</button>
         </form>` : st.addType === 'agent' ? html`
-        <div class="muted small">An agent on the device does all checks: updates, applications, CVEs and system details. Generates a single-use install command. Run it as <b>root</b> on the device (VM, container, bare metal — including this master container). The agent connects out to the master; no SSH or open ports needed.</div>
+        <div class="muted small">An agent on the device does all checks: updates, applications, CVEs and system details. Generates a single-use install command. Run it as <b>root</b> on the device (VM, container, bare metal). The agent connects out to the master. No SSH or open ports needed.</div>
         <form class="row" style="margin-top:14px" data-submit="gen">
           <input type="text" name="note" placeholder="Note (optional), e.g. web-01" maxlength="64" style="width:240px">
           <select name="ttl"><option value="1" selected>valid 1 hour</option><option value="3">valid 3 hours</option></select>
@@ -4039,7 +4039,7 @@ function deviceAdmin(st) {
       'g-delete': async (t) => {
         const gid = t.dataset.gid;
         const n = st.data.agents.filter((a) => a.group_id === gid).length;
-        if (!(await confirmBox(`Delete group ${groupName(gid)}?`, n ? `Its ${n} device(s) move to Ungrouped. Nothing else changes.` : 'The group is empty.', { okText: 'Delete group', danger: true }))) return;
+        if (!(await confirmBox(`Delete group ${groupName(gid)}?`, n ? `Its ${n} device(s) move to Ungrouped.` : 'The group is empty.', { okText: 'Delete group', danger: true }))) return;
         await POST(`groups/${gid}/delete`); view.refresh();
       },
       'g-move': async (t) => {
@@ -4492,7 +4492,7 @@ function SettingsUpdates() {
       ${ix.error ? html`<div class="notice red" style="margin:12px 0 0">${ix.error}</div>` : ''}
       ${repo.errors.length ? html`<div class="notice red" style="margin:12px 0 0"><b>Rejected files</b>${repo.errors.map((e) => html`<div class="mono small">${e}</div>`)}</div>` : ''}
       ${!repo.signing_key ? html`<div class="notice red" style="margin:12px 0 0">The master has no release signing key (/etc/coremon-master/signing.pub). Re-run the installer.</div>` : ''}
-      <div class="dim small" style="margin-top:10px">The master downloads only this one signed file, verifies it, then downloads and verifies the listed agent versions. Nothing is rolled out to devices until you choose to. A new master is only downloaded when you start its update.</div>
+      <div class="dim small" style="margin-top:10px">The master downloads only this one signed file, verifies it, then downloads and verifies the listed agent versions. Nothing is installed until you choose to.</div>
     </div>`);
     setHTML($('#r-master'), html`<div class="panel panel-pad"><h2>Master (this website)</h2>
       <div class="row"><span class="muted">Installed</span><span class="ver">${m.version}</span>
@@ -4657,7 +4657,7 @@ const keepText = (m) => {
 };
 const ipNum = (s) => s.split('.').reduce((n, x) => n * 256 + +x, 0);
 const numIP = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
-const NAME_FROM = { device: 'Coremon device', master: 'this master', note: 'named here', dns: 'reverse DNS', local: 'mDNS / NetBIOS', vendor: 'MAC address vendor' };
+const NAME_FROM = { device: 'Coremon device', master: 'this master', known: 'known MAC address', note: 'named here', dns: 'reverse DNS', local: 'mDNS / NetBIOS', vendor: 'MAC address vendor' };
 // "34% in use" of a subnet's DHCP range ('' before the first scan).
 const dhcpPct = (d, cidr) => { const u = d.dhcp_use?.[cidr]; return u && u.size ? `${Math.round((u.up * 100) / u.size)}% in use` : ''; };
 let addPrefill = null; // Network → List "Add as device": the Add dialog opens with these
@@ -4669,7 +4669,7 @@ function netStatusLine(d) {
 }
 
 // Settings → Network scan (admins): the master switch, how often, the subnets and how
-// long a device that went dark stays listed.
+// long a recently offline device stays listed.
 function NetScanPage() {
   const st = { d: null, built: false };
   // The slider moves over KEEP_STEPS; its lowest step follows the scan interval.
@@ -4700,18 +4700,26 @@ function NetScanPage() {
             <input type="text" name="sub${i}" value="${x.cidr}" placeholder="${i ? '' : 'e.g. 192.168.1.0/24'}" spellcheck="false" autocomplete="off">
             <input type="text" name="dfrom${i}" value="${x.dhcp_from || ''}" placeholder="${i ? '' : 'from, e.g. 192.168.1.100'}" spellcheck="false" autocomplete="off"><span class="dim">–</span><input type="text" name="dto${i}" value="${x.dhcp_to || ''}" placeholder="${i ? '' : 'to, e.g. 192.168.1.199'}" spellcheck="false" autocomplete="off">`)}
         </div>
-        <div class="nhint">Up to ${L.subnets_max} private IPv4 subnets (10.x, 172.16–31.x or 192.168.x), /${L.prefix_min} to /${L.prefix_max}. A /24 is 254 pings. Pause a subnet to keep it without scanning it. Removing a subnet forgets everything found in it. The DHCP range is marked on the List and the Map.</div>
+        <div class="nhint">Up to ${L.subnets_max} private IPv4 subnets (10.x, 172.16–31.x or 192.168.x), /${L.prefix_min} to /${L.prefix_max}. A /24 is 254 pings. Pause a subnet to keep it without scanning it. Removing a subnet forgets everything found in it. The DHCP range is marked on the List and the Matrix.</div>
       </section>
       <section>
-        <label class="ntitle" for="ns-keep">Keep devices that went dark</label>
+        <label class="ntitle" for="ns-keep">Keep recently offline devices</label>
         <div class="row" style="gap:14px"><input type="range" id="ns-keep" name="keep" min="0" max="${KEEP_STEPS.length - 1}" step="1" value="${keepIndex(s.keep_min)}" style="width:320px"><b id="ns-keepv"></b></div>
         <div class="nhint">A device that stops answering stays listed (red) this long after it was last seen, then it is forgotten.</div>
+      </section>
+      <section>
+        <label class="ntitle" for="ns-forget">Forget MAC addresses not seen for</label>
+        <div class="row" style="gap:14px"><input type="range" id="ns-forget" name="forget" min="1" max="31" step="1" value="${s.forget_days}" style="width:320px"><b id="ns-forgetv"></b></div>
+        <div class="nhint">On Network → MAC Addresses. Those of Coremon devices are kept.</div>
       </section>
       <div><button class="btn primary">Save</button></div>
     </form>`);
     const f = $('#ns-form form');
     f.keep.addEventListener('input', () => keepShow(f));
     keepShow(f);
+    const forgetShow = () => { $('#ns-forgetv').textContent = `${f.forget.value} day${f.forget.value === '1' ? '' : 's'}`; };
+    f.forget.addEventListener('input', forgetShow);
+    forgetShow();
     // An empty row cannot be switched on; typing a subnet unlocks it at On.
     for (let i = 0; i < L.subnets_max; i++) {
       const t = f[`sub${i}`], sw = f[`son${i}`];
@@ -4751,7 +4759,7 @@ function NetScanPage() {
       save: async (f) => {
         const subnets = [];
         for (let i = 0; i < st.d.limits.subnets_max; i++) if (f[`sub${i}`].value.trim()) subnets.push({ cidr: f[`sub${i}`].value.trim(), on: f[`son${i}`].checked, dhcp_from: f[`dfrom${i}`].value.trim(), dhcp_to: f[`dto${i}`].value.trim() });
-        const res = await POST('network/scan', { on: f.on.checked, interval_min: +f.iv.value, keep_min: KEEP_STEPS[+f.keep.value], subnets });
+        const res = await POST('network/scan', { on: f.on.checked, interval_min: +f.iv.value, keep_min: KEEP_STEPS[+f.keep.value], forget_days: +f.forget.value, subnets });
         toast(res.settings.on ? 'Saved — the scan starts within a minute' : 'Saved — switched off', 'ok');
         st.built = false;
         view.refresh();
@@ -4761,7 +4769,7 @@ function NetScanPage() {
 }
 
 // Network → List: every address that answered, green while it answers, red
-// once it went dark (until it is forgotten). pick: an address to highlight.
+// once it is recently offline (until it is forgotten). pick: an address to highlight.
 function NetListPage([, pick]) {
   const st = { d: null, q: '', pick: pick || '', closed: new Set() };
   function row(h) {
@@ -4789,7 +4797,7 @@ function NetListPage([, pick]) {
       return { cidr: s.cidr, addrs: size - 2, hosts, shown: hosts.filter(match) };
     });
     const all = groups.flatMap((g) => g.hosts), up = all.filter((h) => h.up).length;
-    $('#nl-count').textContent = all.length ? `${up} online, ${all.length - up} dark` : '';
+    $('#nl-count').textContent = all.length ? `${up} online, ${all.length - up} recently offline` : '';
     if (!groups.length) return setHTML($('#nl-table'), html`<div class="panel empty">The network scan is switched off.${canChange() ? html` <a href="#/settings/network">Set it up</a>.` : ''}</div>`);
     if (st.pick && !st.opened) { st.opened = true; groups.forEach((g) => { if (g.hosts.some((h) => h.ip === st.pick)) st.closed.delete(g.cidr); }); }
     const cols = canChange() ? 7 : 6;
@@ -4797,7 +4805,7 @@ function NetListPage([, pick]) {
     const head = (g) => {
       const open = q || !st.closed.has(g.cidr), on = g.hosts.filter((h) => h.up).length, dark = g.hosts.length - on;
       return html`<tr class="grow"><td colspan="${cols}"><button type="button" class="grpbtn ${open ? 'open' : ''}" data-act="nl-fold" data-g="${g.cidr}" title="${open ? 'Fold' : 'Unfold'} ${g.cidr}">${icon('chev')}</button><span class="mono">${g.cidr}</span>
-        <span class="dim small">· ${g.addrs.toLocaleString()} addresses · ${on} responding${dark ? ` · ${dark} dark` : ''}${dhcpPct(d, g.cidr) ? ` · DHCP ${dhcpPct(d, g.cidr)}` : ''}</span></td></tr>`;
+        <span class="dim small">· ${g.addrs.toLocaleString()} addresses · ${on} responding${dark ? ` · ${dark} recently offline` : ''}${dhcpPct(d, g.cidr) ? ` · DHCP ${dhcpPct(d, g.cidr)}` : ''}</span></td></tr>`;
     };
     setHTML($('#nl-table'), html`<div class="panel scrollx"><table class="tbl syslist devlist"><thead><tr><th class="dotcol">●</th><th>Name</th><th>IP</th><th>MAC / vendor</th><th>First seen</th><th>Last seen</th>${ifChange(html`<th class="w1"></th>`)}</tr></thead>
       ${shown.length ? shown.map((g) => html`<tbody>${head(g)}${q || !st.closed.has(g.cidr) ? (g.shown.length ? g.shown.map(row) : html`<tr><td colspan="${cols}" class="dim">${d.settings.on ? 'No answers yet.' : 'Not scanned: the network scan is switched off.'}</td></tr>`) : ''}</tbody>`) : html`<tbody><tr><td colspan="${cols}" class="dim">No address matches the search.</td></tr></tbody>`}</table></div>`);
@@ -4840,26 +4848,130 @@ function NetListPage([, pick]) {
   };
 }
 
-// Network → Map: per /24 of each scanned subnet a 16×16 grid of addresses:
-// green answers, red went dark, a ring for Coremon devices. Beside it the
+// Network → MAC Addresses: every MAC address the scan saw on the master's own
+// subnets; Coremon devices, ones an admin marked as known, and unknown ones.
+// Private (randomised) addresses are hidden unless switched on. netmacs.go.
+const MAC_STATUS = { device: ['ok', 'Coremon device'], known: ['info', 'Known'], unknown: ['upd', 'Unknown'] };
+function NetMacPage() {
+  const st = { d: null, q: '', f: 'all', on: 'all', priv: false, sel: new Set(), sort: 'ip', dir: 1 };
+  // Sort keys: IP by number, last seen by time (online = now), status
+  // unknown → known → Coremon device, the rest alphabetically.
+  const SORTS = {
+    status: (m) => ['unknown', 'known', 'device'].indexOf(m.status),
+    mac: (m) => m.mac,
+    ip: (m) => ipNum(m.ip),
+    name: (m) => (m.name || '').toLowerCase(),
+    last: (m) => (m.online ? Infinity : m.last),
+  };
+  const shownMacs = () => {
+    const q = st.q.toLowerCase(), key = SORTS[st.sort];
+    const byText = (x, y) => x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' });
+    return (st.d?.macs || []).filter((m) => (st.priv || !m.private)
+      && (st.f === 'all' || m.status === st.f)
+      && (st.on === 'all' || (st.on === 'online') === m.online)
+      && (!q || [m.mac, m.ip, m.name, m.vendor].some((x) => (x || '').toLowerCase().includes(q))))
+      .sort((a, b) => {
+        const x = key(a), y = key(b);
+        const c = typeof x === 'string' ? byText(x, y) : x === y ? 0 : x < y ? -1 : 1;
+        return c * st.dir || ipNum(a.ip) - ipNum(b.ip);
+      });
+  };
+  const th = (k, t) => html`<th class="sortable ${st.sort === k ? 'on' : ''}" data-act="mac-sort" data-k="${k}" title="Sort by ${t.toLowerCase()}">${t}${st.sort === k ? (st.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
+  function row(m) {
+    const [cls, label] = MAC_STATUS[m.status];
+    const can = canChange() && m.status !== 'device';
+    return html`<tr>
+      ${ifChange(html`<td class="w1">${can ? html`<input type="checkbox" data-act="mac-sel" data-mac="${m.mac}" ${st.sel.has(m.mac) ? 'checked' : ''} aria-label="Select ${m.mac}">` : ''}</td>`)}
+      <td class="nowrap"><span class="badge ${cls} xs">${label}</span></td>
+      <td class="nowrap"><span class="mono">${m.mac}</span>${m.private ? html` <span class="badge xs" title="A private (randomised) address, as phones and laptops use instead of their own; it may change">private</span>` : ''}</td>
+      <td class="mono nowrap">${m.ip}</td>
+      <td>${m.device ? html`<a href="#/device/${m.device.id}"><b>${m.name}</b></a>` : m.name ? html`<b>${m.name}</b>` : html`<span class="dim">unknown</span>`}${m.name_from ? html`<div class="dim small">${m.name_from === 'known' ? 'named when marked as known' : NAME_FROM[m.name_from]}${m.vendor && m.vendor !== m.name ? ` · ${m.vendor}` : ''}</div>` : ''}</td>
+      <td class="small nowrap">${m.online ? html`<span class="dot on"></span> online` : html`<span class="dot off"></span> ${when(m.last)}`}</td>
+      ${ifChange(html`<td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">${m.status === 'unknown' ? html`<button class="btn sm" data-act="mac-known" data-mac="${m.mac}">${icon('check')} Mark as known</button>` : m.status === 'known' ? html`<button class="btn ghost sm iconbtn" data-act="mac-known" data-mac="${m.mac}" title="Change its name">${icon('edit')}</button><button class="btn ghost sm" data-act="mac-unknown" data-mac="${m.mac}">Mark as unknown</button>` : ''}</div></td>`)}
+    </tr>`;
+  }
+  function render() {
+    const d = st.d;
+    if (!d) return;
+    const all = (d.macs || []).filter((m) => st.priv || !m.private), list = shownMacs();
+    const n = (k) => all.filter((m) => k === 'all' || m.status === k).length;
+    setHTML($('#mac-chips'), html`${[['all', 'All'], ['unknown', 'Unknown'], ['known', 'Known'], ['device', 'Coremon devices']].map(([k, l]) => html`<button class="chip ${st.f === k ? 'on' : ''}" data-act="mac-f" data-v="${k}">${l}<span class="n">${n(k)}</span></button>`)}`);
+    setHTML($('#mac-on'), html`${[['all', 'All'], ['online', 'Online'], ['offline', 'Offline']].map(([k, l]) => html`<button class="${st.on === k ? 'on' : ''}" data-act="mac-on" data-v="${k}">${l}</button>`)}`);
+    const nPriv = (d.macs || []).filter((m) => m.private).length;
+    $('#mac-privn').textContent = nPriv ? `(${nPriv})` : '';
+    for (const m of [...st.sel]) if (!list.some((x) => x.mac === m)) st.sel.delete(m);
+    const cols = canChange() ? 7 : 5;
+    if (!d.settings.on && !(d.macs || []).length) return setHTML($('#mac-table'), html`<div class="panel empty">The network scan is switched off.${canChange() ? html` <a href="#/settings/network">Set it up</a>.` : ''}</div>`);
+    setHTML($('#mac-table'), html`${canChange() && st.sel.size ? html`<div class="row" style="gap:10px;margin-bottom:10px"><span class="small">${st.sel.size} selected</span><button class="btn sm primary" data-act="mac-bulk" data-v="1">${icon('check')} Mark selected as known</button><button class="btn sm ghost" data-act="mac-bulk" data-v="0">Mark selected as unknown</button><button class="btn sm ghost" data-act="mac-none">Clear selection</button></div>` : ''}
+      <div class="panel scrollx"><table class="tbl syslist devlist"><thead><tr>${ifChange(html`<th class="w1"><input type="checkbox" data-act="mac-all" aria-label="Select all shown" ${list.some((m) => m.status !== 'device') && list.filter((m) => m.status !== 'device').every((m) => st.sel.has(m.mac)) ? 'checked' : ''}></th>`)}${th('status', 'Status')}${th('mac', 'MAC address')}${th('ip', 'IP address')}${th('name', 'Name / vendor')}${th('last', 'Last seen')}${ifChange(html`<th class="w1"></th>`)}</tr></thead>
+      <tbody>${list.length ? list.map(row) : html`<tr><td colspan="${cols}" class="dim">${(d.macs || []).length ? 'No MAC address matches.' : 'No MAC addresses yet: they appear after the next scan.'}</td></tr>`}</tbody></table></div>
+      <div class="dim small" style="margin-top:10px">Only subnets the master is in itself: routers do not pass on the MAC addresses of other subnets. Addresses not seen for ${d.settings.forget_days} days are forgotten (Settings → Network scan), except those of Coremon devices.</div>`);
+  }
+  const mark = async (macs, known, name) => {
+    await POST('network/macs', name === undefined ? { macs, known } : { macs, known, name });
+    st.sel.clear();
+    toast(known ? 'Marked as known' : 'Marked as unknown', 'ok');
+    view.refresh();
+  };
+  return {
+    interval: 10000,
+    mount(el) {
+      el.innerHTML = r(html`${subTabs('network', 'macs')}
+        <div class="page-head"><div><h1>MAC Addresses</h1><div class="sub">Every network card the scan has seen, and which of them you know</div></div></div>
+        <div class="toolbar"><input type="search" class="search" id="mac-q" placeholder="Search MAC, IP, name, vendor…"><div class="chips" id="mac-chips"></div><div class="tabs typetabs" id="mac-on"></div>
+          <label class="checkrow small" style="margin-left:auto"><input type="checkbox" id="mac-priv"> Show private addresses <span class="dim" id="mac-privn"></span></label></div>
+        <div id="mac-table"></div>`);
+      $('#mac-q').addEventListener('input', (e) => { st.q = e.target.value; render(); });
+      $('#mac-priv').addEventListener('change', (e) => { st.priv = e.target.checked; render(); });
+    },
+    async refresh() { st.d = await GET('network'); render(); },
+    acts: {
+      'mac-f': (t) => { st.f = t.dataset.v; render(); },
+      'mac-sort': (t) => { const k = t.dataset.k; st.dir = st.sort === k ? -st.dir : 1; st.sort = k; render(); },
+      'mac-on': (t) => { st.on = t.dataset.v; render(); },
+      'mac-sel': (t) => { if (t.checked) st.sel.add(t.dataset.mac); else st.sel.delete(t.dataset.mac); render(); },
+      'mac-all': (t) => { shownMacs().filter((m) => m.status !== 'device').forEach((m) => (t.checked ? st.sel.add(m.mac) : st.sel.delete(m.mac))); render(); },
+      'mac-none': () => { st.sel.clear(); render(); },
+      'mac-bulk': (t) => mark([...st.sel], t.dataset.v === '1'),
+      'mac-unknown': (t) => mark([t.dataset.mac], false),
+      'mac-known': (t) => {
+        const m = st.d.macs.find((x) => x.mac === t.dataset.mac);
+        openModal(html`<h3>${m.status === 'known' ? 'Name of' : 'Mark as known:'} ${m.mac}</h3><form class="form" data-submit="save">
+          <label class="field">Name (optional)<input type="text" name="name" value="${m.name_from === 'known' ? m.name : ''}" maxlength="48" placeholder="e.g. Santa's iPhone" autofocus></label>
+          <div class="dim small">Last at ${m.ip}${m.vendor ? ` · ${m.vendor}` : ''}. The name is shown on the List, the Matrix and in its log.</div>
+          <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">${m.status === 'known' ? 'Save' : 'Mark as known'}</button></div></form>`, {
+          acts: {
+            cancel: () => closeModal(),
+            save: async (f) => { closeModal(); await mark([m.mac], true, f.name.value); },
+          },
+        });
+      },
+    },
+  };
+}
+
+// Network → Matrix: per /24 of each scanned subnet a 16×16 grid of addresses:
+// green answers, red recently offline, a ring for Coremon devices. Beside it the
 // subnet's last changes (netlog.go).
 function NetMapPage() {
   const st = { d: null, seen: {} }; // seen: per subnet the last log line shown
-  const day = (ts) => {
+  // The time a line starts with; lines from before today also show the day.
+  const stamp = (ts) => {
     const d = fmtDate(ts).slice(0, 10);
-    return d === fmtDate(now()).slice(0, 10) ? 'today' : d === fmtDate(now() - 86400).slice(0, 10) ? 'yesterday' : `on ${d}`;
+    const pre = d === fmtDate(now()).slice(0, 10) ? '' : d === fmtDate(now() - 86400).slice(0, 10) ? 'yesterday ' : `${d.slice(0, 5)} `;
+    return pre + hhmm(ts);
   };
   // Names in the log: at most 20 characters, cut off with "…".
   const logName = (n) => ([...n].length > 20 ? [...n].slice(0, 19).join('') + '…' : n);
   function logText(e) {
-    const nm = e.name ? ` (${logName(e.name)})` : '', t = `at ${hhmm(e.at)} ${day(e.at)}`;
+    const nm = e.name ? ` (${logName(e.name)})` : '';
     switch (e.kind) {
-      case 'first': return `First scan: ${e.count} address${e.count === 1 ? '' : 'es'} found ${t}`;
-      case 'found': return `Discovered ${e.ip}${nm} ${t}`;
-      case 'lost': return `Lost ${e.ip}${nm} ${t}`;
-      case 'back': return `Back online ${e.ip}${nm} ${t}`;
-      case 'moved': return `Forgotten ${e.ip}${nm}: moved to ${e.to} ${t}`;
-      default: return `Forgotten ${e.ip}${nm} ${t}`;
+      case 'first': return `First scan: ${e.count} address${e.count === 1 ? '' : 'es'} found`;
+      case 'found': return `Discovered ${e.ip}${nm}`;
+      case 'lost': return `Lost ${e.ip}${nm}`;
+      case 'back': return `Back online ${e.ip}${nm}`;
+      case 'moved': return `Forgotten ${e.ip}${nm}: moved to ${e.to}`;
+      default: return `Forgotten ${e.ip}${nm}`;
     }
   }
   // The log of one subnet; lines added since the last render slide in.
@@ -4873,7 +4985,7 @@ function NetMapPage() {
     st.seen[cidr] = l.length ? key(l[l.length - 1]) : '';
     return html`<div class="nlog" aria-live="polite"><div class="nlines ${l.length >= 6 ? 'full' : ''}">${l.length ? l.map((e, i) => {
       const n = i - (l.length - fresh);
-      return html`<div class="${n >= 0 ? 'new' : ''}" ${n > 0 ? raw(`style="animation-delay:${n * 90}ms"`) : ''} title="${e.name && [...e.name].length > 20 ? e.name : ''}">${logText(e)}</div>`;
+      return html`<div class="${n >= 0 ? 'new' : ''}" ${n > 0 ? raw(`style="animation-delay:${n * 90}ms"`) : ''} title="${e.name && [...e.name].length > 20 ? e.name : ''}"><span class="nltime">${stamp(e.at)}</span> ${logText(e)}</div>`;
     }) : html`<div class="empty">No changes yet.</div>`}</div></div>`;
   }
   function blocks(cidr) {
@@ -4881,6 +4993,13 @@ function NetMapPage() {
     if (size >= 256) return Array.from({ length: size / 256 }, (_, i) => ({ base: base + i * 256, from: base + i * 256, to: base + i * 256 + 255 }));
     return [{ base: base - (base % 256), from: base, to: base + size - 1 }];
   }
+  // Recently offline: from the usual red right after the first missed scan
+  // to very dark red just before the device is forgotten.
+  const offColor = (h) => {
+    const span = h.remove_at - h.last, f = span > 0 ? Math.min(1, Math.max(0, (now() - h.last) / span)) : 1;
+    const mix = (a, b) => Math.round(a + (b - a) * f);
+    return `background:rgba(${mix(248, 92)},${mix(113, 12)},${mix(113, 12)},${(0.8 + 0.15 * f).toFixed(2)});color:${f > 0.5 ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.55)'}`;
+  };
   function grid(b, byIP, first, last, label, dhcp) {
     const cells = [];
     for (let i = 0; i < 256; i++) {
@@ -4888,11 +5007,11 @@ function NetMapPage() {
       const out = n < b.from || n > b.to || n === first || n === last;
       const dh = !out && dhcp && n >= dhcp[0] && n <= dhcp[1];
       const cls = out ? 'out' : !h ? '' : h.up ? 'on' : 'off';
-      const tip = out ? '' : (h ? `${ip}${h.name ? ` · ${h.name}` : ''}${h.vendor && h.vendor !== h.name ? ` · ${h.vendor}` : ''}\n${h.up ? 'online' : `dark since ${fmtDate(h.last)}`}` : `${ip} · free`) + (dh ? '\nDHCP' : '');
-      cells.push(html`<span class="${cls} ${dh ? 'dh' : ''} ${h?.device ? 'dev' : ''} ${h?.master ? 'me' : ''}" title="${tip}" ${h ? raw(`data-act="nm-go" data-ip="${ip}"`) : ''}>${out ? '' : i}</span>`);
+      const tip = out ? '' : (h ? `${ip}${h.name ? ` · ${h.name}` : ''}${h.vendor && h.vendor !== h.name ? ` · ${h.vendor}` : ''}\n${h.up ? 'online' : `recently offline, last seen ${fmtDate(h.last)}\nforgotten ${inText(h.remove_at)}`}` : `${ip} · free`) + (dh ? '\nDHCP' : '');
+      cells.push(html`<span class="${cls} ${dh ? 'dh' : ''} ${h?.device ? 'dev' : ''} ${h?.master ? 'me' : ''}" title="${tip}" ${h ? raw(`data-act="nm-go" data-ip="${ip}"`) : ''} ${h && !h.up && !out ? raw(`style="${offColor(h)}"`) : ''}>${out ? '' : i}</span>`);
     }
     const inBlock = [...byIP.values()].filter((h) => { const n = ipNum(h.ip); return n >= b.from && n <= b.to; });
-    return html`<div class="nmap"><div class="row" style="gap:10px;margin-bottom:8px">${label ? html`<b class="mono">${numIP(b.base)}/24</b>` : ''}<span class="dim small">${inBlock.filter((h) => h.up).length} online · ${inBlock.filter((h) => !h.up).length} dark</span></div><div class="ngrid">${cells}</div></div>`;
+    return html`<div class="nmap"><div class="row" style="gap:10px;margin-bottom:8px">${label ? html`<b class="mono">${numIP(b.base)}/24</b>` : ''}<span class="dim small">${inBlock.filter((h) => h.up).length} online · ${inBlock.filter((h) => !h.up).length} recently offline</span></div><div class="ngrid">${cells}</div></div>`;
   }
   function render() {
     const d = st.d;
@@ -4900,7 +5019,7 @@ function NetMapPage() {
     const subs = d.settings.subnets.filter((x) => x.on);
     if (!d.settings.on || !subs.length) return setHTML($('#nm-body'), html`<div class="panel empty">The network scan is switched off.${canChange() ? html` <a href="#/settings/network">Set it up</a>.` : ''}</div>`);
     const byIP = new Map(d.hosts.map((h) => [h.ip, h]));
-    setHTML($('#nm-body'), html`<div class="row dim small" style="gap:16px;margin-bottom:14px"><span><i class="lg ok"></i>online</span><span><i class="lg bad"></i>went dark</span><span><i class="lg none"></i>free</span><span><i class="lg ring"></i>Coremon device</span><span><i class="lg me"></i>this master</span>${subs.some((s) => s.dhcp_from) ? html`<span><i class="lg dh"></i>DHCP range</span>` : ''}<span>${netStatusLine(d)}</span></div>
+    setHTML($('#nm-body'), html`<div class="row dim small" style="gap:16px;margin-bottom:14px"><span><i class="lg ok"></i>online</span><span title="Darker the longer ago it was last seen, until it is forgotten"><i class="lg fade"></i>recently offline</span><span><i class="lg none"></i>free</span><span><i class="lg ring"></i>Coremon device</span><span><i class="lg me"></i>this master</span>${subs.some((s) => s.dhcp_from) ? html`<span><i class="lg dh"></i>DHCP range</span>` : ''}<span>${netStatusLine(d)}</span></div>
       ${subs.map((s) => {
         const [ip, p] = s.cidr.split('/'), base = ipNum(ip), size = 2 ** (32 - +p), bl = blocks(s.cidr);
         const dhcp = s.dhcp_from ? [ipNum(s.dhcp_from), ipNum(s.dhcp_to)] : null;
@@ -4910,8 +5029,8 @@ function NetMapPage() {
   return {
     interval: 10000,
     mount(el) {
-      el.innerHTML = r(html`${subTabs('network', 'map')}
-        <div class="page-head"><div><h1>Map</h1><div class="sub">Which addresses of the scanned subnets are in use</div></div></div><div id="nm-body"></div>`);
+      el.innerHTML = r(html`${subTabs('network', 'matrix')}
+        <div class="page-head"><div><h1>Matrix</h1><div class="sub">Which addresses of the scanned subnets are in use</div></div></div><div id="nm-body"></div>`);
     },
     async refresh() { st.d = await GET('network'); render(); },
     acts: {
@@ -4941,8 +5060,7 @@ function SettingsUpstream() {
     const d = st.d, u = d.upstream, addrs = d.addrs || [];
     setHTML($('#up-form'), html`<form class="form" data-submit="save"><fieldset class="plain" ${canChange() ? '' : 'disabled'}>
       <label class="checkrow"><input type="checkbox" name="enabled" ${u.enabled ? 'checked' : ''}> Monitor the internet connection as a virtual device</label>
-      <div class="dim small">Adds a special virtual device that other devices can be connected via, usually your internet router. It is the top of the network map, drawn as a cloud.
-        It is only created and removed here; switching it off also clears every "Connected via" to it. It is never the cause of "unreachable" for the devices below it.</div>
+      <div class="dim small">Adds a special virtual device that other devices can be connected via, usually your internet router. It is the top of the network map, drawn as a cloud.</div>
       <label class="field">Name<input type="text" name="name" value="${u.name}" maxlength="64" placeholder="${d.default_name}" style="max-width:320px"></label>
       <div class="dim small">Used for the cloud on the map, the summary tile and the "Connected via" choice.</div>
       <div class="field">Addresses to ping<div class="stack" style="gap:6px;max-width:320px">${[0, 1, 2].map((i) => html`<input type="text" name="addr${i}" value="${addrs[i] || ''}" placeholder="${d.defaults[i]}" spellcheck="false" autocomplete="off">`)}</div></div>
@@ -5312,7 +5430,7 @@ function SettingsGeneral() {
       const ps = lp.settings, PL = lp.limits, pg = lp.ping || {};
       st.saved = s.retention_days;
       st.savedCh = s.check_history_days;
-      el.innerHTML = r(html`${settingsHead('general', 'General', 'How the master checks, cleans up and is reached')}
+      el.innerHTML = r(html`${settingsHead('general', 'General', 'General settings for this Coremon system')}
         ${canChange() ? '' : html`<div class="notice blue">Your account is read-only: you can see these settings but not change them.</div>`}
         <div class="setgrid">
         ${block('agents', 'Agents', 'How the master works with its agents', html`
@@ -5843,7 +5961,7 @@ function SettingsIdentity() {
     const ready = d.agents.filter((a) => a.has_next).length;
     setHTML($('#id-keys'), html`
       <div class="panel panel-pad"><h2>Master payload key</h2>
-        <div class="muted small">All traffic between master and agents is encrypted and signed with this key, independent of the HTTPS certificate. Agents only accept messages signed by a key they trust. Each agent has two key slots, so a new key can be handed over in a message signed with the current one.</div>
+        <div class="muted small">All traffic between master and agents is encrypted and signed with this key, independent of the HTTPS certificate. Agents only accept messages signed by a key they trust.</div>
         ${d.full ? html`<div class="keyrow"><span class="klbl">Current key</span><code class="mono">sha256//${d.current}</code></div>
           ${d.next ? html`<div class="keyrow"><span class="klbl">New key</span><code class="mono">sha256//${d.next}</code><span class="dim small">generated ${fmtDate(d.next_at)}</span></div>` : ''}`
         : html`<div class="dim small" style="margin-top:12px">Key fingerprints are shown to administrators only.${d.rotating ? ` A new key was generated ${fmtDate(d.next_at)} and is being handed to the devices.` : ''}</div>`}
@@ -5876,7 +5994,7 @@ function SettingsIdentity() {
     const nameList = (l) => html`<div class="chips">${l.map((n) => html`<code class="mono certname">${n}</code>`)}</div>`;
     setHTML($('#id-cert'), html`
       <div class="panel panel-pad"><h2>Website certificate (HTTPS)</h2>
-        <div class="muted small">Carries the website traffic, signed by the Coremon CA below. Agents do not rely on it.</div>
+        <div class="muted small">Carries the website traffic, signed by the Coremon CA below.</div>
         ${d.full ? html`<div class="keyrow"><span class="klbl">Fingerprint</span><code class="mono">sha256//${d.https}</code></div>` : ''}
         <div class="keyrow"><span class="klbl">Valid</span><span>${fmtDate(d.cert_from)} – ${fmtDate(d.cert_until)}
           ${d.cert_until - now() < d.cert_renew_days * 86400 ? html` <span class="badge upd xs">renewing soon</span>` : ''}</span></div>

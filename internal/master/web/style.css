@@ -746,6 +746,7 @@ pre.legal { white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; lin
 .nlines.full { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 110px); mask-image: linear-gradient(to bottom, transparent 0, #000 110px); }
 .nsplit.multi > .nlog { order: -1; flex-basis: 100%; max-height: 400px; }
 .nlines > div { padding: 2px 0; }
+.nlines .nltime { font-variant-numeric: tabular-nums; opacity: 0.7; margin-right: 4px; }
 .nlines > .new { animation: nlog-in 0.5s ease-out both; }
 .nlines .empty { color: var(--muted); }
 @keyframes nlog-in { from { transform: translateY(100%); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -756,6 +757,7 @@ pre.legal { white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; lin
 .ngrid span.on { background: rgba(74, 222, 128, 0.7); color: rgba(0, 0, 0, 0.55); cursor: pointer; }
 .ngrid span.off { background: rgba(248, 113, 113, 0.8); color: rgba(0, 0, 0, 0.55); cursor: pointer; }
 .ngrid span.out { background: transparent; }
+.lg.fade { background: linear-gradient(90deg, rgba(248, 113, 113, 0.8), rgba(92, 12, 12, 0.95)); width: 22px; }
 .ngrid span.dev { outline: 2px solid var(--cyan); outline-offset: 1px; }
 .ngrid span.me { outline: 2px solid var(--violet); outline-offset: 1px; }
 .ngrid span.on:hover, .ngrid span.off:hover { filter: brightness(1.2); }

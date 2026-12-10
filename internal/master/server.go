@@ -425,6 +425,7 @@ func (s *Server) routes() http.Handler {
 	change("POST /api/ui/network/scan/now", s.handleNetScanNow)
 	change("POST /api/ui/network/vendors/refresh", s.handleOUIRefresh)
 	change("POST /api/ui/network/hosts/{ip}/name", s.handleNetHostNote)
+	change("POST /api/ui/network/macs", s.handleNetMACs)
 	view("GET /api/ui/upstream", s.handleUpstreamGet)
 	change("POST /api/ui/upstream", s.handleUpstreamSave)
 	change("POST /api/ui/upstream/via", s.handleUpstreamVia)

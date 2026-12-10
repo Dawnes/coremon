@@ -84,15 +84,15 @@ func TestNetScan(t *testing.T) {
 	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
 
 	for b, want := range map[string]int{
-		`{"on":true,"interval_min":60,"keep_min":480,"subnets":[{"cidr":"8.8.8.0/24","on":true}]}`:                                                                                   400,
-		`{"on":true,"interval_min":60,"keep_min":480,"subnets":[]}`:                                                                                                                  400,
-		`{"on":true,"interval_min":45,"keep_min":480,"subnets":[{"cidr":"10.1.0.0/24","on":true}]}`:                                                                                  400,
-		`{"on":true,"interval_min":720,"keep_min":480,"subnets":[{"cidr":"10.1.0.0/24","on":true}]}`:                                                                                 400, // keep below the interval
-		`{"on":true,"interval_min":60,"keep_min":480,"subnets":[{"cidr":"10.1.0.0/24","on":true},{"cidr":"10.1.0.128/25","on":true}]}`:                                               400, // overlap
-		`{"on":true,"interval_min":60,"keep_min":480,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.5"}]}`:                                                           400, // one end only
-		`{"on":true,"interval_min":60,"keep_min":480,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.5","dhcp_to":"10.1.0.7"}]}`:                                      400, // broadcast
-		`{"on":true,"interval_min":60,"keep_min":480,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.6","dhcp_to":"10.1.0.5"}]}`:                                      400, // backwards
-		`{"on":true,"interval_min":60,"keep_min":480,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.5","dhcp_to":"10.1.0.6"},{"cidr":"192.168.9.0/24","on":false}]}`: 200,
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"8.8.8.0/24","on":true}]}`:                                                                                   400,
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[]}`:                                                                                                                  400,
+		`{"on":true,"interval_min":45,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/24","on":true}]}`:                                                                                  400,
+		`{"on":true,"interval_min":720,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/24","on":true}]}`:                                                                                 400, // keep below the interval
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/24","on":true},{"cidr":"10.1.0.128/25","on":true}]}`:                                               400, // overlap
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.5"}]}`:                                                           400, // one end only
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.5","dhcp_to":"10.1.0.7"}]}`:                                      400, // broadcast
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.6","dhcp_to":"10.1.0.5"}]}`:                                      400, // backwards
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.5","dhcp_to":"10.1.0.6"},{"cidr":"192.168.9.0/24","on":false}]}`: 200,
 	} {
 		if code, out := c.do("POST", "/api/ui/network/scan", b); code != want {
 			t.Errorf("%s: %d %s, want %d", b, code, out, want)
@@ -105,7 +105,7 @@ func TestNetScan(t *testing.T) {
 	if tasks["netscan"] != "1 subnet · 6 addresses · every 1 hour" || tasks["vendors"] == "" {
 		t.Errorf("upcoming tasks: %v", tasks)
 	}
-	if code, _ := ro.do("POST", "/api/ui/network/scan", `{"on":false,"interval_min":60,"keep_min":480,"subnets":[]}`); code != 403 {
+	if code, _ := ro.do("POST", "/api/ui/network/scan", `{"on":false,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[]}`); code != 403 {
 		t.Errorf("read-only user changed the scan: %d", code)
 	}
 
@@ -282,13 +282,69 @@ func TestNetScan(t *testing.T) {
 		t.Errorf("dhcp use: %v", dv.Use)
 	}
 
+	// MAC addresses: unknown at first, a private one flagged; an admin marks
+	// one as known with a name, which then names it everywhere.
+	answer["10.1.0.4"] = true
+	neighbours = func() map[string]string {
+		return map[string]string{"10.1.0.5": "b8:27:eb:00:00:01", "10.1.0.6": "b8:27:eb:00:00:01", "10.1.0.4": "da:a1:19:00:00:02"}
+	}
+	s.netScanRound(cfg, time.Now())
+	type macView struct {
+		MACs []netMACView `json:"macs"`
+	}
+	macs := func() map[string]netMACView {
+		_, b := c.do("GET", "/api/ui/network", "")
+		var v macView
+		json.Unmarshal([]byte(b), &v)
+		out := map[string]netMACView{}
+		for _, m := range v.MACs {
+			out[m.MAC] = m
+		}
+		return out
+	}
+	ms := macs()
+	if m := ms["b8:27:eb:00:00:01"]; m.Status != "unknown" || m.Private || !m.Online {
+		t.Errorf("pi MAC: %+v", m)
+	}
+	if m := ms["da:a1:19:00:00:02"]; m.Status != "unknown" || !m.Private || m.IP != "10.1.0.4" {
+		t.Errorf("private MAC: %+v", m)
+	}
+	if code, _ := ro.do("POST", "/api/ui/network/macs", `{"macs":["b8:27:eb:00:00:01"],"known":true}`); code != 403 {
+		t.Errorf("read-only marking: %d", code)
+	}
+	if code, b := c.do("POST", "/api/ui/network/macs", `{"macs":["b8:27:eb:00:00:01"],"known":true,"name":"garden pi"}`); code != 200 {
+		t.Fatalf("mark known: %d %s", code, b)
+	}
+	if m := macs()["b8:27:eb:00:00:01"]; m.Status != "known" || m.Name != "garden pi" || m.KnownBy != "admin" {
+		t.Errorf("known: %+v", m)
+	}
+	if h := get(c).Hosts[3]; h.IP != "10.1.0.5" || h.Name != "garden pi" || h.NameFrom != "known" {
+		t.Errorf("known name on the list: %+v", h)
+	}
+	c.do("POST", "/api/ui/network/macs", `{"macs":["b8:27:eb:00:00:01"],"known":false}`)
+	if m := macs()["b8:27:eb:00:00:01"]; m.Status != "unknown" || m.NameFrom == "known" {
+		t.Errorf("unknown again: %+v", m)
+	}
+	// Not seen for longer than the forget time: gone.
+	delete(answer, "10.1.0.4")
+	s.net.mu.Lock()
+	s.net.f.MACs["da:a1:19:00:00:02"].Last -= 15 * 86400
+	s.net.mu.Unlock()
+	s.netScanRound(cfg, time.Now())
+	if _, ok := macs()["da:a1:19:00:00:02"]; ok {
+		t.Error("old MAC not forgotten")
+	}
+	if !strings.Contains(s.audit.list("", "", 20)[0].Action, "network.mac_") {
+		t.Errorf("marking not in the audit log")
+	}
+
 	// A paused subnet keeps its addresses and log; a removed one forgets them at once.
-	c.do("POST", "/api/ui/network/scan", `{"on":true,"interval_min":60,"keep_min":480,"subnets":[{"cidr":"10.1.0.0/29","on":false},{"cidr":"192.168.9.0/24","on":true}]}`)
+	c.do("POST", "/api/ui/network/scan", `{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/29","on":false},{"cidr":"192.168.9.0/24","on":true}]}`)
 	if s.net.f.Hosts["10.1.0.2"] == nil || s.net.f.Log["10.1.0.0/29"] == nil {
 		t.Error("paused subnet forgotten")
 	}
-	c.do("POST", "/api/ui/network/scan", `{"on":true,"interval_min":60,"keep_min":480,"subnets":[{"cidr":"192.168.9.0/24","on":true}]}`)
-	if len(s.net.f.Hosts) != 0 || s.net.f.Log["10.1.0.0/29"] != nil {
+	c.do("POST", "/api/ui/network/scan", `{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"192.168.9.0/24","on":true}]}`)
+	if len(s.net.f.Hosts) != 0 || s.net.f.Log["10.1.0.0/29"] != nil || len(s.net.f.MACs) != 0 {
 		t.Error("removed subnet not forgotten")
 	}
 

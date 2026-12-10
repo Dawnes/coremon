@@ -1,6 +1,6 @@
 package master
 
-// Network scan (Settings → Network scan; Network → List, Map): every interval the master pings
+// Network scan (Settings → Network scan; Network → List, Matrix): every interval the master pings
 // every address of up to five private subnets. An address that answers is
 // remembered with its MAC address (from the master's own neighbour table,
 // so only for subnets it sits in) and its reverse-DNS name; one that stops
@@ -31,6 +31,33 @@ type NetScanSettings struct {
 	IntervalMin int         `json:"interval_min"`
 	KeepMin     int         `json:"keep_min"` // see netKeepOK
 	Subnets     []NetSubnet `json:"subnets"`
+	// ForgetDays: a MAC address not seen this long leaves Network → MAC Addresses.
+	ForgetDays int `json:"forget_days"`
+}
+
+const (
+	defaultNetForget = 14
+	maxNetForget     = 31
+)
+
+// netMAC: one MAC address seen by the scan (Network → MAC Addresses): where
+// it was last, and whether an admin marked it as known.
+type netMAC struct {
+	MAC     string `json:"mac"`
+	IP      string `json:"ip"`
+	First   int64  `json:"first"`
+	Last    int64  `json:"last"`
+	Known   bool   `json:"known,omitempty"`
+	Name    string `json:"name,omitempty"` // given when marking it as known
+	KnownBy string `json:"known_by,omitempty"`
+	KnownAt int64  `json:"known_at,omitempty"`
+}
+
+// privateMAC: a locally administered address, as phones and computers use
+// for privacy instead of their card's own address.
+func privateMAC(mac string) bool {
+	m, err := net.ParseMAC(mac)
+	return err == nil && len(m) > 0 && m[0]&0x02 != 0
 }
 
 type NetSubnet struct {
@@ -122,6 +149,10 @@ func (n *NetScanSettings) normalize() {
 		n.KeepMin = defaultNetKeep
 	}
 	n.KeepMin = clamp(n.KeepMin, netMinKeep(n.IntervalMin), maxNetKeep)
+	if n.ForgetDays == 0 {
+		n.ForgetDays = defaultNetForget
+	}
+	n.ForgetDays = clamp(n.ForgetDays, 1, maxNetForget)
 	if n.Subnets == nil {
 		n.Subnets = []NetSubnet{}
 	}
@@ -201,6 +232,7 @@ type netScanFile struct {
 	TookMS   int64                 `json:"took_ms"` // how long it took
 	Hosts    map[string]*netHost   `json:"hosts"`
 	Log      map[string][]netEvent `json:"log,omitempty"` // per subnet, oldest first
+	MACs     map[string]*netMAC    `json:"macs,omitempty"`
 	OUIAt    int64                 `json:"oui_at,omitempty"`
 	OUITry   int64                 `json:"oui_try,omitempty"`
 	OUIErr   string                `json:"oui_error,omitempty"`
@@ -442,6 +474,11 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 			named[h.MAC] = true
 		}
 	}
+	for mac, m := range s.net.f.MACs {
+		if m.Name != "" {
+			named[mac] = true
+		}
+	}
 	for ip := range answered {
 		if routedOf[ip] {
 			continue
@@ -478,7 +515,7 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 	keep := int64(cfg.KeepMin) * 60
 	ev := newNetEvents(cfg, now)
 	s.net.mu.Lock()
-	label := func(h *netHost) string { return netLabel(h, own, match) }
+	label := func(h *netHost) string { return netLabel(h, own, match, s.net.f.MACs) }
 	var found, back []string
 	for ip := range answered {
 		h := s.net.f.Hosts[ip]
@@ -548,6 +585,7 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 		}
 	}
 	ev.commit(&s.net.f, answered)
+	s.macRound(cfg, answered, match, now)
 	s.net.f.LastScan = now
 	s.net.err, s.net.f.Found, s.net.f.TookMS = "", len(answered), time.Since(start).Milliseconds()
 	s.net.mu.Unlock()
@@ -640,6 +678,12 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	for c, l := range s.net.f.Log {
 		netLog[c] = append([]netEvent(nil), l...)
 	}
+	macName := map[string]string{} // names given when marking a MAC as known
+	for mac, x := range s.net.f.MACs {
+		if x.Name != "" {
+			macName[mac] = x.Name
+		}
+	}
 	s.net.mu.Unlock()
 
 	s.st.mu.Lock()
@@ -662,6 +706,8 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 			v.Master, v.Name, v.NameFrom = true, "Coremon master", "master"
 		case v.Device != nil:
 			v.Name, v.NameFrom = m.name(*v.Device), "device"
+		case macName[h.MAC] != "":
+			v.Name, v.NameFrom = macName[h.MAC], "known"
 		case h.Note != "":
 			v.Name, v.NameFrom = h.Note, "note"
 		case h.DNS != "":
@@ -725,7 +771,7 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(out, func(i, j int) bool {
 		return ipToU32(net.ParseIP(out[i].IP).To4()) < ipToU32(net.ParseIP(out[j].IP).To4())
 	})
-	writeJSON(w, map[string]any{"settings": cfg, "hosts": out, "log": netLog, "dhcp_use": dhcpUse, "status": status, "intervals": netScanIntervals,
+	writeJSON(w, map[string]any{"settings": cfg, "hosts": out, "log": netLog, "dhcp_use": dhcpUse, "macs": s.macViews(out, m, own), "status": status, "intervals": netScanIntervals,
 		"limits": map[string]int{"keep_max": maxNetKeep, "subnets_max": maxNetSubnets, "prefix_min": minNetPrefix, "prefix_max": maxNetPrefix}})
 }
 
@@ -740,7 +786,7 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !netKeepOK(req.KeepMin, req.IntervalMin) {
-		bad(fmt.Sprintf("keep dark devices %s to 7 days, in half hours up to a day and whole hours above it (not less than the scan interval)", pushDur(int64(netMinKeep(req.IntervalMin))*60)))
+		bad(fmt.Sprintf("keep recently offline devices %s to 7 days, in half hours up to a day and whole hours above it (not less than the scan interval)", pushDur(int64(netMinKeep(req.IntervalMin))*60)))
 		return
 	}
 	if len(req.Subnets) > maxNetSubnets {
@@ -780,7 +826,11 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 		bad("set at least one subnet to On")
 		return
 	}
-	nu := NetScanSettings{On: req.On, IntervalMin: req.IntervalMin, KeepMin: req.KeepMin, Subnets: subs}
+	if req.ForgetDays < 1 || req.ForgetDays > maxNetForget {
+		bad(fmt.Sprintf("forget MAC addresses after 1 to %d days", maxNetForget))
+		return
+	}
+	nu := NetScanSettings{On: req.On, IntervalMin: req.IntervalMin, KeepMin: req.KeepMin, Subnets: subs, ForgetDays: req.ForgetDays}
 	if nu.Subnets == nil {
 		nu.Subnets = []NetSubnet{}
 	}
@@ -801,6 +851,16 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 		}
 		if !keep {
 			delete(s.net.f.Hosts, ip)
+			forgot++
+		}
+	}
+	for mac, m := range s.net.f.MACs {
+		x, keep := net.ParseIP(m.IP), false
+		for _, n := range nets {
+			keep = keep || (x != nil && n.Contains(x))
+		}
+		if !keep {
+			delete(s.net.f.MACs, mac)
 			forgot++
 		}
 	}
@@ -825,7 +885,10 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 		changes = append(changes, fmt.Sprintf("every %s", pushDur(int64(nu.IntervalMin)*60)))
 	}
 	if nu.KeepMin != old.KeepMin {
-		changes = append(changes, "keep dark devices "+pushDur(int64(nu.KeepMin)*60))
+		changes = append(changes, "keep recently offline devices "+pushDur(int64(nu.KeepMin)*60))
+	}
+	if nu.ForgetDays != old.ForgetDays {
+		changes = append(changes, fmt.Sprintf("forget MAC addresses after %d days", nu.ForgetDays))
 	}
 	subText := func(xs []NetSubnet) string {
 		var p []string

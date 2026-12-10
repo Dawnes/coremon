@@ -1,6 +1,6 @@
 package master
 
-// The change log of the network scan (Network → Map): per subnet the last
+// The change log of the network scan (Network → Matrix): per subnet the last
 // netLogMax changes, kept in netscan.json and in backups.
 
 import (
@@ -101,7 +101,7 @@ func (e *netEvents) commit(f *netScanFile, answered map[string]bool) {
 }
 
 // netLabel: the best name of a host for the log ("" when it has none).
-func netLabel(h *netHost, own map[string]bool, m netMatch) string {
+func netLabel(h *netHost, own map[string]bool, m netMatch, macs map[string]*netMAC) string {
 	switch {
 	case own[h.IP]:
 		return "Coremon master"
@@ -109,6 +109,8 @@ func netLabel(h *netHost, own map[string]bool, m netMatch) string {
 		return m.name(m.byIP[h.IP])
 	case h.MAC != "" && m.byMAC[h.MAC].Name != "":
 		return m.name(m.byMAC[h.MAC])
+	case h.MAC != "" && macs[h.MAC] != nil && macs[h.MAC].Name != "":
+		return macs[h.MAC].Name
 	case h.Note != "":
 		return h.Note
 	case h.DNS != "":
