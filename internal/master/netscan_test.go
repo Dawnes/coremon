@@ -85,15 +85,15 @@ func TestNetScan(t *testing.T) {
 	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
 
 	for b, want := range map[string]int{
-		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"8.8.8.0/24","on":true}]}`:                                                                                   400,
-		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[]}`:                                                                                                                  400,
-		`{"on":true,"interval_min":45,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/24","on":true}]}`:                                                                                  400,
-		`{"on":true,"interval_min":720,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/24","on":true}]}`:                                                                                 400, // keep below the interval
-		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/24","on":true},{"cidr":"10.1.0.128/25","on":true}]}`:                                               400, // overlap
-		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.5"}]}`:                                                           400, // one end only
-		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.5","dhcp_to":"10.1.0.7"}]}`:                                      400, // broadcast
-		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.6","dhcp_to":"10.1.0.5"}]}`:                                      400, // backwards
-		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/29","on":true,"dhcp_from":"10.1.0.5","dhcp_to":"10.1.0.6"},{"cidr":"192.168.9.0/24","on":false}]}`: 200,
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"8.8.8.0/24","on":true}]}`:                                                                                      400,
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[]}`:                                                                                                                     400,
+		`{"on":true,"interval_min":45,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.77.0.0/24","on":true}]}`:                                                                                    400,
+		`{"on":true,"interval_min":720,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.77.0.0/24","on":true}]}`:                                                                                   400, // keep below the interval
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.77.0.0/24","on":true},{"cidr":"10.77.0.128/25","on":true}]}`:                                                400, // overlap
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.77.0.0/29","on":true,"dhcp_from":"10.77.0.5"}]}`:                                                            400, // one end only
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.77.0.0/29","on":true,"dhcp_from":"10.77.0.5","dhcp_to":"10.77.0.7"}]}`:                                      400, // broadcast
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.77.0.0/29","on":true,"dhcp_from":"10.77.0.6","dhcp_to":"10.77.0.5"}]}`:                                      400, // backwards
+		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.77.0.0/29","on":true,"dhcp_from":"10.77.0.5","dhcp_to":"10.77.0.6"},{"cidr":"192.168.9.0/24","on":false}]}`: 200,
 	} {
 		if code, out := c.do("POST", "/api/ui/network/scan", b); code != want {
 			t.Errorf("%s: %d %s, want %d", b, code, out, want)
@@ -110,9 +110,9 @@ func TestNetScan(t *testing.T) {
 		t.Errorf("read-only user changed the scan: %d", code)
 	}
 
-	// 10.1.0.0/29: .2 and .5 answer; .2 is an agentless device.
-	c.do("POST", "/api/ui/locals", `{"name":"nas","address":"10.1.0.2"}`)
-	answer := map[string]bool{"10.1.0.2": true, "10.1.0.5": true}
+	// 10.77.0.0/29: .2 and .5 answer; .2 is an agentless device.
+	c.do("POST", "/api/ui/locals", `{"name":"nas","address":"10.77.0.2"}`)
+	answer := map[string]bool{"10.77.0.2": true, "10.77.0.5": true}
 	s.pinger = func(ctx context.Context, ip net.IP, _ time.Duration) (time.Duration, error) {
 		if answer[ip.String()] {
 			return time.Millisecond, nil
@@ -124,14 +124,14 @@ func TestNetScan(t *testing.T) {
 	asked := map[string]int{}
 	localName = func(_ context.Context, ip string) string {
 		asked[ip]++
-		if ip == "10.1.0.3" {
+		if ip == "10.77.0.3" {
 			return "laser.local"
 		}
 		return ""
 	}
-	neighbours = func() map[string]string { return map[string]string{"10.1.0.5": "b8:27:eb:00:00:01"} }
+	neighbours = func() map[string]string { return map[string]string{"10.77.0.5": "b8:27:eb:00:00:01"} }
 	reverseName = func(_ context.Context, ip string) string {
-		if ip == "10.1.0.5" {
+		if ip == "10.77.0.5" {
 			return "pi.fritz.box"
 		}
 		return ""
@@ -140,9 +140,9 @@ func TestNetScan(t *testing.T) {
 	s.net.oui = map[string]string{"B827EB": "Raspberry Pi Foundation"}
 	s.net.mu.Unlock()
 
-	// The master itself is 10.1.0.1, so the subnet is directly attached.
+	// The master itself is 10.77.0.1, so the subnet is directly attached.
 	s.ipMu.Lock()
-	s.ipCache, s.ipAt = map[string]bool{"10.1.0.1": true}, time.Now()
+	s.ipCache, s.ipAt = map[string]bool{"10.77.0.1": true}, time.Now()
 	s.ipMu.Unlock()
 	cfg := s.netSettings()
 	s.netScanRound(cfg, time.Now())
@@ -168,10 +168,10 @@ func TestNetScan(t *testing.T) {
 	if len(v.Hosts) != 2 {
 		t.Fatalf("hosts: %+v", v.Hosts)
 	}
-	if h := v.Hosts[0]; h.IP != "10.1.0.2" || h.Device == nil || h.Name != "nas" || h.NameFrom != "device" {
+	if h := v.Hosts[0]; h.IP != "10.77.0.2" || h.Device == nil || h.Name != "nas" || h.NameFrom != "device" {
 		t.Errorf("device match: %+v", h)
 	}
-	if h := v.Hosts[1]; h.IP != "10.1.0.5" || h.Name != "pi.fritz.box" || h.NameFrom != "dns" || h.Vendor != "Raspberry Pi Foundation" || h.MAC == "" {
+	if h := v.Hosts[1]; h.IP != "10.77.0.5" || h.Name != "pi.fritz.box" || h.NameFrom != "dns" || h.Vendor != "Raspberry Pi Foundation" || h.MAC == "" {
 		t.Errorf("unknown host: %+v", h)
 	}
 	if !v.Hosts[1].Up {
@@ -179,7 +179,7 @@ func TestNetScan(t *testing.T) {
 	}
 
 	// A name given by hand wins over DNS.
-	if code, _ := c.do("POST", "/api/ui/network/hosts/10.1.0.5/name", `{"note":"kitchen pi"}`); code != 200 {
+	if code, _ := c.do("POST", "/api/ui/network/hosts/10.77.0.5/name", `{"note":"kitchen pi"}`); code != 200 {
 		t.Fatal("name")
 	}
 	if h := get(c).Hosts[1]; h.Name != "kitchen pi" || h.NameFrom != "note" {
@@ -187,13 +187,13 @@ func TestNetScan(t *testing.T) {
 	}
 
 	// .5 goes dark: red, then forgotten after the keep time.
-	delete(answer, "10.1.0.5")
+	delete(answer, "10.77.0.5")
 	s.netScanRound(cfg, time.Now())
 	if h := get(c).Hosts[1]; h.Up {
 		t.Error("dark host still up")
 	}
 	s.net.mu.Lock()
-	s.net.f.Hosts["10.1.0.5"].LastSeen -= 9 * 3600
+	s.net.f.Hosts["10.77.0.5"].LastSeen -= 9 * 3600
 	s.net.mu.Unlock()
 	s.netScanRound(cfg, time.Now())
 	if len(get(c).Hosts) != 1 {
@@ -202,20 +202,20 @@ func TestNetScan(t *testing.T) {
 
 	// The pi comes back on .5, then moves to .6 with the same MAC: .5 is
 	// forgotten at once and its name moves along.
-	answer["10.1.0.5"] = true
+	answer["10.77.0.5"] = true
 	s.netScanRound(cfg, time.Now())
-	c.do("POST", "/api/ui/network/hosts/10.1.0.5/name", `{"note":"kitchen pi"}`)
-	delete(answer, "10.1.0.5")
-	answer["10.1.0.6"] = true
-	neighbours = func() map[string]string { return map[string]string{"10.1.0.6": "b8:27:eb:00:00:01"} }
+	c.do("POST", "/api/ui/network/hosts/10.77.0.5/name", `{"note":"kitchen pi"}`)
+	delete(answer, "10.77.0.5")
+	answer["10.77.0.6"] = true
+	neighbours = func() map[string]string { return map[string]string{"10.77.0.6": "b8:27:eb:00:00:01"} }
 	s.netScanRound(cfg, time.Now())
-	if hs := get(c).Hosts; len(hs) != 2 || hs[1].IP != "10.1.0.6" || hs[1].Name != "kitchen pi" || !hs[1].DHCP || hs[0].DHCP {
+	if hs := get(c).Hosts; len(hs) != 2 || hs[1].IP != "10.77.0.6" || hs[1].Name != "kitchen pi" || !hs[1].DHCP || hs[0].DHCP {
 		t.Errorf("MAC moved: %+v", hs)
 	}
 	// One MAC answering on two addresses at once: both stay.
-	answer["10.1.0.5"] = true
+	answer["10.77.0.5"] = true
 	neighbours = func() map[string]string {
-		return map[string]string{"10.1.0.5": "b8:27:eb:00:00:01", "10.1.0.6": "b8:27:eb:00:00:01"}
+		return map[string]string{"10.77.0.5": "b8:27:eb:00:00:01", "10.77.0.6": "b8:27:eb:00:00:01"}
 	}
 	s.netScanRound(cfg, time.Now())
 	if hs := get(c).Hosts; len(hs) != 3 {
@@ -229,14 +229,14 @@ func TestNetScan(t *testing.T) {
 	_, lb := ro.do("GET", "/api/ui/network", "")
 	json.Unmarshal([]byte(lb), &lv)
 	var kinds []string
-	for _, e := range lv.Log["10.1.0.0/29"] {
+	for _, e := range lv.Log["10.77.0.0/29"] {
 		kinds = append(kinds, e.Kind+" "+e.IP+" "+e.Name+" "+e.To)
 	}
 	// Every line of the pi shows its current name (found by its MAC); it now
 	// answers at .5 and .6 alike, so the lower address's name counts.
-	want := []string{"first   ", "lost 10.1.0.5 pi.fritz.box ", "gone 10.1.0.5 pi.fritz.box ", "found 10.1.0.5 pi.fritz.box ",
-		"moved 10.1.0.5 pi.fritz.box 10.1.0.6", "found 10.1.0.5 pi.fritz.box "}
-	if strings.Join(kinds, "|") != strings.Join(want, "|") || lv.Log["10.1.0.0/29"][0].Count != 2 {
+	want := []string{"first   ", "lost 10.77.0.5 pi.fritz.box ", "gone 10.77.0.5 pi.fritz.box ", "found 10.77.0.5 pi.fritz.box ",
+		"moved 10.77.0.5 pi.fritz.box 10.77.0.6", "found 10.77.0.5 pi.fritz.box "}
+	if strings.Join(kinds, "|") != strings.Join(want, "|") || lv.Log["10.77.0.0/29"][0].Count != 2 {
 		t.Errorf("change log:\n got %q\nwant %q", kinds, want)
 	}
 
@@ -248,7 +248,7 @@ func TestNetScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s2.net.f.Hosts["10.1.0.2"] == nil || !s2.st.st.NetScan.On || len(s2.net.f.Log["10.1.0.0/29"]) != 6 {
+	if s2.net.f.Hosts["10.77.0.2"] == nil || !s2.st.st.NetScan.On || len(s2.net.f.Log["10.77.0.0/29"]) != 6 {
 		t.Error("not kept across a restart")
 	}
 
@@ -263,33 +263,33 @@ func TestNetScan(t *testing.T) {
 	if len(asked) != 0 {
 		t.Errorf("named devices asked for their name: %v", asked)
 	}
-	answer["10.1.0.3"] = true
+	answer["10.77.0.3"] = true
 	s.netScanRound(cfg, time.Now())
 	s.netScanRound(cfg, time.Now())
-	if asked["10.1.0.3"] != 1 || len(asked) != 1 {
+	if asked["10.77.0.3"] != 1 || len(asked) != 1 {
 		t.Errorf("asked: %v", asked)
 	}
 	// A device that does not answer is asked again once a day; one that
 	// answered is not.
-	answer["10.1.0.4"] = true
+	answer["10.77.0.4"] = true
 	s.netScanRound(cfg, time.Now())
 	s.netScanRound(cfg, time.Now())
-	if asked["10.1.0.4"] != 1 {
-		t.Errorf("silent device asked %d times in one day", asked["10.1.0.4"])
+	if asked["10.77.0.4"] != 1 {
+		t.Errorf("silent device asked %d times in one day", asked["10.77.0.4"])
 	}
 	s.net.mu.Lock()
-	s.net.f.Hosts["10.1.0.4"].LocalAt -= 25 * 3600
-	s.net.f.Hosts["10.1.0.3"].LocalAt -= 25 * 3600
+	s.net.f.Hosts["10.77.0.4"].LocalAt -= 25 * 3600
+	s.net.f.Hosts["10.77.0.3"].LocalAt -= 25 * 3600
 	s.net.mu.Unlock()
 	if !slices.ContainsFunc(s.masterTasks(time.Now()), func(u upcomingTask) bool { return u.Key == "netnames" }) {
 		t.Error("name lookup retry not in the upcoming tasks")
 	}
 	s.netScanRound(cfg, time.Now())
-	if asked["10.1.0.4"] != 2 || asked["10.1.0.3"] != 1 {
+	if asked["10.77.0.4"] != 2 || asked["10.77.0.3"] != 1 {
 		t.Errorf("after a day: %v", asked)
 	}
-	delete(answer, "10.1.0.4")
-	if h := get(c).Hosts[1]; h.IP != "10.1.0.3" || h.Name != "laser.local" || h.NameFrom != "local" {
+	delete(answer, "10.77.0.4")
+	if h := get(c).Hosts[1]; h.IP != "10.77.0.3" || h.Name != "laser.local" || h.NameFrom != "local" {
 		t.Errorf("own name: %+v", h)
 	}
 	// DHCP range use: answering addresses in the range / its size.
@@ -299,15 +299,15 @@ func TestNetScan(t *testing.T) {
 	_, db := c.do("GET", "/api/ui/network", "")
 	json.Unmarshal([]byte(db), &dv)
 	t.Logf("dhcp use: %v", dv.Use)
-	if u := dv.Use["10.1.0.0/29"]; u == nil || u["size"] == 0 || u["up"] > u["size"] {
+	if u := dv.Use["10.77.0.0/29"]; u == nil || u["size"] == 0 || u["up"] > u["size"] {
 		t.Errorf("dhcp use: %v", dv.Use)
 	}
 
 	// MAC addresses: unknown at first, a private one flagged; an admin marks
 	// one as known with a name, which then names it everywhere.
-	answer["10.1.0.4"] = true
+	answer["10.77.0.4"] = true
 	neighbours = func() map[string]string {
-		return map[string]string{"10.1.0.5": "b8:27:eb:00:00:01", "10.1.0.6": "b8:27:eb:00:00:01", "10.1.0.4": "da:a1:19:00:00:02"}
+		return map[string]string{"10.77.0.5": "b8:27:eb:00:00:01", "10.77.0.6": "b8:27:eb:00:00:01", "10.77.0.4": "da:a1:19:00:00:02"}
 	}
 	s.netScanRound(cfg, time.Now())
 	type macView struct {
@@ -327,7 +327,7 @@ func TestNetScan(t *testing.T) {
 	if m := ms["b8:27:eb:00:00:01"]; m.Status != "unknown" || m.Private || !m.Online {
 		t.Errorf("pi MAC: %+v", m)
 	}
-	if m := ms["da:a1:19:00:00:02"]; m.Status != "unknown" || !m.Private || m.IP != "10.1.0.4" {
+	if m := ms["da:a1:19:00:00:02"]; m.Status != "unknown" || !m.Private || m.IP != "10.77.0.4" {
 		t.Errorf("private MAC: %+v", m)
 	}
 	if code, _ := ro.do("POST", "/api/ui/network/macs", `{"macs":["b8:27:eb:00:00:01"],"known":true}`); code != 403 {
@@ -339,7 +339,7 @@ func TestNetScan(t *testing.T) {
 	if m := macs()["b8:27:eb:00:00:01"]; m.Status != "known" || m.Name != "garden pi" || m.KnownBy != "admin" {
 		t.Errorf("known: %+v", m)
 	}
-	if h := get(c).Hosts[3]; h.IP != "10.1.0.5" || h.Name != "garden pi" || h.NameFrom != "known" {
+	if h := get(c).Hosts[3]; h.IP != "10.77.0.5" || h.Name != "garden pi" || h.NameFrom != "known" {
 		t.Errorf("known name on the list: %+v", h)
 	}
 	c.do("POST", "/api/ui/network/macs", `{"macs":["b8:27:eb:00:00:01"],"known":false}`)
@@ -347,7 +347,7 @@ func TestNetScan(t *testing.T) {
 		t.Errorf("unknown again: %+v", m)
 	}
 	// Not seen for longer than the forget time: gone.
-	delete(answer, "10.1.0.4")
+	delete(answer, "10.77.0.4")
 	s.net.mu.Lock()
 	s.net.f.MACs["da:a1:19:00:00:02"].Last -= 15 * 86400
 	s.net.mu.Unlock()
@@ -360,12 +360,12 @@ func TestNetScan(t *testing.T) {
 	}
 
 	// A paused subnet keeps its addresses and log; a removed one forgets them at once.
-	c.do("POST", "/api/ui/network/scan", `{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.1.0.0/29","on":false},{"cidr":"192.168.9.0/24","on":true}]}`)
-	if s.net.f.Hosts["10.1.0.2"] == nil || s.net.f.Log["10.1.0.0/29"] == nil {
+	c.do("POST", "/api/ui/network/scan", `{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"10.77.0.0/29","on":false},{"cidr":"192.168.9.0/24","on":true}]}`)
+	if s.net.f.Hosts["10.77.0.2"] == nil || s.net.f.Log["10.77.0.0/29"] == nil {
 		t.Error("paused subnet forgotten")
 	}
 	c.do("POST", "/api/ui/network/scan", `{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"192.168.9.0/24","on":true}]}`)
-	if len(s.net.f.Hosts) != 0 || s.net.f.Log["10.1.0.0/29"] != nil || len(s.net.f.MACs) != 0 {
+	if len(s.net.f.Hosts) != 0 || s.net.f.Log["10.77.0.0/29"] != nil || len(s.net.f.MACs) != 0 {
 		t.Error("removed subnet not forgotten")
 	}
 

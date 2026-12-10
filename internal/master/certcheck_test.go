@@ -20,7 +20,7 @@ func TestCertificateCheck(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	s.st.mu.Lock()
-	s.st.st.Locals["l_web"] = &LocalDevice{ID: "l_web", Name: "web", Checks: Checks{Address: "10.1.0.8"}}
+	s.st.st.Locals["l_web"] = &LocalDevice{ID: "l_web", Name: "web", Checks: Checks{Address: "10.77.0.8"}}
 	s.st.mu.Unlock()
 	srv := httptest.NewTLSServer(s.routes())
 	defer srv.Close()

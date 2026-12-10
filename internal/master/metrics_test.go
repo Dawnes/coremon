@@ -20,8 +20,8 @@ func TestAgentMetrics(t *testing.T) {
 	now := time.Now()
 	s.st.mu.Lock()
 	s.st.st.Agents["a_web"] = &Agent{ID: "a_web", Name: "web", Status: StatusActive, LastSeen: now.Unix(), CoreVersion: "0.3.12",
-		Facts: proto.Facts{IPs: []string{"10.1.0.5"}}}
-	s.st.st.Locals["l_fw"] = &LocalDevice{ID: "l_fw", Name: "fw", Checks: Checks{Address: "10.1.0.1"}}
+		Facts: proto.Facts{IPs: []string{"10.77.0.5"}}}
+	s.st.st.Locals["l_fw"] = &LocalDevice{ID: "l_fw", Name: "fw", Checks: Checks{Address: "10.77.0.1"}}
 	s.st.mu.Unlock()
 	srv := httptest.NewTLSServer(s.routes())
 	defer srv.Close()
@@ -108,7 +108,7 @@ func TestAgentMetrics(t *testing.T) {
 		t.Errorf("offline: down %d", v.Checks.SvcDown)
 	}
 	// A check from outside gets the agent's address then.
-	if code, b := c.do("POST", "/api/ui/locals/a_web/services", `{"preset":"ssh"}`); code != 200 || a.Checks.Address != "10.1.0.5" {
+	if code, b := c.do("POST", "/api/ui/locals/a_web/services", `{"preset":"ssh"}`); code != 200 || a.Checks.Address != "10.77.0.5" {
 		t.Errorf("ssh after metrics: %d %s %q", code, b, a.Checks.Address)
 	}
 	// Changing the mount starts over; the limit does not.
