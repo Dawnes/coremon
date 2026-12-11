@@ -568,29 +568,30 @@ function showLogin() {
 }
 
 const NAV = [
-  ['dashboard', 'dash', 'Dashboard'],
+  ['devices', 'dash', 'Devices'],
   ['network', 'network', 'Network'],
   ['activity', 'jobs', 'Activity'],
   ['settings', 'cog', 'Settings'],
   ['about', 'info', 'About'],
 ];
 const SUBNAV = {
-  dashboard: () => [['cards', 'Device Cards'], ['list', 'Device List'], ['apps', 'Application List'], ['map', 'Map']],
+  devices: () => [['cards', 'Cards'], ['list', 'List'], ['apps', 'Applications'], ['map', 'Map']],
   network: () => [['list', 'List'], ['matrix', 'Matrix'], ['macs', 'MAC Addresses']],
   about: () => [['about', 'About'], ['license', 'License']],
   activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
   settings: () => [['general', 'General'], ['upstream', 'Upstream'], ...(canChange() ? [['network', 'Network scan'], ['notifications', 'Notifications']] : []), ...(canChange() ? [['users', 'Users']] : []), ['identity', 'Identity'], ...(canChange() ? [['backups', 'Backups']] : []), ['updates', 'Updates']],
 };
-// The breadcrumb on a device page: back to the Dashboard page it was opened from.
-const crumbs = (name) => html`<div class="crumbs"><a href="#/dashboard/${lastDashSub}">${icon('back')}${(SUBNAV.dashboard().find(([k]) => k === lastDashSub) || [, 'Device Cards'])[1]}</a><span class="sep">›</span><span class="cur">${name}</span></div>`;
+// The breadcrumb on a device page: back to the Devices page it was opened from.
+const crumbs = (name) => html`<div class="crumbs"><a href="#/devices/${backSub()}">${icon('back')}${SUBNAV.devices().find(([k]) => k === backSub())[1]}</a><span class="sep">›</span><span class="cur">${name}</span></div>`;
 function currentRoute() {
   const p = location.hash.replace(/^#\/?/, '').split('/');
   if (SUBNAV[p[0]]) {
     const items = SUBNAV[p[0]]();
-    return [p[0], items.some(([k]) => k === p[1]) ? p[1] : items[0][0]];
+    if (items.some(([k]) => k === p[1])) return [p[0], p[1]];
+    return [p[0], p[0] === 'devices' ? devicesHome() : items[0][0]];
   }
-  if (p[0] === '') return ['dashboard', 'cards'];
-  if (p[0] === 'device') return ['dashboard', lastDashSub];
+  if (p[0] === '') return ['devices', devicesHome()];
+  if (p[0] === 'device') return ['devices', backSub()];
   return [p[0], ''];
 }
 const releasedLabel = () => (session.build_date ? 'Released: ' + session.build_date.split('-').reverse().join('-') : '');
@@ -603,10 +604,10 @@ let navMem = null;
 const navOpen = {
   get() {
     try { const v = JSON.parse(localStorage.getItem(NAV_KEY)); if (Array.isArray(v)) return new Set(v); } catch {}
-    return new Set(navMem || ['dashboard']);
+    return new Set(navMem || ['devices']);
   },
   set(s) { navMem = [...s]; try { localStorage.setItem(NAV_KEY, JSON.stringify(navMem)); } catch {} },
-  reset() { this.set(new Set(['dashboard'])); },
+  reset() { this.set(new Set(['devices'])); },
 };
 function renderShell() {
   const [active, sub] = currentRoute();
@@ -616,8 +617,8 @@ function renderShell() {
     <div class="shell">
       <aside class="side">
         <div class="brand"><img src="favicon.svg" alt=""><span>Coremon</span></div>
-        <nav class="nav">${NAV.map(([h, ic, lbl]) => html`<a href="#/${h}" class="${active === h ? 'active' : ''} ${open.has(h) ? '' : 'shut'}" data-act="nav-fold" data-sec="${h}" aria-expanded="${open.has(h)}">${icon(ic)}<span class="lbl">${lbl}</span>${h === 'dashboard' ? html`<span id="nav-pending-main"></span>` : ''}${SUBNAV[h] ? html`<span class="chev">${icon('down')}</span>` : ''}</a>
-          ${SUBNAV[h] ? html`<div class="subnav ${open.has(h) ? '' : 'folded'}" data-sec="${h}">${SUBNAV[h]().map(([k, l]) => html`<a href="#/${h}/${k}" class="${active === h && sub === k ? 'active' : ''}">${l}${h === 'dashboard' && k === 'list' ? html`<span id="nav-pending"></span>` : ''}</a>`)}</div>` : ''}`)}
+        <nav class="nav">${NAV.map(([h, ic, lbl]) => html`<a href="#/${h}" class="${active === h ? 'active' : ''} ${open.has(h) ? '' : 'shut'}" data-act="nav-fold" data-sec="${h}" aria-expanded="${open.has(h)}">${icon(ic)}<span class="lbl">${lbl}</span>${h === 'devices' ? html`<span id="nav-pending-main"></span>` : ''}${SUBNAV[h] ? html`<span class="chev">${icon('down')}</span>` : ''}</a>
+          ${SUBNAV[h] ? html`<div class="subnav ${open.has(h) ? '' : 'folded'}" data-sec="${h}">${SUBNAV[h]().map(([k, l]) => html`<a href="#/${h}/${k}" class="${active === h && sub === k ? 'active' : ''}">${l}${h === 'devices' && k === 'list' ? html`<span id="nav-pending"></span>` : ''}</a>`)}</div>` : ''}`)}
           <a href="#/account" class="mobonly ${active === 'account' ? 'active' : ''}" title="My Account">${icon('user')}</a></nav>
         <div class="foot"><div class="verinfo"><a class="who ${active === 'account' ? 'active' : ''}" href="#/account" title="My Account: password, 2FA and notification email">${icon('user')}<span><b>${session.user?.name}</b>${canChange() ? '' : html` <span class="badge info">read-only</span>`}<span class="dim small">My Account</span></span></a>
           <span title="Website and master version">Coremon v${session.version}</span>${releasedLabel() ? html`<span class="dim">${releasedLabel()}</span>` : ''}<span id="clock" class="dim" title="${clockTitle()}">Local time: ${hhmm(Date.now() / 1000)}</span></div>
@@ -646,7 +647,7 @@ function route() {
   const subViews = {
     settings: { general: SettingsGeneral, upstream: SettingsUpstream, network: NetScanPage, notifications: SettingsNotify, updates: SettingsUpdates, users: SettingsUsers, backups: SettingsBackups, identity: SettingsIdentity },
     activity: { jobs: Jobs, probes: RemoteProbes, notifications: NotifyLog, audit: Audit },
-    dashboard: { cards: Dashboard, list: DeviceList, apps: AppList, map: MapPage },
+    devices: { cards: Dashboard, list: DeviceList, apps: AppList, map: MapPage },
     network: { list: NetListPage, matrix: NetMapPage, macs: NetMacPage },
     about: { about: AboutPage, license: LicensePage },
   };
@@ -765,7 +766,7 @@ const isVirtual = (a) => a?.monitor === 'virtual';
 // The virtual devices as list entries; withUp: also Upstream while it is on.
 const virtualDevs = (d, withUp = false) => (d.virtuals || []).filter((v) => !v.special || (withUp && d.upstream?.enabled))
   .map((v) => ({ ...v, facts: {}, status: 'active', ...(v.special ? { upstream: d.upstream } : {}) }));
-// The last ping round of Upstream (for Device List).
+// The last ping round of Upstream (for Devices → List).
 const upLast = (u) => Math.max(0, ...(u?.addrs || []).map((x) => x.at || 0));
 // "Connected via" choices: Upstream first, then every device except itself
 // and the devices below it (no loops).
@@ -807,7 +808,7 @@ function viaLine(a) {
 }
 function unrNotice(a) {
   if (!a.unreach) return '';
-  return html`<div class="notice unr"><b>Unreachable</b> â€” it does not answer, and <a href="#/device/${a.unreach.id}"><b>${a.unreach.name}</b></a>, which it is connected via, is down or in maintenance.</div>`;
+  return html`<div class="notice unr"><b>Unreachable</b> — it does not answer, and <a href="#/device/${a.unreach.id}"><b>${a.unreach.name}</b></a>, which it is connected via, is down or in maintenance.</div>`;
 }
 const hhmm = (ts) => { const o = zparts(new Date(ts * 1000)); return `${o.hour}:${o.minute}`; };
 const maintUntil = (m) => (m.until ? `until ${hhmm(m.until)}` : 'until ended');
@@ -1127,7 +1128,7 @@ async function saveLayout(groupsOrder, lists) {
 
 const FILTER_CHIPS = [['all', 'No filter'], ['problem', 'Problem'], ['attention', 'Attention'], ['down', 'Down'], ['reboot', 'Reboot']];
 const TYPE_TABS = [['all', 'All'], ['agent', 'Agents'], ['local', 'Agentless'], ['virtual', 'Virtual']];
-// Filter, type, search (and on Device List the sort) of Device Cards and Device List
+// Filter, type, search (and on List the sort) of Devices → Cards and List
 // pages, kept while the website is open so going back to a list finds it as left.
 const listMem = { overview: {}, devices: {} };
 // The device type switch next to the filter chips.
@@ -1152,9 +1153,13 @@ function agentMatches(a, f, q, groups, type) {
 function filterChips(agents, cur, test) {
   return FILTER_CHIPS.map(([k, l]) => html`<button class="chip ${cur === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}<span class="n">${agents.filter((a) => test(a, k)).length}</span></button>`);
 }
-let lastDashSub = 'cards';
+let lastDashSub = '';
+// The page the Devices menu opens on (Settings → General → History & display),
+// and the one a device page goes back to before any Devices page was open.
+const devicesHome = () => (session.devices_home === 'list' ? 'list' : 'cards');
+const backSub = () => lastDashSub || devicesHome();
 
-// The summary tiles at the top of Dashboard → Device Cards and Device List, from
+// The summary tiles at the top of Devices → Cards and Devices → List, from
 // GET overview. They count every device, whatever filter the page shows.
 function statTiles(d) {
   const A = d.agents;
@@ -1210,7 +1215,7 @@ function statTiles(d) {
       ${totSec ? html`<div class="statnote"><span class="c-red">${totSec} security</span></div>` : ''}</div>
     <div class="panel stat c-violet"><div class="label">Reboot required</div><div class="value">${reboot}</div></div>
     ${upTile(d.upstream)}
-    <div class="panel stat ${oc} ${oldest ? 'click' : ''}" ${oldest ? raw(`data-act="open-agent" data-id="${esc(oldest.a.id)}"`) : ''} title="${oldest ? 'Oldest information shown on this dashboard: ' + fmtDate(oldest.ts, true) : ''}">
+    <div class="panel stat ${oc} ${oldest ? 'click' : ''}" ${oldest ? raw(`data-act="open-agent" data-id="${esc(oldest.a.id)}"`) : ''} title="${oldest ? 'Oldest information shown on this page: ' + fmtDate(oldest.ts, true) : ''}">
       <div class="label">Oldest information</div>
       ${oldest ? html`<div class="value datev">${fmtDate(oldest.ts)}</div><div class="statnote">${ago(oldest.ts)} · ${oldest.a.name} (${oldest.a.online ? 'last update check' : 'offline'})</div>`
         : allCurrent ? html`<div class="value datev">All current</div><div class="statnote">all checked within ${hours} h</div>`
@@ -1366,7 +1371,7 @@ function Dashboard() {
     setHTML($('#d-chips'), filterChips(D, st.filter, (a, f) => agentMatches(a, f, st.q, d.groups, st.type)));
     setHTML($('#d-type'), typeTabs(st.type));
     if (!D.length) {
-      setHTML($('#d-cards'), html`<div class="panel empty"><div class="big">🛰️</div><div>No devices yet.</div>${ifChange(html`<div style="margin-top:14px"><a class="btn primary" href="#/dashboard/list/add">${icon('plus')} Add your first device</a></div>`)}</div>`);
+      setHTML($('#d-cards'), html`<div class="panel empty"><div class="big">🛰️</div><div>No devices yet.</div>${ifChange(html`<div style="margin-top:14px"><a class="btn primary" href="#/devices/list/add">${icon('plus')} Add your first device</a></div>`)}</div>`);
     } else {
       const groups = d.groups;
       const showHead = groups.length > 0;
@@ -1469,7 +1474,7 @@ function Dashboard() {
     interval: 5000,
     mount(el) {
       el.innerHTML = r(html`
-        ${subTabs('dashboard', 'cards')}<div class="page-head"><div><h1>Device Cards</h1><div class="sub">Overview with detailed cards per device</div></div><span class="spacer"></span>
+        ${subTabs('devices', 'cards')}<div class="page-head"><div><h1>Cards</h1><div class="sub">Overview with detailed cards per device</div></div><span class="spacer"></span>
           ${ifChange(html`<div><div class="row" style="gap:8px;justify-content:flex-end;flex-wrap:nowrap"><span id="d-arrange"></span><button class="btn" data-act="check-all">${icon('refresh')} Check now</button></div>
             <div id="d-mupd" class="c-red small" style="text-align:right;margin-top:6px;font-weight:600"></div></div>`)}</div>
         <div id="d-notice"></div><div id="d-pend"></div><div id="d-arrange-note"></div>
@@ -1501,11 +1506,11 @@ function Dashboard() {
         render();
       },
       approve: (t) => approveModal(st.data.agents.find((a) => a.id === t.dataset.id), st.data.groups),
-      // One waiting device: approve it here; more: Device List lists them.
+      // One waiting device: approve it here; more: Devices → List lists them.
       review: () => {
         const pend = st.data.agents.filter((a) => a.status === 'pending');
         if (pend.length === 1) approveModal(pend[0], st.data.groups);
-        else location.hash = '#/dashboard/list';
+        else location.hash = '#/devices/list';
       },
       'bulk-clear': () => { st.sel.clear(); render(); },
       'bulk-check': () => runAction([...st.sel].filter((id) => hasUpdates(st.data.agents.find((a) => a.id === id))), 'updates', 'check', {}, { open: false }),
@@ -1542,8 +1547,8 @@ function lastReboot(a) {
 const clipText = (s, n) => (s && s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
 const osShort = (f) => (f.os_id && f.os_version ? f.os_id.charAt(0).toUpperCase() + f.os_id.slice(1) + ' ' + f.os_version : osLabel(f));
 
-// Dashboard > Devices: every device in a table, plus adding, approving and
-// grouping them. cmd 'add' (#/dashboard/list/add) opens Add a device.
+// Devices → List: every device in a table, plus adding, approving and
+// grouping them. cmd 'add' (#/devices/list/add) opens Add a device.
 function DeviceList([, cmd]) {
   lastDashSub = 'list';
   const st = { filter: 'all', type: 'all', q: '', data: null, sort: 'name', dir: 1, ...listMem.devices, tokens: [], probes: null, addType: 'agent', lastCmd: null, addM: null, grpM: null,
@@ -1698,7 +1703,7 @@ function DeviceList([, cmd]) {
   return {
     interval: 5000,
     mount(el) {
-      el.innerHTML = r(html`${subTabs('dashboard', 'list')}<div class="page-head"><div><h1>Device List</h1><div class="sub">All devices at a glance${canChange() ? '; add, approve and group them here' : ''}</div></div><span class="spacer"></span>
+      el.innerHTML = r(html`${subTabs('devices', 'list')}<div class="page-head"><div><h1>List</h1><div class="sub">All devices at a glance${canChange() ? '; add, approve and group them here' : ''}</div></div><span class="spacer"></span>
           ${ifChange(html`<button class="btn" data-act="groups">${icon('group')} Groups</button><button class="btn primary" data-act="add">${icon('plus')} Add device</button>`)}</div>
         <div class="stats" id="l-stats"></div>
         <div id="l-pend"></div>
@@ -1718,7 +1723,7 @@ function DeviceList([, cmd]) {
       if (first) {
         first = false;
         if (cmd === 'add') {
-          history.replaceState(null, '', location.pathname + location.search + '#/dashboard/list');
+          history.replaceState(null, '', location.pathname + location.search + '#/devices/list');
           routedHash = location.hash;
           if (canChange()) await adm.openAdd();
         }
@@ -1747,7 +1752,7 @@ function DeviceList([, cmd]) {
   };
 }
 
-// Dashboard > Map: Network ("Connected via" tree), Monitoring (who checks
+// Devices → Map: Network ("Connected via" tree), Monitoring (who checks
 // what) and Full map (both). Colours refresh in place; the drawing is only
 // rebuilt when the tree changes.
 function MapPage() {
@@ -2067,7 +2072,7 @@ function MapPage() {
   return {
     interval: 5000,
     mount(el) {
-      el.innerHTML = r(html`${subTabs('dashboard', 'map')}<div class="page-head"><div><h1>Map</h1></div></div><div class="tabs maptabs" id="map-tabs"></div><div id="map"></div>`);
+      el.innerHTML = r(html`${subTabs('devices', 'map')}<div class="page-head"><div><h1>Map</h1></div></div><div class="tabs maptabs" id="map-tabs"></div><div id="map"></div>`);
     },
     async refresh() { const d = await GET('overview'); d.groups ||= []; st.data = d; render(); },
     acts: {
@@ -2656,7 +2661,7 @@ function AgentPage([id, tab]) {
   }
   const a = () => st.data.agent;
   const refresh = () => view?.refresh?.();
-  const toList = () => { location.hash = '#/dashboard/' + lastDashSub; };
+  const toList = () => { location.hash = '#/devices/' + backSub(); };
   return {
     interval: 4000,
     menu: () => (st.data ? agentMenu(a()) : []),
@@ -2858,7 +2863,7 @@ function upText(u) {
   const ms = u.rtt_us ? ` · ${fmtMs(u.rtt_us)}` : '';
   return html`<span class="${upClass[u.state] || 'dim'}">${upWord[u.state] || u.state}</span>${u.state === 'ok' || u.state === 'partial' || u.state === 'down' ? html`<span class="dim"> · ${u.answering} of ${u.total} answering${ms}</span>` : ''}`;
 }
-// The Upstream summary tile on Device Cards and Device List (Settings → Upstream).
+// The Upstream summary tile on Devices → Cards and List (Settings → Upstream).
 function upTile(u) {
   if (!u || !u.show_tile) return '';
   if (!u.enabled) {
@@ -3404,7 +3409,7 @@ function VirtualPage([id]) {
   }
   function render() {
     const d = st.d, v = (d.virtuals || []).find((x) => x.id === id);
-    if (!v) { location.hash = '#/dashboard/' + lastDashSub; return; }
+    if (!v) { location.hash = '#/devices/' + backSub(); return; }
     if (v.special) { location.hash = '#/settings/upstream'; return; }
     const g = d.groups.find((x) => x.id === v.group_id);
     const below = [...d.agents, ...virtualDevs(d)].filter((a) => a.via?.id === id).sort(byName);
@@ -3444,7 +3449,7 @@ function VirtualPage([id]) {
         if (!(await confirmBox(`Delete ${v.name}?`, 'Devices connected via it are then connected via nothing. This cannot be undone.', { okText: 'Delete device', danger: true }))) return;
         await POST(`virtuals/${id}/delete`);
         toast(`${v.name} deleted`, 'ok');
-        location.hash = '#/dashboard/' + lastDashSub;
+        location.hash = '#/devices/' + backSub();
       },
     },
   };
@@ -3565,7 +3570,7 @@ function LocalPage([id, tab]) {
       'maint-start': () => maintStart(st.data.agent, refresh),
       'maint-end': () => maintEnd(st.data.agent, refresh),
       edit: () => localEditModal(st.data.agent, st.data.groups, refresh),
-      delete: () => localDelete(st.data.agent, () => { location.hash = '#/dashboard/' + lastDashSub; }),
+      delete: () => localDelete(st.data.agent, () => { location.hash = '#/devices/' + backSub(); }),
     },
   };
 }
@@ -3902,7 +3907,7 @@ function versionLess(a, b) {
   return pa.length < pb.length;
 }
 
-// The managing part of Device List: the devices waiting for approval,
+// The managing part of Devices → List: the devices waiting for approval,
 // the Add a device dialog and the Groups dialog. st: the page state (data,
 // tokens, probes, addType, lastCmd; addM and grpM while a dialog is open).
 function deviceAdmin(st) {
@@ -3983,7 +3988,7 @@ function deviceAdmin(st) {
   }
   function openGroups() {
     st.grpM = openModal(html`<h3>Groups</h3>
-      <div class="muted small">Each device belongs to at most one group; choose it with Edit on the device's page. On Device Cards, groups stay together and can be folded; unlock the layout there to drag devices and groups.</div>
+      <div class="muted small">Each device belongs to at most one group; choose it with Edit on the device's page. On Devices → Cards, groups stay together and can be folded; unlock the layout there to drag devices and groups.</div>
       <form class="row" style="margin-top:12px" data-submit="g-create">
         <input type="text" name="name" placeholder="New group name, e.g. Production" maxlength="48" style="width:260px" required autofocus>
         <button class="btn">${icon('plus')} Create group</button>
@@ -4157,7 +4162,7 @@ function AppList() {
   return {
     interval: 15000,
     mount(el) {
-      el.innerHTML = r(html`${subTabs('dashboard', 'apps')}<div class="page-head"><div><h1>Application List</h1><div class="sub">Which applications run where, per version</div></div></div>
+      el.innerHTML = r(html`${subTabs('devices', 'apps')}<div class="page-head"><div><h1>Applications</h1><div class="sub">Which applications run where, per version</div></div></div>
         <div class="toolbar"><input type="search" class="search" id="al-q" placeholder="Search applications…"><select id="al-g" class="grpsel" title="Show the applications of one group"><option value="">All devices</option></select><div class="chips" id="al-chips"></div></div>
         <div id="al-list"></div>`);
       $('#al-q').addEventListener('input', (e) => { st.q = e.target.value; render(); });
@@ -4301,7 +4306,7 @@ function Jobs() {
         ${u.checks.length ? html`<table class="tbl"><thead><tr><th>Device</th><th>Check</th><th>Next run</th></tr></thead><tbody>
         ${u.checks.map((c) => html`<tr><td><a href="#/device/${c.device_id}">${c.device}</a></td><td><b>${c.check}</b>${c.detail ? html` <span class="dim small">${c.detail}</span>` : ''}</td>
           <td class="nowrap">${c.running ? html`<span class="row small"><span class="spin" style="width:10px;height:10px"></span>running</span>` : at(c.at)}</td></tr>`)}</tbody></table>`
-          : html`<div class="panel-pad dim small">No agentless checks: add an agentless device with Add device on Dashboard → Device List.</div>`}</div>`);
+          : html`<div class="panel-pad dim small">No agentless checks: add an agentless device with Add device on Devices → List.</div>`}</div>`);
   }
   function showTab() {
     setHTML($('#j-tabs'), html`<button class="${st.tab === 'jobs' ? 'on' : ''}" data-act="jtab" data-t="jobs">Jobs</button><button class="${st.tab === 'upcoming' ? 'on' : ''}" data-act="jtab" data-t="upcoming">Upcoming tasks</button>`);
@@ -4830,7 +4835,7 @@ function NetListPage([, pick]) {
       'nl-add': (t) => {
         const h = st.d.hosts.find((x) => x.ip === t.dataset.ip);
         addPrefill = { address: h.ip, name: h.name_from === 'note' ? h.name : (h.dns || '').split('.')[0] };
-        location.hash = '#/dashboard/list/add';
+        location.hash = '#/devices/list/add';
       },
       'nl-name': (t) => {
         const h = st.d.hosts.find((x) => x.ip === t.dataset.ip);
@@ -5068,7 +5073,7 @@ function SettingsUpstream() {
       <div class="dim small">IP addresses only, pinged by the master.</div>
       <label class="field">Ping every<div class="row" style="gap:8px"><input type="number" name="interval" value="${u.interval_sec}" min="${d.interval.min}" max="${d.interval.max}" step="1" required style="width:110px"><span class="muted">seconds</span></div></label>
       <div class="dim small">${d.interval.min} to ${d.interval.max} seconds, default ${d.interval.default}.</div>
-      <label class="checkrow"><input type="checkbox" name="tile" ${u.show_tile ? 'checked' : ''}> Show the ${u.name} tile at the top of Device Cards and Device List</label>
+      <label class="checkrow"><input type="checkbox" name="tile" ${u.show_tile ? 'checked' : ''}> Show the ${u.name} tile at the top of Devices → Cards and Devices → List</label>
       ${ifChange(html`<div class="row"><button class="btn primary">Save</button><button type="button" class="btn ghost" data-act="defaults">Default addresses</button></div>`)}
     </fieldset></form>`);
     st.built = true;
@@ -5488,7 +5493,9 @@ function SettingsGeneral() {
             <div class="dim small">The up/down history, round-trip times and disk, memory and load readings shown on the device pages, in full detail. ${L.check_history_min}–${L.check_history_max} days, default 7. Not part of backups.</div>
             <div class="dim small" id="chist-info"></div>
             <label class="checkrow"><input type="checkbox" name="proberesults" ${s.probe_results_shown ? 'checked' : ''}> Show received probe results on Remote Probes</label>
-            <div class="dim small">Activity › Remote Probes then also lists each batch of check results a remote probe sends, for 20 seconds, with the checks that failed. For all users.</div>`)}
+            <div class="dim small">Activity › Remote Probes then also lists each batch of check results a remote probe sends, for 20 seconds, with the checks that failed. For all users.</div>
+            <div class="field">Devices menu opens on<div class="segsw">${[['cards', 'Cards'], ['list', 'List']].map(([k, l]) => html`<label><input type="radio" name="home" value="${k}" ${k === (s.devices_home || 'cards') ? 'checked' : ''}><span>${l}</span></label>`)}</div></div>
+            <div class="dim small">The page shown when you open Devices or sign in. The menu order stays the same. For all users.</div>`)}
         ${block('remote', 'Remote commands', 'A console on agent device pages: commands typed there run on the device', html`
             <label class="checkrow"><input type="checkbox" name="rc" ${s.remote_commands ? 'checked' : ''}> Enable remote commands</label>
             <div class="dim small">Adds a Console button to the agent device pages for sending commands. Every command runs at most 15 seconds. Devices in report-only mode refuse remote commands.</div>
@@ -5605,7 +5612,8 @@ function SettingsGeneral() {
         toast('Online lookups saved', 'ok');
       },
       'save-history': async (f) => {
-        const res = await POST('settings/history', { retention_days: +f.ret.value, check_history_days: +f.chist.value, probe_results_shown: f.proberesults.checked });
+        const res = await POST('settings/history', { retention_days: +f.ret.value, check_history_days: +f.chist.value, probe_results_shown: f.proberesults.checked, devices_home: f.home.value });
+        session.devices_home = res.settings.devices_home || 'cards';
         st.saved = res.settings.retention_days;
         st.savedCh = res.settings.check_history_days;
         toast('History & display saved', 'ok');

@@ -129,7 +129,7 @@ rc-service coremon-agent restart >/dev/null 2>&1 || rc-service coremon-agent sta
 fi
 echo "coremon: agent installed and started."
 if [ "$ENROLLED" = 0 ]; then
-  echo "coremon: approve this device in the master UI (Dashboard > Devices): $MASTER"
+  echo "coremon: approve this device in the master UI (Devices > List): $MASTER"
 fi
 `))
 

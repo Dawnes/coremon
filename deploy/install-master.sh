@@ -115,5 +115,5 @@ echo "  forgot a password? as root: coremon-reset   (or: coremon-reset -user <na
 [ -s /etc/coremon-master/master.env ] && echo "  releases: version index of https://github.com/$REPO"
 echo
 echo "The master downloads the agent versions within a minute (see Settings -> Updates)."
-echo "To monitor this container too, open Dashboard > Devices > Add device and"
+echo "To monitor this container too, open Devices > List > Add device and"
 echo "run the generated command here as root."

@@ -541,7 +541,7 @@ pre.unitlog { margin: 0; max-height: 300px; overflow: auto; padding: 10px 12px; 
 /* An offline device: a word that flashes red and yellow. */
 .flash-off { font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--red); animation: flash-off 1s steps(1, end) infinite; }
 @keyframes flash-off { 50% { color: var(--amber); } }
-/* The same on the red dot of an offline or down device on Device Cards. */
+/* The same on the red dot of an offline or down device on Devices → Cards. */
 .card .dot.off { animation: flash-dot 1s steps(1, end) infinite; }
 @keyframes flash-dot { 50% { background: var(--amber); box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.2); } }
 @media (prefers-reduced-motion: reduce) { .flash-off, .card .dot.off { animation: none; } }
@@ -549,7 +549,7 @@ pre.unitlog { margin: 0; max-height: 300px; overflow: auto; padding: 10px 12px; 
 .setgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 .setgrid > .panel { min-width: 0; }
 @media (max-width: 1100px) { .setgrid { grid-template-columns: 1fr; } }
-/* Dashboard > Map */
+/* Devices > Map */
 .mapwrap { padding: 16px; overflow: hidden; position: relative; }
 .mapsvg { display: block; font-family: var(--sans); touch-action: none; cursor: grab; user-select: none; }
 .mapsvg.panning { cursor: grabbing; }

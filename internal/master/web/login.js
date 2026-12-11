@@ -93,8 +93,8 @@ function codeStep(ticket) {
 }
 
 async function signedIn() {
-  // Every sign-in starts on the dashboard with only its menu open.
-  try { localStorage.setItem('coremon.nav', JSON.stringify(['dashboard'])); } catch {}
+  // Every sign-in starts on Devices with only its menu open.
+  try { localStorage.setItem('coremon.nav', JSON.stringify(['devices'])); } catch {}
   if (location.hash && location.hash !== '#/') history.replaceState(null, '', location.pathname + location.search + '#/');
   await start();
 }

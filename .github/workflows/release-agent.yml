@@ -42,7 +42,7 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/assets/* \
             --repo "$GITHUB_REPOSITORY" --title "Coremon agent $VERSION" --latest=false \
-            --notes "Agent $VERSION. Masters download it automatically from the version index; roll it out per system on the dashboard (Releases or the system's Agent tab)."
+            --notes "Agent $VERSION. Masters download it automatically from the version index; roll it out from Settings > Updates in the master."
 
       - name: Update version index
         env:

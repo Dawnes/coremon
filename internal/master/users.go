@@ -129,6 +129,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 				out["prev_login"], out["prev_ip"] = u.PrevLogin, u.PrevIP
 				out["notify_email"] = u.NotifyEmail
 				out["time_zone"] = s.st.st.Settings.TimeZone
+				out["devices_home"] = devicesHome(s.st.st.Settings.DevicesHome)
 			}
 			s.st.mu.Unlock()
 		}

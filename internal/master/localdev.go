@@ -351,7 +351,7 @@ type svcFailView struct {
 	Error  string `json:"error,omitempty"`
 }
 
-// statView: one letter on the dashboard: d(isk), m(emory) or c(pu load), and
+// statView: one letter on Devices > Cards and List: d(isk), m(emory) or c(pu load), and
 // its state: ok, down, or unk (paused, no readings yet or now). All disks of
 // a device share one letter: down when any is down, else ok when any is ok.
 type statView struct {

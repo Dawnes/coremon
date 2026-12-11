@@ -30,6 +30,8 @@ type Settings struct {
 	CheckHistDays int `json:"check_history_days"`
 	// ProbeResultsShown: Remote Probes also lists result deliveries.
 	ProbeResultsShown bool `json:"probe_results_shown,omitempty"`
+	// DevicesHome: the page the Devices menu opens on, "list" or Cards ("").
+	DevicesHome string `json:"devices_home,omitempty"`
 	// TFAMode: "" always ask the 2FA code, "untrusted" not from TFATrusted.
 	TFAMode    string   `json:"tfa_mode,omitempty"`
 	TFATrusted []string `json:"tfa_trusted,omitempty"`

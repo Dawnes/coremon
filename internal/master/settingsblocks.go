@@ -33,9 +33,18 @@ type settingsBlock struct {
 	RetentionDays      int    `json:"retention_days"`
 	CheckHistDays      int    `json:"check_history_days"`
 	ProbeResultsShown  bool   `json:"probe_results_shown"`
+	DevicesHome        string `json:"devices_home"`
 	TimeZone           string `json:"time_zone"`
 	RemoteCmds         bool   `json:"remote_commands"`
 	RemoteRO           bool   `json:"remote_readonly"`
+}
+
+// devicesHome: the sub-page the Devices menu opens on.
+func devicesHome(v string) string {
+	if v == "list" {
+		return "list"
+	}
+	return "cards"
 }
 
 func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +115,14 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 			bad(fmt.Sprintf("check history must be %d-%d days", minCheckHistDays, maxCheckHistDays))
 			return
 		}
+		switch req.DevicesHome {
+		case "", "cards":
+			req.DevicesHome = ""
+		case "list":
+		default:
+			bad("the Devices menu opens on cards or list")
+			return
+		}
 	case "time":
 		if !tzNameRe.MatchString(req.TimeZone) {
 			bad("choose a time zone")
@@ -145,8 +162,8 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 		set.OSInfoDays, set.VulnDays, set.GitHubRepo, set.GitHubSeeded, set.OUIOff = req.OSInfoDays, req.VulnDays, req.GitHubRepo, true, !req.OUIList
 		detail = fmt.Sprintf("os-info=%dd vulns=%dd repo=%q vendor-list=%s", set.OSInfoDays, set.VulnDays, set.GitHubRepo, onOff(req.OUIList))
 	case "history":
-		set.RetentionDays, set.CheckHistDays, set.ProbeResultsShown = req.RetentionDays, req.CheckHistDays, req.ProbeResultsShown
-		detail = fmt.Sprintf("retention=%dd check-history=%dd", set.RetentionDays, set.CheckHistDays)
+		set.RetentionDays, set.CheckHistDays, set.ProbeResultsShown, set.DevicesHome = req.RetentionDays, req.CheckHistDays, req.ProbeResultsShown, req.DevicesHome
+		detail = fmt.Sprintf("retention=%dd check-history=%dd devices-opens-on=%s", set.RetentionDays, set.CheckHistDays, devicesHome(set.DevicesHome))
 	case "time":
 		set.TimeZone = req.TimeZone
 		detail = "time zone " + old.TimeZone + " → " + set.TimeZone

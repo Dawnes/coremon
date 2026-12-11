@@ -1,6 +1,6 @@
 package master
 
-// The Application List: every monitored application found in the
+// Devices > Applications: every monitored application found in the
 // environment, per exact version, with the systems that run it.
 
 import (
