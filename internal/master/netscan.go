@@ -1,7 +1,9 @@
 package master
 
 // Network scan (Settings → Network scan; Network → List, Matrix): every interval the master pings
-// every address of up to five private subnets. An address that answers is
+// every address of up to five private subnets (once, then again with a
+// longer wait; optionally a confirmed ARP entry on its own subnets also
+// counts as an answer). An address that answers is
 // remembered with its MAC address (from the master's own neighbour table,
 // so only for subnets it sits in) and its reverse-DNS name; one that stops
 // answering stays listed for the keep time. The hosts live in netscan.json
@@ -32,6 +34,7 @@ type NetScanSettings struct {
 	KeepMin     int         `json:"keep_min"` // see netKeepOK
 	Subnets     []NetSubnet `json:"subnets"`
 	ForgetDays  int         `json:"forget_days"`
+	UseARP      bool        `json:"use_arp"`
 }
 
 const (
@@ -113,7 +116,8 @@ const (
 	minNetPrefix       = 20 // at most 4094 addresses per subnet
 	maxNetPrefix       = 30
 	netPingTimeout     = time.Second
-	netPingsAtOnce     = 10
+	netRetryTimeout    = 2 * time.Second
+	netPingsAtOnce     = 12
 	netLookupsAtOnce   = 16
 	netLocalRetry      = 24 * time.Hour // ask an unnamed device for its own name again
 	maxNetNote         = 48
@@ -207,6 +211,7 @@ type netHost struct {
 	LastSeen   int64  `json:"last"`
 	Up         bool   `json:"up"`
 	Routed     bool   `json:"routed,omitempty"`
+	ARP        bool   `json:"arp,omitempty"` // the last scan found it by ARP only
 }
 
 type netScanFile struct {
@@ -234,6 +239,8 @@ type netScanState struct {
 }
 
 var neighbours = readARP
+
+var neighReachable = neighReachableOS
 
 func readARP() map[string]string {
 	out := map[string]string{}
@@ -385,29 +392,45 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 	answered := map[string]bool{}
 	routedOf := map[string]bool{}
 	var setupErr error
+	var missed []target
+	arpOnly := map[string]bool{}
 	sem := make(chan struct{}, netPingsAtOnce)
 	var wg sync.WaitGroup
+	// With use_arp the retry also accepts a just-confirmed ARP entry on the
+	// master's own subnets: a firewall that drops pings still answers ARP.
+	ping := func(list []target, timeout time.Duration, retry bool) {
+		for _, t := range list {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(t target) {
+				defer func() { <-sem; wg.Done() }()
+				ctx, cancel := context.WithTimeout(context.Background(), 2*timeout)
+				_, err := s.pinger(ctx, t.ip, timeout)
+				cancel()
+				arp := err != nil && retry && cfg.UseARP && !t.routed && neighReachable(t.ip.String())
+				mu.Lock()
+				defer mu.Unlock()
+				var se *probe.SetupError
+				switch {
+				case err == nil || arp:
+					answered[t.ip.String()] = true
+					arpOnly[t.ip.String()] = err != nil
+				case errors.As(err, &se):
+					setupErr = err
+				case !retry:
+					missed = append(missed, t)
+				}
+			}(t)
+		}
+		wg.Wait()
+	}
 	for _, t := range targets {
 		routedOf[t.ip.String()] = t.routed
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(ip net.IP) {
-			defer func() { <-sem; wg.Done() }()
-			ctx, cancel := context.WithTimeout(context.Background(), 2*netPingTimeout)
-			_, err := s.pinger(ctx, ip, netPingTimeout)
-			cancel()
-			mu.Lock()
-			defer mu.Unlock()
-			var se *probe.SetupError
-			switch {
-			case err == nil:
-				answered[ip.String()] = true
-			case errors.As(err, &se):
-				setupErr = err
-			}
-		}(t.ip)
 	}
-	wg.Wait()
+	ping(targets, netPingTimeout, false)
+	if setupErr == nil {
+		ping(missed, netRetryTimeout, true)
+	}
 
 	if setupErr != nil && len(answered) == 0 {
 		s.net.mu.Lock()
@@ -504,7 +527,7 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 		case !h.Up:
 			back = append(back, ip)
 		}
-		h.LastSeen, h.Up, h.Routed = now, true, routedOf[ip]
+		h.LastSeen, h.Up, h.Routed, h.ARP = now, true, routedOf[ip], arpOnly[ip]
 		if m := macs[ip]; m != "" && !h.Routed {
 			h.MAC = m
 		}
@@ -799,7 +822,7 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 		bad(fmt.Sprintf("forget MAC addresses after 1 to %d days", maxNetForget))
 		return
 	}
-	nu := NetScanSettings{On: req.On, IntervalMin: req.IntervalMin, KeepMin: req.KeepMin, Subnets: subs, ForgetDays: req.ForgetDays}
+	nu := NetScanSettings{On: req.On, IntervalMin: req.IntervalMin, KeepMin: req.KeepMin, Subnets: subs, ForgetDays: req.ForgetDays, UseARP: req.UseARP}
 	if nu.Subnets == nil {
 		nu.Subnets = []NetSubnet{}
 	}
@@ -853,6 +876,9 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 	}
 	if nu.KeepMin != old.KeepMin {
 		changes = append(changes, "keep recently offline devices "+pushDur(int64(nu.KeepMin)*60))
+	}
+	if nu.UseARP != old.UseARP {
+		changes = append(changes, "count ARP answers "+onOff(nu.UseARP))
 	}
 	if nu.ForgetDays != old.ForgetDays {
 		changes = append(changes, fmt.Sprintf("forget MAC addresses after %d days", nu.ForgetDays))

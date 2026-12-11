@@ -769,6 +769,8 @@ pre.legal { white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; lin
 .ngrid span.dh.on { background: rgba(74, 222, 128, 0.7); }
 .ngrid span.dh.off { background: rgba(248, 113, 113, 0.8); }
 .lg.dh { background: rgba(96, 165, 250, 0.45); box-shadow: inset 0 -2px 0 #60a5fa; }
+.ngrid span.on.arp, .lg.arp { background-image: linear-gradient(135deg, rgba(0, 0, 0, 0.35) 0 2px, transparent 2px 4px, rgba(0, 0, 0, 0.35) 4px 6px, transparent 6px); }
+.lg.arp { background-color: rgba(74, 222, 128, 0.7); }
 .ver { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
 .ver.new { color: var(--text); }
 .arrow { color: var(--dim); margin: 0 6px; }

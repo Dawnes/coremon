@@ -4442,6 +4442,12 @@ function NetScanPage() {
       <section>
         <label class="ntitle" for="ns-iv">Scan every</label>
         <select id="ns-iv" name="iv" data-change="ns-iv" style="width:220px">${st.d.intervals.map((v) => html`<option value="${v}" ${v === s.interval_min ? 'selected' : ''}>${NET_IV[v]}</option>`)}</select>
+        <div class="nhint">Every address gets a ping (1 second wait) and, when it misses, a second one later (2 seconds wait).</div>
+      </section>
+      <section>
+        <div class="ntitle">Also count ARP answers</div>
+        <label class="minisw" style="align-self:flex-start"><input type="checkbox" name="arp" ${s.use_arp ? 'checked' : ''}><span class="track"></span><span class="on">On</span><span class="off">Off</span></label>
+        <div class="nhint">On the master's own subnets, an address that misses both pings still counts when the device just answered ARP. This finds devices whose firewall drops pings, but a router that answers ARP for other addresses (proxy ARP) makes empty addresses look present.</div>
       </section>
       <section>
         <div class="ntitle">Subnets</div>
@@ -4509,7 +4515,7 @@ function NetScanPage() {
       save: async (f) => {
         const subnets = [];
         for (let i = 0; i < st.d.limits.subnets_max; i++) if (f[`sub${i}`].value.trim()) subnets.push({ cidr: f[`sub${i}`].value.trim(), on: f[`son${i}`].checked, dhcp_from: f[`dfrom${i}`].value.trim(), dhcp_to: f[`dto${i}`].value.trim() });
-        const res = await POST('network/scan', { on: f.on.checked, interval_min: +f.iv.value, keep_min: KEEP_STEPS[+f.keep.value], forget_days: +f.forget.value, subnets });
+        const res = await POST('network/scan', { on: f.on.checked, interval_min: +f.iv.value, keep_min: KEEP_STEPS[+f.keep.value], forget_days: +f.forget.value, use_arp: f.arp.checked, subnets });
         toast(res.settings.on ? 'Saved — the scan starts within a minute' : 'Saved — switched off', 'ok');
         st.built = false;
         view.refresh();
@@ -4741,8 +4747,8 @@ function NetMapPage() {
       const out = n < b.from || n > b.to || n === first || n === last;
       const dh = !out && dhcp && n >= dhcp[0] && n <= dhcp[1];
       const cls = out ? 'out' : !h ? '' : h.up ? 'on' : 'off';
-      const tip = out ? '' : (h ? `${ip}${h.name ? ` · ${h.name}` : ''}${h.vendor && h.vendor !== h.name ? ` · ${h.vendor}` : ''}\n${h.up ? 'online' : `recently offline, last seen ${fmtDate(h.last)}\nforgotten ${inText(h.remove_at)}`}` : `${ip} · free`) + (dh ? '\nDHCP' : '');
-      cells.push(html`<span class="${cls} ${dh ? 'dh' : ''} ${h?.device ? 'dev' : ''} ${h?.master ? 'me' : ''}" title="${tip}" ${h ? raw(`data-act="nm-go" data-ip="${ip}"`) : ''} ${h && !h.up && !out ? raw(`style="${offColor(h)}"`) : ''}>${out ? '' : i}</span>`);
+      const tip = out ? '' : (h ? `${ip}${h.name ? ` · ${h.name}` : ''}${h.vendor && h.vendor !== h.name ? ` · ${h.vendor}` : ''}\n${h.up ? (h.arp ? 'online (found by ARP only, no ping answer)' : 'online') : `recently offline, last seen ${fmtDate(h.last)}\nforgotten ${inText(h.remove_at)}`}` : `${ip} · free`) + (dh ? '\nDHCP' : '');
+      cells.push(html`<span class="${cls} ${dh ? 'dh' : ''} ${h?.up && h.arp && !out ? 'arp' : ''} ${h?.device ? 'dev' : ''} ${h?.master ? 'me' : ''}" title="${tip}" ${h ? raw(`data-act="nm-go" data-ip="${ip}"`) : ''} ${h && !h.up && !out ? raw(`style="${offColor(h)}"`) : ''}>${out ? '' : i}</span>`);
     }
     const inBlock = [...byIP.values()].filter((h) => { const n = ipNum(h.ip); return n >= b.from && n <= b.to; });
     return html`<div class="nmap"><div class="row" style="gap:10px;margin-bottom:8px">${label ? html`<b class="mono">${numIP(b.base)}/24</b>` : ''}<span class="dim small">${inBlock.filter((h) => h.up).length} online · ${inBlock.filter((h) => !h.up).length} recently offline</span></div><div class="ngrid">${cells}</div></div>`;
@@ -4753,7 +4759,7 @@ function NetMapPage() {
     const subs = d.settings.subnets.filter((x) => x.on);
     if (!d.settings.on || !subs.length) return setHTML($('#nm-body'), html`<div class="panel empty">The network scan is switched off.${canChange() ? html` <a href="#/settings/network">Set it up</a>.` : ''}</div>`);
     const byIP = new Map(d.hosts.map((h) => [h.ip, h]));
-    setHTML($('#nm-body'), html`<div class="row dim small" style="gap:16px;margin-bottom:14px"><span><i class="lg ok"></i>online</span><span title="Darker the longer ago it was last seen, until it is forgotten"><i class="lg fade"></i>recently offline</span><span><i class="lg none"></i>free</span><span><i class="lg ring"></i>Coremon device</span><span><i class="lg me"></i>this master</span>${subs.some((s) => s.dhcp_from) ? html`<span><i class="lg dh"></i>DHCP range</span>` : ''}<span>${netStatusLine(d)}</span></div>
+    setHTML($('#nm-body'), html`<div class="row dim small" style="gap:16px;margin-bottom:14px"><span><i class="lg ok"></i>online</span><span title="Darker the longer ago it was last seen, until it is forgotten"><i class="lg fade"></i>recently offline</span><span><i class="lg none"></i>free</span><span><i class="lg ring"></i>Coremon device</span><span><i class="lg me"></i>this master</span>${subs.some((s) => s.dhcp_from) ? html`<span><i class="lg dh"></i>DHCP range</span>` : ''}${d.hosts.some((h) => h.up && h.arp) ? html`<span title="Answered ARP but not ping"><i class="lg arp"></i>ARP only</span>` : ''}<span>${netStatusLine(d)}</span></div>
       ${subs.map((s) => {
         const [ip, p] = s.cidr.split('/'), base = ipNum(ip), size = 2 ** (32 - +p), bl = blocks(s.cidr);
         const dhcp = s.dhcp_from ? [ipNum(s.dhcp_from), ipNum(s.dhcp_to)] : null;
