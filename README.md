@@ -96,6 +96,20 @@ work and a reinstall keeps the lock. The master can't remove the lock. After
 you unlock it on the device, it stays report only until an admin clicks
 **More → Allow changes**.
 
+### Console off on the device
+
+To refuse the master's console on a device, as root:
+
+```sh
+coremon-agent console off      # refuse console commands
+coremon-agent console on       # allow them again (the default)
+coremon-agent console status
+```
+
+Or set `"console_disabled": true` in `/etc/coremon/agent.json` and restart the
+agent. The Console button is then greyed out for that device, and a reinstall
+keeps the setting.
+
 ## Updating
 
 **Settings → Updates** shows the available versions. Updating the master runs

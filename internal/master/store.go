@@ -151,6 +151,7 @@ type Agent struct {
 	ProbeAt     int64                      `json:"-"` // when it confirmed that list
 	ReportOnly  bool                       `json:"-"`
 	ReportLock  bool                       `json:"-"` // report-only is locked in the device's agent.json
+	ConsoleOff  bool                       `json:"-"` // console_disabled in the device's agent.json
 	Pins        [2]string                  `json:"-"`
 	PinsAt      int64                      `json:"-"`
 	LastSeen    int64                      `json:"-"`

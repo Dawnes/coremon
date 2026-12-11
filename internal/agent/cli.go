@@ -33,6 +33,7 @@ func Usage(w io.Writer) {
   coremon-agent stop                     stop the agent (it starts again at the next boot)
   coremon-agent report-lock on|off|status
                                          lock report-only mode on this device (see README)
+  coremon-agent console on|off|status    allow or refuse the master's console on this device
   coremon-agent version                  print the version
   coremon-agent -h                       this overview
 
@@ -137,6 +138,11 @@ func cliStatus(cfgPath, stateDir, version string, w io.Writer) int {
 		fmt.Fprintln(w, "report only:  yes, set by the master")
 	default:
 		fmt.Fprintln(w, "report only:  no")
+	}
+	if cfg.ConsoleDisabled {
+		fmt.Fprintf(w, "console:      disabled in %s\n", cfgPath)
+	} else {
+		fmt.Fprintln(w, "console:      enabled")
 	}
 	return 0
 }

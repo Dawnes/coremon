@@ -104,17 +104,18 @@ type EnrollResponse struct {
 }
 
 type PollRequest struct {
-	Protocol     int           `json:"protocol"`
-	CoreVersion  string        `json:"core_version"`
-	Facts        Facts         `json:"facts"`
-	Features     []FeatureInfo `json:"features"`
-	Running      []string      `json:"running"`
-	ReportOnly   bool          `json:"report_only"`
-	ReportLocked bool          `json:"report_locked,omitempty"`
-	Pins         [2]string     `json:"pins"`
-	Probe        *ProbeReport  `json:"probe,omitempty"`
-	Metrics      *Metrics      `json:"metrics,omitempty"`
-	Guests       *GuestReport  `json:"guests,omitempty"`
+	Protocol        int           `json:"protocol"`
+	CoreVersion     string        `json:"core_version"`
+	Facts           Facts         `json:"facts"`
+	Features        []FeatureInfo `json:"features"`
+	Running         []string      `json:"running"`
+	ReportOnly      bool          `json:"report_only"`
+	ReportLocked    bool          `json:"report_locked,omitempty"`
+	ConsoleDisabled bool          `json:"console_disabled,omitempty"`
+	Pins            [2]string     `json:"pins"`
+	Probe           *ProbeReport  `json:"probe,omitempty"`
+	Metrics         *Metrics      `json:"metrics,omitempty"`
+	Guests          *GuestReport  `json:"guests,omitempty"`
 }
 
 const CmdGuests = "pve.guests"

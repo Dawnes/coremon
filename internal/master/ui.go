@@ -51,6 +51,7 @@ type agentView struct {
 	IsMaster     bool                       `json:"is_master"`
 	AgentReport  bool                       `json:"agent_report_only"`
 	ReportLock   bool                       `json:"report_locked,omitempty"` // report only, locked on the device itself
+	ConsoleOff   bool                       `json:"console_disabled,omitempty"`
 	OSSupport    *osSupport                 `json:"os_support,omitempty"`
 	IgnoredUnits []string                   `json:"ignored_units,omitempty"` // failed services ignored by an admin
 	BelowMin     bool                       `json:"below_min"`
@@ -99,6 +100,7 @@ func (s *Server) view(a *Agent, full bool) agentView {
 	v.CoreIsLatest = v.CoreLatest != "" && a.CoreVersion == v.CoreLatest
 	v.AgentReport = a.ReportOnly
 	v.ReportLock = a.ReportLock
+	v.ConsoleOff = a.ConsoleOff
 	v.OSSupport = s.supportFor(a.Facts.OSID, a.Facts.OSVersion, time.Now())
 	v.IgnoredUnits = a.IgnoredUnits
 	for _, f := range a.Features {

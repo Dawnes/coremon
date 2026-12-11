@@ -22,6 +22,7 @@ type Config struct {
 	MasterKeys       [2]string `json:"master_keys"`
 	Token            string    `json:"token,omitempty"`
 	ReportOnlyLocked bool      `json:"report_only_locked"`
+	ConsoleDisabled  bool      `json:"console_disabled,omitempty"`
 }
 
 func validKeys(p [2]string) error {
@@ -76,6 +77,7 @@ func saveConfig(path string, c Config) error {
 	var disk Config
 	if loadJSON(path, &disk) == nil {
 		c.ReportOnlyLocked = disk.ReportOnlyLocked
+		c.ConsoleDisabled = disk.ConsoleDisabled
 	}
 	return saveJSON(path, c, 0o600)
 }

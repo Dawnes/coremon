@@ -2103,8 +2103,8 @@ function AgentPage([id, tab]) {
         <span class="spacer"></span>
         ${a.busy ? html`<span class="row muted"><span class="spin"></span>${a.busy} job(s) active</span>` : ''}
         ${!a.removing && !a.below_min ? html`<button class="btn sm" data-act="ping" title="Check the connection and keys with the agent now; nothing is done on the device">${icon('pulse')} Ping</button>` : ''}
-        ${st.data?.console && a.status === 'active' && !a.removing && !a.below_min ? html`<button class="btn sm" data-act="console" ${a.online && !a.agent_report_only ? '' : 'disabled'}
-          title="${a.online ? 'Type commands that run on this device' : 'The device is offline'}">${icon('terminal')} Console</button>` : ''}
+        ${st.data?.console && a.status === 'active' && !a.removing && !a.below_min ? html`<button class="btn sm" data-act="console" ${a.online && !a.agent_report_only && !a.console_disabled ? '' : 'disabled'}
+          title="${a.console_disabled ? 'The console is disabled on this device' : a.online ? 'Type commands that run on this device' : 'The device is offline'}">${icon('terminal')} Console</button>` : ''}
         ${a.status === 'active' && !a.below_min && canChange() ? html`<button class="btn warn sm" data-act="reboot" ${a.online ? '' : 'disabled'}
           title="${a.online ? 'Reboot this device' : maintBlocked(a) ? MAINT_OFF : 'The device is offline'}">${icon('refresh')} Reboot</button>` : ''}
         ${a.maint ? maintButton(a) : ''}

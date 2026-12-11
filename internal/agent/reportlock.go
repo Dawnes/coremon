@@ -1,7 +1,8 @@
 package agent
 
-// "coremon-agent report-lock on|off|status": sets report_only_locked in
-// agent.json and restarts the agent so it takes effect.
+// "coremon-agent report-lock on|off|status" and "coremon-agent console
+// on|off|status": set report_only_locked or console_disabled in agent.json
+// and restart the agent so it takes effect.
 
 import (
 	"encoding/json"
@@ -14,12 +15,41 @@ import (
 	"coremon/internal/feature/apps"
 )
 
+type configSwitch struct {
+	name, key       string
+	setOn           bool // the value of key for "on"
+	isOn, isOff     string
+	saidOn, saidOff string
+}
+
+var switchRestart = func() ([]byte, error) {
+	if apps.OpenRC() {
+		return exec.Command("rc-service", "coremon-agent", "restart").CombinedOutput()
+	}
+	return exec.Command("systemctl", "restart", "coremon-agent.service").CombinedOutput()
+}
+
 func ReportLock(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("report-lock", flag.ContinueOnError)
+	return runSwitch(configSwitch{name: "report-lock", key: "report_only_locked", setOn: true,
+		isOn: "report-only is locked", isOff: "report-only is not locked",
+		saidOn:  "report-only locked: the master can no longer allow changes on this device",
+		saidOff: "report-only lock removed: the device stays report only until an admin allows changes in the master"},
+		args, stdout, stderr)
+}
+
+func ConsoleSwitch(args []string, stdout, stderr io.Writer) int {
+	return runSwitch(configSwitch{name: "console", key: "console_disabled", setOn: false,
+		isOn: "the console is enabled", isOff: "the console is disabled",
+		saidOn: "console enabled", saidOff: "console disabled: the master can no longer run commands on this device"},
+		args, stdout, stderr)
+}
+
+func runSwitch(sw configSwitch, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(sw.name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "/etc/coremon/agent.json", "config file")
 	usage := func() int {
-		fmt.Fprintln(stderr, "usage: coremon-agent report-lock on|off|status [-config file]")
+		fmt.Fprintf(stderr, "usage: coremon-agent %s on|off|status [-config file]\n", sw.name)
 		return 2
 	}
 	if len(args) == 0 {
@@ -44,36 +74,32 @@ func ReportLock(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s is not valid JSON: %v\n", *cfgPath, err)
 		return 1
 	}
-	locked, _ := m["report_only_locked"].(bool)
+	val, _ := m[sw.key].(bool)
+	on := val == sw.setOn
 
 	if cmd == "status" {
-		if locked {
-			fmt.Fprintf(stdout, "report-only is locked (%s)\n", *cfgPath)
+		if on {
+			fmt.Fprintf(stdout, "%s (%s)\n", sw.isOn, *cfgPath)
 		} else {
-			fmt.Fprintf(stdout, "report-only is not locked (%s)\n", *cfgPath)
+			fmt.Fprintf(stdout, "%s (%s)\n", sw.isOff, *cfgPath)
 		}
 		return 0
 	}
 	want := cmd == "on"
-
-	if locked != want {
-		m["report_only_locked"] = want
+	if on != want {
+		m[sw.key] = sw.setOn == want
 		if err := saveJSON(*cfgPath, m, 0o600); err != nil {
 			fmt.Fprintf(stderr, "write %s: %v\n", *cfgPath, err)
 			return 1
 		}
 	}
 	if want {
-		fmt.Fprintln(stdout, "report-only locked: the master can no longer allow changes on this device")
+		fmt.Fprintln(stdout, sw.saidOn)
 	} else {
-		fmt.Fprintln(stdout, "report-only lock removed: the device stays report only until an admin allows changes in the master")
+		fmt.Fprintln(stdout, sw.saidOff)
 	}
 
-	restart := exec.Command("systemctl", "restart", "coremon-agent.service")
-	if apps.OpenRC() {
-		restart = exec.Command("rc-service", "coremon-agent", "restart")
-	}
-	if out, err := restart.CombinedOutput(); err != nil {
+	if out, err := switchRestart(); err != nil {
 		fmt.Fprintf(stderr, "restarting the agent failed (%v): %s\nrestart it yourself to apply the change\n", err, out)
 		return 1
 	}

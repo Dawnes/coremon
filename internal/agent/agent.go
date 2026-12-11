@@ -69,6 +69,15 @@ func (a *Agent) reportOnly() bool {
 
 var errReportLocked = errors.New("report-only mode is locked on this device (report_only_locked in agent.json): change it there")
 
+var errConsoleDisabled = errors.New("the console is disabled on this device")
+
+func (a *Agent) consoleOff() error {
+	if a.cfg.ConsoleDisabled {
+		return errConsoleDisabled
+	}
+	return nil
+}
+
 func (a *Agent) setMode(reportOnly bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -216,17 +225,18 @@ func (a *Agent) pollLoop(ctx context.Context) {
 		met, metTaken := a.met.take(time.Now())
 		guests := a.gs.take(time.Now())
 		err := a.cl.postJSON(ctx, "/api/agent/poll", proto.PollRequest{
-			Protocol:     proto.ProtocolVersion,
-			CoreVersion:  a.opt.Version,
-			Facts:        collectFacts(),
-			Features:     a.infos,
-			Running:      a.runningIDs(),
-			ReportOnly:   a.reportOnly(),
-			ReportLocked: a.locked,
-			Pins:         pinsNow(a.cl),
-			Probe:        &rep,
-			Metrics:      met,
-			Guests:       guests,
+			Protocol:        proto.ProtocolVersion,
+			CoreVersion:     a.opt.Version,
+			Facts:           collectFacts(),
+			Features:        a.infos,
+			Running:         a.runningIDs(),
+			ReportOnly:      a.reportOnly(),
+			ReportLocked:    a.locked,
+			ConsoleDisabled: a.cfg.ConsoleDisabled,
+			Pins:            pinsNow(a.cl),
+			Probe:           &rep,
+			Metrics:         met,
+			Guests:          guests,
 		}, &resp, timeout)
 		if err != nil {
 			a.pr.putBack(taken)
@@ -449,7 +459,9 @@ func (a *Agent) execute(ctx context.Context, c proto.Command) {
 	case proto.CmdConsole:
 		// The agent decides what may run (console.go); refused in
 		// report-only mode. The output goes up as it comes.
-		data, _ = json.Marshal(a.console(ctx, c))
+		if err = a.consoleOff(); err == nil {
+			data, _ = json.Marshal(a.console(ctx, c))
+		}
 	case proto.CmdConsoleStop:
 		var p proto.ConsoleStopParams
 		if err = json.Unmarshal(c.Params, &p); err == nil {
