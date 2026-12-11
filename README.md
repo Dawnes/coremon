@@ -108,7 +108,7 @@ coremon-agent console status
 
 Or set `"console_disabled": true` in `/etc/coremon/agent.json` and restart the
 agent. The Console button is then greyed out for that device, and a reinstall
-keeps the setting.
+keeps the setting. For security, this setting can only be changed on the agent device.
 
 ## Updating
 
