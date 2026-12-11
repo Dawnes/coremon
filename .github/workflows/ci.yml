@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: stable # newest Go release; go.mod only sets the minimum
           check-latest: true
           cache: false # standard library only, no go.sum
       - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }

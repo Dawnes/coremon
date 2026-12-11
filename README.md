@@ -78,7 +78,7 @@ with "coremon-agent is already running".
 
 An admin can set a device to **report only** with **More → Report only**: it
 keeps reporting, but runs no update checks, installs, reboots or remote
-commands until an admin allows changes again. On extremely critical system: to make sure the master can
+commands until an admin allows changes again. On critical systems, where Coremon should not make any changes: to make sure the master can
 never switch the report-only state off, lock it on the device itself, as root, in either of two ways:
 
 * With the agent's command, which also restarts the agent:
@@ -97,7 +97,7 @@ never switch the report-only state off, lock it on the device itself, as root, i
 A locked device tells the master and the master sets it to
 report only, shows **report locked** on its card, in Devices → List and on its
 page, and offers no **Allow changes**. Agent updates from the master
-still work, as for any report-only device, and a reinstall keeps the lock. The master can not remove the lock. After
+still work, as for any report-only device, and a reinstall keeps the lock. The master can't remove the lock. After
 the lock is removed via the commandline on the device, the device stays report only until an admin chooses
 **More → Allow changes**.
 
