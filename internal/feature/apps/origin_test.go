@@ -57,10 +57,10 @@ func TestPackageOrigins(t *testing.T) {
 	}
 	got := parseOrigins(policyPkgs, src)
 	want := map[string]string{
-		"libssl3":   "Debian", // installed version superseded: the candidate's source counts
+		"libssl3":   "Debian",
 		"apache2":   "Debian",
 		"docker-ce": "Docker",
-		"mytool":    "", // installed by hand
+		"mytool":    "",
 	}
 	for p, o := range want {
 		if got[p] != o {
@@ -87,7 +87,7 @@ Version: 3.12.3-1ubuntu0.5+b1
 		{"OpenSSL", "openssl", "3.0.15-1~deb12u1", "Debian"},
 		{"Apache", "apache2", "2.4.62-1~deb12u2", ""},
 		{"SSH server", "openssh", "1:9.2p1-2+deb12u3", ""},
-		{"Python 3.12", "python3.12", "3.12.3-1ubuntu0.5", ""}, // binNMU: the source keeps its own version
+		{"Python 3.12", "python3.12", "3.12.3-1ubuntu0.5", ""},
 	}
 	for _, c := range cases {
 		a := by[c.app]

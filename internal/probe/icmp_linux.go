@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// Ping pings ip. It first uses a ping socket, which an ordinary user may
-// open when net.ipv4.ping_group_range allows it (Debian's default); if that
-// is refused it falls back to a raw socket, which needs CAP_NET_RAW.
 func Ping(ctx context.Context, ip net.IP, timeout time.Duration) (time.Duration, error) {
 	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < timeout {
 		timeout = time.Until(dl)

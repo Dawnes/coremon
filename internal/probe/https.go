@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-// checkHTTPS: connect, TLS handshake, certificate checks, HTTP status.
 func checkHTTPS(ctx context.Context, addr string, s Service, timeout time.Duration) Outcome {
 	codes, err := ParseCodes(s.Codes)
 	if err != nil {
@@ -85,8 +84,6 @@ func checkHTTPS(ctx context.Context, addr string, s Service, timeout time.Durati
 	return Outcome{RTT: rtt, Detail: detail}
 }
 
-// handshake does the TLS handshake; the certificate is checked separately,
-// so a self-signed certificate does not stop the check here.
 func handshake(c net.Conn, host string, timeout time.Duration) (*tls.Conn, error) {
 	cfg := &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS10}
 	if net.ParseIP(host) == nil {
@@ -108,7 +105,6 @@ func handshake(c net.Conn, host string, timeout time.Duration) (*tls.Conn, error
 	return tc, nil
 }
 
-// verifyCert: trusted by the system's roots, valid for host, not expired.
 func verifyCert(chain []*x509.Certificate, host string, now time.Time) error {
 	leaf := chain[0]
 	inter := x509.NewCertPool()
@@ -138,7 +134,6 @@ func verifyCert(chain []*x509.Certificate, host string, now time.Time) error {
 	return fmt.Errorf("certificate not valid: %v", err)
 }
 
-// certDays: still valid for at least days days (dates only, trusted or not).
 func certDays(leaf *x509.Certificate, days int, now time.Time) error {
 	if now.Before(leaf.NotBefore) {
 		return fmt.Errorf("certificate not valid before %s", leaf.NotBefore.Format("2006-01-02"))
@@ -168,7 +163,6 @@ func issuerName(c *x509.Certificate) string {
 	return ""
 }
 
-// ask sends one request and reads only the status line and headers.
 func ask(c *tls.Conn, method string, s Service, timeout time.Duration) (int, error) {
 	host := s.Host
 	if s.Port != 443 {
@@ -189,6 +183,5 @@ func ask(c *tls.Conn, method string, s Service, timeout time.Duration) (int, err
 		}
 		return 0, fmt.Errorf("no HTTP answer: %v", UnwrapOp(err))
 	}
-	// The body is not read: the connection is closed right after.
 	return resp.StatusCode, nil
 }

@@ -35,30 +35,22 @@ type osRelease struct {
 	EOL     string `json:"eol"`
 	EOLLTS  string `json:"eol_lts"`
 	EOLESM  string `json:"eol_esm"`
-	// Full: Rocky Linux, AlmaLinux, RHEL: end of full support (then
-	// maintenance until EOL).
-	Full string `json:"full,omitempty"`
+	Full    string `json:"full,omitempty"`
 }
 
 type osInfoData struct {
-	FetchedAt int64       `json:"fetched_at"`
-	Debian    []osRelease `json:"debian"`
-	Ubuntu    []osRelease `json:"ubuntu"`
-	// EL: per os_id (rocky, almalinux, rhel), from endoflife.date.
-	EL map[string][]osRelease `json:"el,omitempty"`
+	FetchedAt int64                  `json:"fetched_at"`
+	Debian    []osRelease            `json:"debian"`
+	Ubuntu    []osRelease            `json:"ubuntu"`
+	EL        map[string][]osRelease `json:"el,omitempty"`
 }
 
-// eolProduct: an OS whose dates come from endoflife.date. parts: how much
-// of VERSION_ID names the release ("10.3" → "10"; "15.6"; "3.20.3" →
-// "3.20"). full: it has a full-support phase before maintenance (EL).
 type eolProduct struct {
 	product string
 	parts   int
 	full    bool
 }
 
-// elProducts: os_id → endoflife.date product (the EL map of osInfoData
-// holds all of them, by os_id).
 var elProducts = map[string]eolProduct{
 	"rocky":         {"rocky-linux", 1, true},
 	"almalinux":     {"almalinux", 1, true},
@@ -70,7 +62,6 @@ var elProducts = map[string]eolProduct{
 
 func isEL(osID string) bool { _, ok := elProducts[osID]; return ok }
 
-// releaseOf: the part of VERSION_ID that names the release.
 func releaseOf(version string, parts int) string {
 	p := strings.Split(version, ".")
 	if len(p) < parts {
@@ -192,8 +183,6 @@ func (s *Server) eolBase() string {
 	return eolBase
 }
 
-// fetchOSInfo: nil when Debian's data failed; with an error but data when
-// only endoflife.date failed (the old EL dates are kept).
 func (s *Server) fetchOSInfo(oldEL map[string][]osRelease) (*osInfoData, error) {
 	hc := &http.Client{Timeout: 60 * time.Second}
 	get := func(name string) ([]byte, error) {
@@ -253,8 +242,6 @@ func (s *Server) osInfoGet(hc *http.Client, u, name string) ([]byte, error) {
 
 var elCycleRe = regexp.MustCompile(`^\d{1,2}(\.\d{1,2})?$`)
 
-// parseEOL: endoflife.date releases. "eol": end of maintenance (the end
-// that counts), "support": end of full support. A date or false (open).
 func parseEOL(b []byte) ([]osRelease, error) {
 	var rows []map[string]any
 	if err := json.Unmarshal(b, &rows); err != nil {
@@ -276,7 +263,7 @@ func parseEOL(b []byte) ([]osRelease, error) {
 	for _, row := range rows {
 		c, _ := row["cycle"].(string)
 		if !elCycleRe.MatchString(c) {
-			continue // "7 (ELS)" and the like
+			continue
 		}
 		r := osRelease{Version: c}
 		var err error
@@ -384,18 +371,14 @@ func parseDistroInfo(b []byte, distro string) ([]osRelease, error) {
 }
 
 type osSupport struct {
-	Status   string `json:"status"`
-	Phase    string `json:"phase"`
-	Until    string `json:"until,omitempty"`
-	End      string `json:"end,omitempty"`
-	LTSUntil string `json:"lts_until,omitempty"`
-	ESMUntil string `json:"esm_until,omitempty"`
-	// MaintUntil: Rocky Linux, AlmaLinux, RHEL in full support: maintenance
-	// until then.
+	Status     string `json:"status"`
+	Phase      string `json:"phase"`
+	Until      string `json:"until,omitempty"`
+	End        string `json:"end,omitempty"`
+	LTSUntil   string `json:"lts_until,omitempty"`
+	ESMUntil   string `json:"esm_until,omitempty"`
 	MaintUntil string `json:"maint_until,omitempty"`
-	// Released: the release date (YYYY-MM-DD), when known: the start of
-	// the support timeline on the website.
-	Released string `json:"released,omitempty"`
+	Released   string `json:"released,omitempty"`
 }
 
 func (s *Server) supportFor(osID, version string, now time.Time) *osSupport {
@@ -415,7 +398,7 @@ func supportStatus(d *osInfoData, osID, version string, now time.Time) *osSuppor
 		list = d.Debian
 	case "ubuntu":
 		list = d.Ubuntu
-	case "opensuse-tumbleweed": // rolling: no end
+	case "opensuse-tumbleweed":
 		return &osSupport{Status: "supported", Phase: "open"}
 	default:
 		p, ok := elProducts[osID]
@@ -449,7 +432,7 @@ func supportStatus(d *osInfoData, osID, version string, now time.Time) *osSuppor
 		case now.Before(day(o.End)) && elProducts[osID].full:
 			o.Phase, o.Until = "maintenance", o.End
 		case now.Before(day(o.End)):
-			o.Phase, o.Until = "until", o.End // SUSE, Alpine: one support period
+			o.Phase, o.Until = "until", o.End
 		default:
 			o.Phase = "ended"
 		}

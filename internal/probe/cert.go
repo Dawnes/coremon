@@ -24,8 +24,6 @@ const (
 	maxNames = 100 // names kept per certificate
 )
 
-// checkCert: connect, TLS handshake, then the certificate checks that are
-// switched on. No HTTP request is sent.
 func checkCert(ctx context.Context, addr string, s Service, timeout time.Duration) Outcome {
 	start := time.Now()
 	c, err := dial(ctx, addr, s.Port, timeout)
@@ -85,7 +83,6 @@ func checkCert(ctx context.Context, addr string, s Service, timeout time.Duratio
 	return Outcome{RTT: rtt, Detail: detail, Cert: info}
 }
 
-// certInfo: the connection and the presented chain, for the "Show" view.
 func certInfo(st tls.ConnectionState, addr string) *proto.CertInfo {
 	info := &proto.CertInfo{Addr: addr, TLS: tls.VersionName(st.Version), Cipher: tls.CipherSuiteName(st.CipherSuite)}
 	for i, c := range st.PeerCertificates {
@@ -126,9 +123,6 @@ func keyText(c *x509.Certificate) string {
 	return c.PublicKeyAlgorithm.String()
 }
 
-// ParseTarget reads what an admin types for a certificate check:
-// "example.com", "example.com:8443" or "https://example.com:8443/path"
-// (the path is ignored). Port 443 when none is given.
 func ParseTarget(s string) (host string, port int, err error) {
 	s = strings.TrimSpace(s)
 	if i := strings.Index(s, "://"); i >= 0 {

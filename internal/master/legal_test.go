@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// The License page shows copies of the repository's LICENSE and
-// THIRD-PARTY-NOTICES (embedded files cannot live outside the package);
-// they must be identical.
 func TestLegalTextsMatchRepository(t *testing.T) {
 	for _, f := range [][2]string{
 		{"../../LICENSE", "web/legal/LICENSE.txt"},

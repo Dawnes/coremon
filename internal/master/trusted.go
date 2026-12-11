@@ -19,15 +19,10 @@ const (
 	maxTrusted   = 20
 )
 
-// parseTrusted reads the trusted networks: too wide ranges are refused.
 func parseTrusted(text string) ([]string, error) { return parseNets(text, true, "trusted") }
 
-// parseNever reads the never-trusted networks: any width is fine, they
-// only take trust away.
 func parseNever(text string) ([]string, error) { return parseNets(text, false, "never-trusted") }
 
-// parseNets reads a comma separated list of networks; a bare address is
-// one host.
 func parseNets(text string, limitWidth bool, what string) ([]string, error) {
 	out := []string{}
 	seen := map[string]bool{}
@@ -87,7 +82,6 @@ func parseIP(ip string) (netip.Addr, bool) {
 	return a.Unmap().WithZone(""), true
 }
 
-// trustedIP: sign-ins from ip skip the 2FA code step. Never-trust wins.
 func trustedIP(set Settings, ip string) bool {
 	a, ok := parseIP(ip)
 	if set.TFAMode != tfaUntrusted || !ok || inNets(set.TFANever, a) {
@@ -96,14 +90,11 @@ func trustedIP(set Settings, ip string) bool {
 	return inNets(set.TFATrusted, a)
 }
 
-// neverIP: ip is in the never-trust list.
 func neverIP(set Settings, ip string) bool {
 	a, ok := parseIP(ip)
 	return ok && inNets(set.TFANever, a)
 }
 
-// neverUnused: never-trust entries that touch no trusted network, so have
-// no effect.
 func neverUnused(set Settings) []string {
 	out := []string{}
 	for _, n := range set.TFANever {
@@ -125,7 +116,6 @@ func neverUnused(set Settings) []string {
 	return out
 }
 
-// tfaView: what the page shows about the current address and the lists.
 func tfaView(set Settings, ip string) map[string]any {
 	return map[string]any{"client_ip": ip, "client_trusted": trustedIP(set, ip), "client_never": neverIP(set, ip), "tfa_never_unused": neverUnused(set)}
 }

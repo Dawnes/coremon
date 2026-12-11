@@ -41,7 +41,6 @@ const (
 	defaultSchedule = "weekly"
 )
 
-// Files a backup carries (optional ones may be missing).
 var backupFiles = []struct {
 	name     string
 	required bool
@@ -98,8 +97,6 @@ func (s *Server) backupDir() string { return filepath.Join(s.cfg.DataDir, backup
 
 // ---- the archive ----
 
-// snapshot collects the current data: the state from memory (consistent),
-// the key files, the certificate and the audit log.
 func (s *Server) snapshot() (map[string][]byte, backupManifest, error) {
 	files := map[string][]byte{}
 	s.st.mu.Lock()
@@ -188,8 +185,6 @@ func packBackup(files map[string][]byte, m backupManifest) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// unpackBackup reads and checks an archive: known files only, checksums,
-// format, and a readable state.
 func unpackBackup(b []byte) (map[string][]byte, backupManifest, error) {
 	var m backupManifest
 	zr, err := gzip.NewReader(bytes.NewReader(b))
@@ -338,7 +333,6 @@ func (s *Server) ensureBackupDir() error {
 	return os.Chmod(s.backupDir(), 0o700)
 }
 
-// writeVerified writes an archive and reads it back before it counts.
 func (s *Server) writeVerified(name string, archive []byte) error {
 	if err := s.ensureBackupDir(); err != nil {
 		return err
@@ -359,7 +353,6 @@ func (s *Server) writeVerified(name string, archive []byte) error {
 	return os.Rename(tmp, final)
 }
 
-// runBackup makes a backup into slot 1; the others shift, the oldest goes.
 func (s *Server) runBackup(auto bool) (backupManifest, error) {
 	s.bk.mu.Lock()
 	defer s.bk.mu.Unlock()
@@ -424,7 +417,6 @@ type slotView struct {
 	Systems int    `json:"systems"`
 }
 
-// describe reads a stored backup's manifest; nil if it is missing or broken.
 func (s *Server) describe(slot int, name string) *slotView {
 	p := filepath.Join(s.backupDir(), name)
 	b, err := os.ReadFile(p)
@@ -440,8 +432,6 @@ func (s *Server) describe(slot int, name string) *slotView {
 
 // ---- schedule ----
 
-// nextBackupAfter: the first scheduled time (01:00 in loc, the
-// installation's time zone) after t.
 func nextBackupAfter(schedule string, t time.Time, loc *time.Location) time.Time {
 	t = t.In(loc)
 	day := time.Date(t.Year(), t.Month(), t.Day(), 1, 0, 0, 0, loc)
@@ -485,8 +475,6 @@ func (s *Server) backupLoop(stop <-chan struct{}) {
 	}
 }
 
-// backupTick runs a scheduled backup when one is due (also one missed while
-// the master was off).
 func (s *Server) backupTick(now time.Time) {
 	sched := s.backupSchedule()
 	if sched == "off" {
@@ -494,7 +482,7 @@ func (s *Server) backupTick(now time.Time) {
 	}
 	s.bk.idxMu.Lock()
 	idx := s.loadBackupIndex()
-	if idx.LastAuto == 0 { // first run: from now on
+	if idx.LastAuto == 0 {
 		idx.LastAuto = now.Unix()
 		s.ensureBackupDir()
 		s.saveBackupIndex(idx)

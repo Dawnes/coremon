@@ -7,7 +7,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// Rocky Linux / AlmaLinux: advisories with several CVEs, RPM versions.
 func TestVulnRPM(t *testing.T) {
 	for _, c := range []struct {
 		f    proto.Facts
@@ -47,7 +46,7 @@ func TestVulnRPM(t *testing.T) {
 		Type   string              `json:"type"`
 		Events []map[string]string `json:"events"`
 	}{"ECOSYSTEM", []map[string]string{{"introduced": "0"}, {"fixed": "9.9p1-34.el10_3"}}})
-	r1.Affected[1].Package.Ecosystem, r1.Affected[1].Package.Name = "Fedora:41", "openssh" // not ours
+	r1.Affected[1].Package.Ecosystem, r1.Affected[1].Package.Name = "Fedora:41", "openssh"
 	rec1, ok := reduceRecord(r1)
 	if !ok || rec1.CVE != "CVE-2026-0002" || len(rec1.More) != 1 || rec1.More[0] != "CVE-2026-0001" || rec1.Word != "moderate" || len(rec1.Aff) != 1 {
 		t.Fatalf("advisory record: %+v", rec1)
@@ -80,21 +79,18 @@ func TestVulnRPM(t *testing.T) {
 	for _, c := range list {
 		byID[c.ID] = c
 	}
-	// In both advisories: the earliest fix, the highest rating.
 	if c := byID["CVE-2026-0002"]; c.Fixed != "9.9p1-12.el10_1" || c.Word != "important" || c.Level != 3 || !c.ByUpdate || c.Minor {
 		t.Errorf("CVE-2026-0002: %+v", c)
 	}
 	if c := byID["CVE-2026-0001"]; c.Fixed != "9.9p1-34.el10_3" || c.Level != 2 || !c.ByUpdate {
 		t.Errorf("CVE-2026-0001: %+v", c)
 	}
-	// High with a fix: red; Low never minor.
 	if !byID["CVE-2026-0002"].red() {
 		t.Error("important with a fix should count")
 	}
 	if minorWord("low") {
 		t.Error("low is not minor")
 	}
-	// Already fixed in the installed version: no fix to show.
 	ap.SourceVersion = "9.9p1-40.el10_3"
 	s.vul.mu.Lock()
 	s.vul.d.Queries[vulnKey(eco, "openssh", ap.SourceVersion)] = &vulnQuery{At: 1, IDs: []string{"RLSA-2026:1"}}
@@ -105,7 +101,6 @@ func TestVulnRPM(t *testing.T) {
 			t.Errorf("fixed version older than installed: %+v", c)
 		}
 	}
-	// Pruning keeps every CVE of an advisory.
 	s.vul.mu.Lock()
 	known := s.pruneLocked(map[string]bool{vulnKey(eco, "openssh", "9.9p1-7.el10"): true}, map[string]bool{eco: true})
 	s.vul.mu.Unlock()

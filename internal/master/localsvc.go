@@ -29,60 +29,35 @@ type Service struct {
 	Reverse  bool   `json:"reverse,omitempty"` // tcp: reachable counts as down
 	Paused   bool   `json:"paused,omitempty"`  // not checked until resumed
 
-	// https: hostname (SNI and Host header, not looked up), path, accepted
-	// status codes, certificate must be valid, valid for at least N days (0 = off).
 	Host      string `json:"host,omitempty"`
 	Path      string `json:"path,omitempty"`
 	Codes     string `json:"codes,omitempty"`
 	CertValid bool   `json:"cert_valid,omitempty"`
 	CertDays  int    `json:"cert_days,omitempty"`
 
-	// cert (Certificate Validity): Host and Port are the web address;
-	// CertValid is the valid chain (trusted and issued for Host), CertTime
-	// valid at this time, CertDays the warning before it expires. It
-	// connects to the device's address (for a device known by a name:
-	// where the name points).
 	CertTime bool `json:"cert_time,omitempty"`
 
-	// os_support (every agent device, decided by the master): down this
-	// many days before the OS release's support ends (0: once it ended).
 	Days int `json:"days,omitempty"`
 
-	// dns: the name to resolve is Host; record type, expected value (an
-	// answer must contain it, "" = not checked), maximum response time in ms
-	// (0 = not checked). The query goes to the DNS server on the device.
 	RType  string `json:"rtype,omitempty"`
 	Expect string `json:"expect,omitempty"`
 	MaxMs  int    `json:"max_ms,omitempty"`
 
-	// Measured by the device's own agent (Method disk, memory or load):
-	// the filesystem (disk), the limit (disk: percent used, or GB free with
-	// LimitKind "free"; memory: percent used; load: per core) and the
-	// readings in a row past it before down.
 	Mount     string  `json:"mount,omitempty"`
 	Limit     float64 `json:"limit,omitempty"`
 	LimitKind string  `json:"limit_kind,omitempty"`
 	Readings  int     `json:"readings,omitempty"`
 
-	// pve_guest (guestsvc.go): the Proxmox VE ID of the watched container or VM.
 	Guest int `json:"guest,omitempty"`
 
-	// push (Passive Push, push.go): the secret in its addresses; Interval is
-	// the time between pushes; the grace after it (GracePct of the
-	// interval, 0 = 1 minute, never less than 1 minute); OnlyIP: calls
-	// count only from the device's own addresses, or from IPs (addresses
-	// and ranges) for a device without an IP address of its own.
-	Secret   string   `json:"secret,omitempty"`
-	GracePct int      `json:"grace_pct,omitempty"`
-	OnlyIP   bool     `json:"only_ip,omitempty"`
-	IPs      []string `json:"ips,omitempty"`
-	// Not stored: from when a missed push counts (resumed, after
-	// maintenance, last miss), and the last call refused for its address.
-	PushBase  int64  `json:"-"`
-	Refused   string `json:"-"`
-	RefusedAt int64  `json:"-"`
+	Secret    string   `json:"secret,omitempty"`
+	GracePct  int      `json:"grace_pct,omitempty"`
+	OnlyIP    bool     `json:"only_ip,omitempty"`
+	IPs       []string `json:"ips,omitempty"`
+	PushBase  int64    `json:"-"`
+	Refused   string   `json:"-"`
+	RefusedAt int64    `json:"-"`
 
-	// Results: kept in checks.dat, not in state.dat.
 	Checked   bool            `json:"-"`
 	Up        bool            `json:"-"`
 	Since     int64           `json:"-"`
@@ -99,13 +74,11 @@ type Service struct {
 	Cert      *proto.CertInfo `json:"-"` // cert: what the last check saw, for "Show"
 }
 
-// spec: what the check needs.
 func (sv *Service) spec() probe.Service {
 	return probe.Service{Method: sv.Method, Port: sv.Port, Greeting: sv.Greeting, Host: sv.Host, Path: sv.Path, Codes: sv.Codes,
 		CertValid: sv.CertValid, CertDays: sv.CertDays, RType: sv.RType, Expect: sv.Expect, MaxMs: sv.MaxMs, CertTime: sv.CertTime}
 }
 
-// kind: the check method's name in a remote probe's list.
 func (sv *Service) kind() string {
 	if sv.Method == "" {
 		return probe.MethodTCP
@@ -129,20 +102,17 @@ const (
 )
 
 type svcPreset struct {
-	Key       string `json:"key"`
-	Name      string `json:"name"`
-	Port      int    `json:"port"`
-	Greeting  bool   `json:"greeting"`
-	Group     string `json:"group"`
-	Method    string `json:"method,omitempty"`     // the check method it starts with ("" = tcp)
-	CertValid bool   `json:"cert_valid,omitempty"` // https: the certificate must be valid
-	// Methods: the check methods that suit it, the default first (set by init).
-	Methods []string `json:"methods"`
-	// Agent: measured by the device's own agent; only for devices with an agent.
-	Agent bool `json:"agent,omitempty"`
+	Key       string   `json:"key"`
+	Name      string   `json:"name"`
+	Port      int      `json:"port"`
+	Greeting  bool     `json:"greeting"`
+	Group     string   `json:"group"`
+	Method    string   `json:"method,omitempty"`     // the check method it starts with ("" = tcp)
+	CertValid bool     `json:"cert_valid,omitempty"` // https: the certificate must be valid
+	Methods   []string `json:"methods"`
+	Agent     bool     `json:"agent,omitempty"`
 }
 
-// svcAlso: further check methods that suit a default service, after its own.
 var svcAlso = map[string][]string{
 	"https":   {probe.MethodTCP},
 	"proxmox": {probe.MethodTCP},
@@ -160,7 +130,6 @@ func init() {
 	}
 }
 
-// allows: the check method suits this default service.
 func (p *svcPreset) allows(method string) bool {
 	if method == "" {
 		method = probe.MethodTCP
@@ -173,7 +142,6 @@ func (p *svcPreset) allows(method string) bool {
 	return false
 }
 
-// The default services: their port and whether they greet first are known.
 var svcPresets = []svcPreset{
 	{Key: metricDisk, Name: "Disk space", Group: "Measured by the agent", Method: metricDisk, Agent: true},
 	{Key: metricMem, Name: "Memory", Group: "Measured by the agent", Method: metricMem, Agent: true},
@@ -210,9 +178,6 @@ var svcPresets = []svcPreset{
 	{Key: "jetdirect", Name: "Printer raw", Port: 9100, Group: "Other"},
 }
 
-// svcField: one setting of a check method, as the service form shows it.
-// Types: bool (tickbox), text, select (one of Options), limit (tickbox
-// with a number in Unit; 0 = off), switch (one of Choices: value, label).
 type svcField struct {
 	Key         string      `json:"key"`
 	Label       string      `json:"label"`
@@ -226,16 +191,12 @@ type svcField struct {
 	Choices     [][2]string `json:"choices,omitempty"`
 }
 
-// svcMethod: a check method and its settings. Its sub-probes come from
-// probe.Steps (per service, in the service view).
 type svcMethod struct {
 	Key    string     `json:"key"`
 	Name   string     `json:"name"`
 	Fields []svcField `json:"fields"`
 }
 
-// svcMethods: the check methods. The service form is built from this
-// table; probe.Validate checks the values.
 var svcMethods = []svcMethod{
 	{Key: probe.MethodTCP, Name: "TCP connect",
 		Fields: []svcField{
@@ -288,7 +249,6 @@ func presetByKey(k string) *svcPreset {
 	return nil
 }
 
-// svcCheckFunc runs one service check against addr.
 type svcCheckFunc func(ctx context.Context, addr string, spec probe.Service, timeout time.Duration) probe.Outcome
 
 func serviceCheck(ctx context.Context, addr string, spec probe.Service, timeout time.Duration) probe.Outcome {
@@ -336,7 +296,6 @@ type serviceView struct {
 	Uptime    float64         `json:"uptime"`
 	Hist      []histSlot      `json:"hist,omitempty"`
 
-	// Measured by the agent: the settings, the last reading and the graph.
 	Metric    bool       `json:"metric,omitempty"`
 	Mount     string     `json:"mount,omitempty"`
 	Limit     float64    `json:"limit,omitempty"`
@@ -378,9 +337,6 @@ func (s *Server) serviceView(sv *Service, now int64, full bool) serviceView {
 
 // ---- results and scheduling ----
 
-// recordService stores one check. Retries follow 30 s apart; after the
-// last one fails the service is down, and it is then checked every 30 s
-// until it is up again. Caller holds s.st.mu and s.loc.mu.
 func (s *Server) recordService(sv *Service, o probe.Outcome, now time.Time) {
 	if sv.Method == probe.MethodCert && o.Cert != nil {
 		sv.Cert = cleanCert(o.Cert)
@@ -392,9 +348,6 @@ func (s *Server) recordService(sv *Service, o probe.Outcome, now time.Time) {
 	}
 }
 
-// storeService stores one result without planning the next check (a
-// remote probe plans its own); true when the service counted as up.
-// failed: the sub-probe that failed. Caller holds s.st.mu.
 func (s *Server) storeService(sv *Service, rtt time.Duration, banner string, reached bool, cerr error, failed string, now time.Time) bool {
 	t := now.Unix()
 	ok := reached != sv.Reverse
@@ -418,7 +371,7 @@ func (s *Server) storeService(sv *Service, rtt time.Duration, banner string, rea
 	} else {
 		sv.Fails++
 		if banner != "" {
-			sv.Banner = banner // what was answered, e.g. the records without the expected value
+			sv.Banner = banner
 		}
 		if reached {
 			sv.RTTUs, sv.LastError = rtt.Microseconds(), "reachable, but reverse mode expects it not to be"
@@ -437,15 +390,13 @@ func (s *Server) storeService(sv *Service, rtt time.Duration, banner string, rea
 
 type svcKey struct{ dev, svc string }
 
-// dueServices: services whose next check is due, marked busy. Caller holds
-// s.st.mu and s.loc.mu.
 func (s *Server) dueServices(devs []*checkDev, now time.Time) []svcKey {
 	var due []svcKey
 	known := map[string]bool{}
 	i := 0
 	for _, d := range devs {
 		if d.Probe != "" || d.Maint != nil {
-			continue // checked by a remote probe on its own schedule, or in maintenance
+			continue
 		}
 		for _, sv := range d.outside() {
 			if sv.Paused {
@@ -474,7 +425,6 @@ func (s *Server) dueServices(devs []*checkDev, now time.Time) []svcKey {
 	return due
 }
 
-// checkService checks one service and records the result. Without locks held.
 func (s *Server) checkService(devID, svcID string) {
 	s.st.mu.Lock()
 	d := s.checkDevByID(devID)
@@ -533,7 +483,6 @@ type serviceReq struct {
 	CertTime  *bool   `json:"cert_time"`
 	Days      *int    `json:"days"` // os_support
 
-	// push (Passive Push)
 	GracePct *int      `json:"grace_pct"`
 	OnlyIP   *bool     `json:"only_ip"`
 	IPs      *[]string `json:"ips"`
@@ -541,8 +490,6 @@ type serviceReq struct {
 	metricReq
 }
 
-// setMethod switches sv to a check method; a method it did not have yet
-// starts with its default settings (and drops those of the old one).
 func (sv *Service) setMethod(m string, certValid bool) {
 	if m == probe.MethodTCP {
 		m = ""
@@ -551,12 +498,11 @@ func (sv *Service) setMethod(m string, certValid bool) {
 		return
 	}
 	if sv.isMetric() {
-		// From a measured service to a check from outside: its own defaults.
 		sv.Mount, sv.Limit, sv.LimitKind, sv.Readings = "", 0, "", 0
 		sv.Interval, sv.Retries, sv.Timeout = defaultSvcInterval, defaultSvcRetries, defaultSvcTimeout
 	}
 	if sv.Method == probe.MethodCert && sv.Interval == certInterval {
-		sv.Interval = defaultSvcInterval // leaving a certificate check: the usual heartbeat
+		sv.Interval = defaultSvcInterval
 	}
 	sv.Method = m
 	sv.Host, sv.Path, sv.Codes, sv.CertValid, sv.CertDays, sv.RType, sv.Expect, sv.MaxMs = "", "", "", false, 0, "", "", 0
@@ -574,8 +520,6 @@ func (sv *Service) setMethod(m string, certValid bool) {
 	}
 }
 
-// apply checks and applies a request to sv; a default service keeps its
-// port and greeting.
 func (req *serviceReq) apply(sv *Service) error {
 	if sv.isOSSupport() {
 		return req.applyOSSupport(sv)
@@ -583,7 +527,7 @@ func (req *serviceReq) apply(sv *Service) error {
 	if sv.isGuest() {
 		return req.applyGuest(sv)
 	}
-	if sv.isPush() { // a new one is made a Passive Push by handleServiceCreate
+	if sv.isPush() {
 		return req.applyPush(sv)
 	}
 	if req.Method != nil && *req.Method == methodPush {
@@ -593,7 +537,7 @@ func (req *serviceReq) apply(sv *Service) error {
 		if *req.Preset == "" {
 			sv.Preset = ""
 			if sv.isMetric() {
-				sv.setMethod("", false) // a custom port is checked from outside
+				sv.setMethod("", false)
 			}
 		} else if p := presetByKey(*req.Preset); p != nil {
 			changed := p.Key != sv.Preset
@@ -601,10 +545,9 @@ func (req *serviceReq) apply(sv *Service) error {
 				if p.Agent {
 					sv.setMetric(p.Method)
 				} else {
-					sv.setMethod(p.Method, p.CertValid) // a new default service starts with its own method
+					sv.setMethod(p.Method, p.CertValid)
 				}
 			}
-			// A certificate check keeps the port of its web address.
 			if changed || p.Method != probe.MethodCert {
 				sv.Port = p.Port
 			}
@@ -617,7 +560,6 @@ func (req *serviceReq) apply(sv *Service) error {
 		}
 	}
 	if sv.isMetric() {
-		// Measured by the agent: only the name and the limits apply.
 		if req.Name != nil {
 			n, err := checkName("service name", *req.Name, maxServiceName)
 			if err != nil {
@@ -725,7 +667,7 @@ func (req *serviceReq) apply(sv *Service) error {
 		sv.Timeout = *req.Timeout
 	}
 	if req.Reverse != nil {
-		sv.Reverse = *req.Reverse && sv.Method == "" // reverse mode is for TCP only
+		sv.Reverse = *req.Reverse && sv.Method == ""
 	}
 	switch {
 	case sv.Interval < minSvcInterval || sv.Interval > maxSvcInterval:
@@ -791,7 +733,6 @@ func (sv *Service) describe() string {
 	return d
 }
 
-// resetService: a changed check starts over.
 func (s *Server) resetService(sv *Service) {
 	sv.Checked, sv.Up, sv.Since, sv.LastCheck, sv.LastOK, sv.RTTUs, sv.Fails, sv.LastError, sv.Banner, sv.Failed, sv.Hist = false, false, 0, 0, 0, 0, 0, "", "", "", nil
 	sv.Value, sv.Vals, sv.Cert = 0, nil, nil
@@ -815,7 +756,7 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("at most %d services per device", maxServices), http.StatusBadRequest)
 		return
 	}
-	if req.Method == nil || *req.Method != methodPush { // a Passive Push is not checked by a probe
+	if req.Method == nil || *req.Method != methodPush {
 		if err := s.probeRoom(d.Checks); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -839,7 +780,6 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		d.adopt()
 	} else if sv.isMetric() {
-		// Measured by the device's own agent: no address needed.
 		if d.Agent == nil {
 			http.Error(w, "disk, memory and load are measured by an agent: only for devices with an agent", http.StatusBadRequest)
 			return
@@ -897,7 +837,6 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if n.isOSSupport() || n.isGuest() {
-		// Decided by the master: no address needed.
 	} else if code, err := s.attach(d); err != nil {
 		http.Error(w, err.Error(), code)
 		return
@@ -1062,10 +1001,10 @@ func (s *Server) handleServicePause(w http.ResponseWriter, r *http.Request) {
 	}
 	sv.Paused = req.Paused
 	if !sv.Paused {
-		sv.Fails = 0 // resumed: decide afresh from the next checks
+		sv.Fails = 0
 		sv.PushBase = time.Now().Unix()
 		if a := d.Agent; sv.isGuest() && a != nil && a.Guests != nil && a.Guests.Error == "" && a.Maint == nil {
-			s.decideGuest(a, sv, time.Now()) // from the list the master has now
+			s.decideGuest(a, sv, time.Now())
 		}
 	}
 	s.loc.mu.Lock()

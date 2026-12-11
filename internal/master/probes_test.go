@@ -47,7 +47,6 @@ func TestProbeRequests(t *testing.T) {
 			t.Errorf("%s: %q, want %q", id, got[id], st)
 		}
 	}
-	// Open requests first, then the answered ones, then those that gave up.
 	if n := len(order); n < 3 || order[n-1] != "gave_up" || (order[n-2] != "answered" && order[n-2] != "failed") {
 		t.Errorf("order: %v", order)
 	}

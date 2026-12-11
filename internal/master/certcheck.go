@@ -13,7 +13,6 @@ const (
 	maxCertText  = 300
 )
 
-// cleanCert: a copy with every text cleaned and the lists limited.
 func cleanCert(c *proto.CertInfo) *proto.CertInfo {
 	if c == nil {
 		return nil

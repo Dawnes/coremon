@@ -58,19 +58,12 @@ type def struct {
 	units []string
 }
 
-// rpmDef: the package names of an application in another family than
-// Debian's (rpmDefs: Rocky Linux, AlmaLinux, RHEL, EPEL; suseDefs; apkDefs:
-// Alpine), and the extra service names there. ver: for an application with
-// versions side by side (multi), the key is taken from the package version
-// when the name has none: 1 = major, 2 = major.minor. No re: not packaged
-// in that family.
 type rpmDef struct {
 	re    *regexp.Regexp
 	ver   int
 	units []string
 }
 
-// Package families.
 const (
 	famDeb  = ""
 	famEL   = "el"
@@ -126,8 +119,6 @@ var suseDefs = map[string]rpmDef{
 	"Proxmox Backup Server": {},
 }
 
-// apkDefs: Alpine. OpenRC services are named like "sshd" (kept as
-// "sshd.service").
 var apkDefs = map[string]rpmDef{
 	"Apache":                {regexp.MustCompile(`^apache2$`), 0, nil},
 	"BIND9":                 {regexp.MustCompile(`^bind$`), 0, nil},
@@ -271,13 +262,11 @@ var defs = []def{
 	{"Proxmox Backup Server", regexp.MustCompile(`^proxmox-backup-server$`), false, []string{"proxmox-backup-proxy.service"}},
 }
 
-// platforms: packages that make a device a platform, the first found wins.
 var platforms = []struct{ pkg, id, name string }{
 	{"pve-manager", "pve", "Proxmox VE"},
 	{"proxmox-backup-server", "pbs", "Proxmox Backup Server"},
 }
 
-// PlatformOf: the platform the dpkg status describes, or nil.
 func PlatformOf(r io.Reader) *proto.Platform {
 	info := installed(r)
 	for _, p := range platforms {
@@ -295,8 +284,6 @@ var platformCache struct {
 	p     *proto.Platform
 }
 
-// Platform: the platform of this device, read again only when the dpkg
-// status file changes.
 func Platform() *proto.Platform {
 	fi, err := os.Stat(statusFile)
 	if err != nil {
@@ -332,14 +319,12 @@ func UnitPatterns() []string {
 	return out
 }
 
-// forFamily: the definition with the family's package names and units.
 func (d def) forFamily(fam string) (def, int) {
 	r := familyDefs[fam][d.name]
 	d.re, d.units = r.re, append(append([]string{}, d.units...), r.units...)
 	return d, r.ver
 }
 
-// verKey: the first n parts of a version (major or major.minor).
 func verKey(v string, n int) string {
 	parts := strings.SplitN(v, ".", n+1)
 	if len(parts) < n {
@@ -462,8 +447,6 @@ func scan(r io.Reader, sys *System, originOf func([]string) map[string]string) [
 	return scanInfo(installed(r), famDeb, sys, originOf)
 }
 
-// scanInfo: the applications among the installed packages of a package
-// family (famDeb, famEL, famSUSE, famApk: their names differ).
 func scanInfo(info map[string]pkgInfo, fam string, sys *System, originOf func([]string) map[string]string) []App {
 	pkgs := make(map[string]string, len(info))
 	for p, i := range info {
@@ -691,7 +674,7 @@ func Scan() *State {
 			})
 			return st
 		}
-		if b, err := os.ReadFile(apkDB); err == nil { // Alpine
+		if b, err := os.ReadFile(apkDB); err == nil {
 			info, origin := parseApkDB(string(b))
 			st.Apps = scanInfo(info, famApk, collectSystem(), func([]string) map[string]string { return origin })
 			return st

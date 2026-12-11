@@ -61,7 +61,6 @@ function showForm(s) {
   form.username.focus();
 }
 
-// Second step: the code from the authenticator app.
 function codeStep(ticket) {
   const old = $('#login-form');
   const form = old.cloneNode(false);
@@ -93,7 +92,6 @@ function codeStep(ticket) {
 }
 
 async function signedIn() {
-  // Every sign-in starts on Devices with only its menu open.
   try { localStorage.setItem('coremon.nav', JSON.stringify(['devices'])); } catch {}
   if (location.hash && location.hash !== '#/') history.replaceState(null, '', location.pathname + location.search + '#/');
   await start();

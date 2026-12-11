@@ -22,10 +22,10 @@ func TestSUSEAlpineSupport(t *testing.T) {
 	for _, c := range []struct {
 		id, ver, status, phase, until string
 	}{
-		{"sles", "16.0", "supported", "until", "2027-11-30"}, // not the paid LTSS
+		{"sles", "16.0", "supported", "until", "2027-11-30"},
 		{"sles", "15.7", "supported", "until", "2031-07-31"},
 		{"opensuse-leap", "15.6", "expired", "ended", ""},
-		{"alpine", "3.22.2", "soon", "until", "2027-05-01"}, // within six months
+		{"alpine", "3.22.2", "soon", "until", "2027-05-01"},
 		{"alpine", "3.18.9", "expired", "ended", ""},
 		{"opensuse-tumbleweed", "20261120", "supported", "open", ""},
 	} {
@@ -42,7 +42,7 @@ func TestSUSEAlpineSupport(t *testing.T) {
 		{proto.Facts{OSID: "opensuse-leap", OSVersion: "15.6"}, "openSUSE:Leap 15.6"},
 		{proto.Facts{OSID: "opensuse-tumbleweed", OSVersion: "20261120"}, "openSUSE:Tumbleweed"},
 		{proto.Facts{OSID: "sles", OSVersion: "16.0"}, "SUSE:Linux Enterprise Server 16.0"},
-		{proto.Facts{OSID: "sles", OSVersion: "15.6"}, ""}, // per module: not yet
+		{proto.Facts{OSID: "sles", OSVersion: "15.6"}, ""},
 	} {
 		if got := osvEcosystem(c.f); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.f, got, c.want)
@@ -62,15 +62,13 @@ func TestSUSEAlpineSupport(t *testing.T) {
 	}
 }
 
-// Alpine: apk marks no security updates; the master counts the waiting
-// updates that fix a CVE it knows for the device.
 func TestSecurityFromCVE(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	eco := "Alpine:v3.22"
 	snap := updates.Snapshot{Backend: "apk", SecurityFromCVE: true, Total: 3, Packages: []updates.Package{
 		{Name: "openssh-server", Current: "9.9_p1-r2", Available: "9.9_p2-r0", Source: "openssh"},
-		{Name: "openssh-client", Current: "9.9_p1-r2", Available: "9.9_p2-r0", Source: "openssh"}, // same source
+		{Name: "openssh-client", Current: "9.9_p1-r2", Available: "9.9_p2-r0", Source: "openssh"},
 		{Name: "busybox", Current: "1.37.0-r18", Available: "1.37.0-r19", Source: "busybox"},
 	}}
 	raw, _ := json.Marshal(snap)
@@ -101,7 +99,6 @@ func TestSecurityFromCVE(t *testing.T) {
 		full.Vulns.UpdateFixes["busybox"] != nil || full.Updates.Security != 2 {
 		t.Errorf("device page: %+v %+v", full.Updates, full.Vulns.UpdateFixes)
 	}
-	// Accepted: no longer a security update.
 	s.st.mu.Lock()
 	s.st.st.AcceptedCVEs = map[string]*AcceptedCVE{"CVE-2025-1": {By: "admin"}}
 	v = s.view(a, false)

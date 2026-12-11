@@ -19,7 +19,6 @@ const (
 
 func (sv *Service) isGuest() bool { return sv.Method == methodGuest }
 
-// guestSvcName: "LXC 106 kuma" or "VM 400 ha".
 func guestSvcName(g *guestRec) string {
 	t := "VM"
 	if g.Type == "lxc" {
@@ -44,7 +43,6 @@ func (st *guestState) find(id int) *guestRec {
 	return nil
 }
 
-// guestSvc: the device's service watching guest id, or nil.
 func (c *Checks) guestSvc(id int) *Service {
 	if c == nil {
 		return nil
@@ -57,7 +55,6 @@ func (c *Checks) guestSvc(id int) *Service {
 	return nil
 }
 
-// guestReading: what the current list means for the service.
 func guestReading(st *guestState, id int) (g *guestRec, text, fail string) {
 	g = st.find(id)
 	switch {
@@ -69,9 +66,6 @@ func guestReading(st *guestState, id int) (g *guestRec, text, fail string) {
 	return g, g.Status, g.Status
 }
 
-// decideGuests: one reading for every guest service of the host, from the
-// list just received. Not while paused or in maintenance, nor when the list
-// could not be read. Caller holds s.st.mu.
 func (s *Server) decideGuests(a *Agent, now time.Time) {
 	if !agentHasChecks(a) || a.Guests == nil || a.Guests.Error != "" || a.Maint != nil {
 		return
@@ -83,7 +77,6 @@ func (s *Server) decideGuests(a *Agent, now time.Time) {
 	}
 }
 
-// decideGuest stores one reading of a guest service. Caller holds s.st.mu.
 func (s *Server) decideGuest(a *Agent, sv *Service, now time.Time) {
 	g, text, fail := guestReading(a.Guests, sv.Guest)
 	if g != nil {
@@ -96,7 +89,6 @@ func (s *Server) decideGuest(a *Agent, sv *Service, now time.Time) {
 	s.storeMetric(sv, 0, false, text, fail, now)
 }
 
-// applyGuest: only the readings before down can change; the name follows the guest.
 func (req *serviceReq) applyGuest(sv *Service) error {
 	if (req.Preset != nil && *req.Preset != "") || (req.Method != nil && *req.Method != methodGuest) {
 		return errors.New("a Proxmox guest service cannot be changed into another check")
@@ -115,8 +107,6 @@ func (sv *Service) describeGuest() string {
 	return fmt.Sprintf("%s (Proxmox guest %d), down after %d reading%s not running", sv.Name, sv.Guest, sv.Readings, map[bool]string{true: "", false: "s"}[sv.Readings == 1])
 }
 
-// handleGuestMonitor: POST /api/ui/agents/{id}/guests/{gid}/monitor adds a
-// service for the guest to the host's device and decides it right away.
 func (s *Server) handleGuestMonitor(w http.ResponseWriter, r *http.Request) {
 	gid, err := strconv.Atoi(r.PathValue("gid"))
 	if err != nil || gid <= 0 {

@@ -11,8 +11,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// The configuration, the agents' data and the jobs each have their own
-// file; agent contacts never rewrite state.dat.
 func TestDataFiles(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -62,8 +60,6 @@ func TestDataFiles(t *testing.T) {
 		t.Errorf("jobs.dat: %s", jb)
 	}
 
-	// Rhythm: last-seen alone waits 15 minutes; news waits at most a minute;
-	// state.dat is not touched by either.
 	s.st.mu.Lock()
 	stSum, agSum := s.st.sums[stateFile], s.st.sums[agentsFileName]
 	t0 := time.Now()
@@ -97,7 +93,6 @@ func TestDataFiles(t *testing.T) {
 	}
 	s.st.mu.Unlock()
 
-	// A restart finds everything again; the uptime comes from the boot time.
 	keyPath := filepath.Join(filepath.Dir(s.cfg.DataDir), "signing.pub")
 	s2, err := New(Config{DataDir: s.cfg.DataDir, SigningKeyPath: keyPath, Version: "0.3.0"})
 	if err != nil {
@@ -111,13 +106,11 @@ func TestDataFiles(t *testing.T) {
 		t.Fatalf("jobs after a restart: %+v", s2.st.st.Jobs)
 	}
 
-	// The backup carries both files.
 	files, _, err := s2.snapshot()
 	if err != nil || files[agentsFileName] == nil || files[jobsFileName] == nil {
 		t.Fatalf("backup: %v", err)
 	}
 
-	// Damaged files lose only their own data.
 	os.WriteFile(filepath.Join(s.cfg.DataDir, agentsFileName), []byte("garbage"), 0o600)
 	os.WriteFile(filepath.Join(s.cfg.DataDir, jobsFileName), []byte("garbage"), 0o600)
 	s3, err := New(Config{DataDir: s.cfg.DataDir, SigningKeyPath: keyPath, Version: "0.3.0"})
@@ -130,7 +123,6 @@ func TestDataFiles(t *testing.T) {
 	}
 }
 
-// The boot time only moves on a reboot, not on rounding.
 func TestBootTime(t *testing.T) {
 	a := &Agent{}
 	a.Facts.UptimeSec = 1000
@@ -138,7 +130,7 @@ func TestBootTime(t *testing.T) {
 		t.Fatalf("boot %d (the first boot time is no reboot)", a.BootAt)
 	}
 	a.Facts.UptimeSec = 1029
-	if a.setBoot(10_030) || a.BootAt != 9000 { // a second off
+	if a.setBoot(10_030) || a.BootAt != 9000 {
 		t.Errorf("wobble moved the boot time: %d", a.BootAt)
 	}
 	a.Facts.UptimeSec = 20
@@ -147,13 +139,12 @@ func TestBootTime(t *testing.T) {
 	}
 }
 
-// An agent without any results is checked right away, once.
 func TestFirstCheck(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	now := time.Now().Unix()
 	s.st.mu.Lock()
-	s.st.st.CheckRoundAt = now // the round is not due
+	s.st.st.CheckRoundAt = now
 	s.st.st.Agents["a_1"] = &Agent{ID: "a_1", Name: "web-01", Status: StatusActive, CoreVersion: "0.3.8", Protocol: 5, LastSeen: now,
 		Features: []proto.FeatureInfo{{Name: "updates", Actions: []proto.ActionSpec{{Name: "check", Timeout: 60}}}},
 		State:    map[string]json.RawMessage{}, StateAt: map[string]int64{}}
@@ -179,7 +170,6 @@ func TestFirstCheck(t *testing.T) {
 		t.Errorf("checked again without a round: %d jobs", n)
 	}
 
-	// A reboot is checked right away, once; during maintenance it waits.
 	s.st.mu.Lock()
 	a := s.st.st.Agents["a_1"]
 	a.Maint = &Maintenance{Since: now, By: "admin"}

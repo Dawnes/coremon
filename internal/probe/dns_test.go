@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// fakeDNS answers on one port over UDP and TCP, by the asked name.
 func fakeDNS(t *testing.T) int {
 	t.Helper()
 	var udp net.PacketConn
@@ -167,7 +166,6 @@ func TestCheckDNS(t *testing.T) {
 	if o := run("nx.test", "A", "", 0); !strings.Contains(o.Err.Error(), "NXDOMAIN") {
 		t.Errorf("nx: %v", o.Err)
 	}
-	// Nothing listening: the query step fails.
 	l, _ := net.ListenPacket("udp", "127.0.0.1:0")
 	dead := l.LocalAddr().(*net.UDPAddr).Port
 	l.Close()

@@ -15,19 +15,14 @@ import (
 	"time"
 )
 
-// StepLookup: the device's name was looked up in DNS.
 const StepLookup = "lookup"
 
-// IsName: addr is a name to look up, not an IP address.
 func IsName(addr string) bool { return addr != "" && net.ParseIP(addr) == nil }
 
-// lookupIP is the resolver (replaced in tests).
 var lookupIP = func(ctx context.Context, name string) ([]net.IPAddr, error) {
 	return net.DefaultResolver.LookupIPAddr(ctx, name)
 }
 
-// Resolve: the address to connect to. An IP address is returned as it is;
-// a name is looked up (within timeout).
 func Resolve(ctx context.Context, addr string, timeout time.Duration) (net.IP, error) {
 	if ip := net.ParseIP(addr); ip != nil {
 		return ip, nil
@@ -41,8 +36,6 @@ func Resolve(ctx context.Context, addr string, timeout time.Duration) (net.IP, e
 	return pickIP(addr, ips, HasIPv6)
 }
 
-// pickIP: the first IPv4 address, else the first IPv6 address when v6()
-// says this system has IPv6 connectivity.
 func pickIP(name string, ips []net.IPAddr, v6 func() bool) (net.IP, error) {
 	var six net.IP
 	for _, a := range ips {
@@ -81,9 +74,6 @@ func lookupError(name string, err error, timeout time.Duration) error {
 	return fmt.Errorf("looking up %s: %v", name, UnwrapOp(err))
 }
 
-// HasIPv6: this system has IPv6 connectivity: a global IPv6 address on an
-// interface that is up, and an IPv6 default route (where the system shows
-// its routes). Looked at once a minute.
 func HasIPv6() bool {
 	v6c.mu.Lock()
 	defer v6c.mu.Unlock()
@@ -118,8 +108,6 @@ func globalV6() bool {
 	return false
 }
 
-// hasDefaultV6: a default route in /proc/net/ipv6_route text: destination
-// ::/0 on an interface other than lo.
 func hasDefaultV6(routes string) bool {
 	for _, l := range strings.Split(routes, "\n") {
 		f := strings.Fields(l)

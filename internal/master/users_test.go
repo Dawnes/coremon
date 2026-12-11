@@ -81,13 +81,11 @@ func TestUsersAndRoles(t *testing.T) {
 	if se.CanChange || se.User.Role != "viewer" {
 		t.Fatalf("viewer session: %s", sess)
 	}
-	// Read-only: sees everything...
 	for _, p := range []string{"/api/ui/overview", "/api/ui/settings", "/api/ui/audit", "/api/ui/releases", "/api/ui/jobs"} {
 		if code, _ := ro.do("GET", p, ""); code != 200 {
 			t.Errorf("viewer GET %s: %d", p, code)
 		}
 	}
-	// ...but changes nothing and sees no enrollment tokens.
 	for _, c := range [][2]string{
 		{"GET", "/api/ui/tokens"}, {"POST", "/api/ui/tokens"}, {"POST", "/api/ui/settings/agents"}, {"POST", "/api/ui/settings/access"}, {"POST", "/api/ui/actions"},
 		{"POST", "/api/ui/groups"}, {"POST", "/api/ui/layout"}, {"POST", "/api/ui/master/update"}, {"GET", "/api/ui/users"},
@@ -97,12 +95,10 @@ func TestUsersAndRoles(t *testing.T) {
 			t.Errorf("viewer %s %s: %d %q, want 403", c[0], c[1], code, body)
 		}
 	}
-	// A viewer may change its own password.
 	if code, body := ro.do("POST", "/api/ui/password", `{"current":"abcde","new":"fghij"}`); code != 200 {
 		t.Errorf("viewer own password: %d %s", code, body)
 	}
 
-	// Once admin changes the generated password, the login page hint goes.
 	if code, _ := admin.do("POST", "/api/ui/password", `{"current":"`+strings.TrimSpace(string(pw))+`","new":"newpass"}`); code != 200 {
 		t.Fatal("admin password change failed")
 	}
@@ -110,7 +106,6 @@ func TestUsersAndRoles(t *testing.T) {
 		t.Fatalf("hint must disappear after the password change: %s", body)
 	}
 
-	// The last administrator cannot be removed or demoted.
 	_, list := admin.do("GET", "/api/ui/users", "")
 	var users []userView
 	json.Unmarshal([]byte(list), &users)
@@ -128,14 +123,12 @@ func TestUsersAndRoles(t *testing.T) {
 	if code, _ := admin.do("POST", "/api/ui/users/"+adminID+"/delete", ""); code != 409 {
 		t.Errorf("removing yourself: %d, want 409", code)
 	}
-	// Changing a role signs that user out.
 	if code, _ := admin.do("POST", "/api/ui/users/"+viewerID, `{"role":"admin"}`); code != 200 {
 		t.Fatal("promote viewer")
 	}
 	if code, _ := ro.do("GET", "/api/ui/overview", ""); code != 401 {
 		t.Errorf("user whose role changed must be signed out, got %d", code)
 	}
-	// Audit entries carry user names and can be filtered by user.
 	if got := s.audit.list("", "viewer1", 100); len(got) == 0 || got[0].Actor != "viewer1" {
 		t.Errorf("audit for viewer1: %+v", got)
 	}

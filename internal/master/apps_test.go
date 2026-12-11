@@ -28,7 +28,6 @@ func TestApplications(t *testing.T) {
 	c := newUIClient(t, srv.URL)
 	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
 
-	// Report only: the scan is allowed (and handed out), a check is not.
 	if _, body := c.do("POST", "/api/ui/actions", `{"agent_ids":["a_1"],"feature":"updates","action":"check","params":{}}`); !strings.Contains(body, "report only") {
 		t.Fatalf("check on a report-only system: %s", body)
 	}
@@ -45,7 +44,6 @@ func TestApplications(t *testing.T) {
 		t.Fatalf("scan not handed out: %+v", cmds)
 	}
 
-	// The scan arrives with an update check result too; it is checked.
 	s.st.mu.Lock()
 	a.Status = StatusActive
 	j := s.enqueue(a, &Job{Type: proto.CmdAction, Feature: "updates", Action: "check"})
@@ -67,7 +65,6 @@ func TestApplications(t *testing.T) {
 	if _, ok := a.State["evil"]; ok {
 		t.Fatal("an unknown extra state was stored")
 	}
-	// Service fields are checked too.
 	bad := apps.State{Apps: []apps.App{{Name: "Nginx", Installed: true, Running: "<b>", Boot: "maybe",
 		Ports: []apps.Port{{Port: 80, Proto: "tcp", Addr: "0.0.0.0\x1b"}, {Port: 0, Proto: "tcp"}, {Port: 99999, Proto: "tcp"}, {Port: 53, Proto: "icmp"}}}}}
 	raw0, _ := json.Marshal(bad)
@@ -77,7 +74,6 @@ func TestApplications(t *testing.T) {
 	if err != nil || cleaned.Apps[0].Running != "" || cleaned.Apps[0].Boot != "" || len(cleaned.Apps[0].Ports) != 1 || cleaned.Apps[0].Ports[0].Addr != "0.0.0.0" {
 		t.Fatalf("service fields not checked: %v %+v", err, cleaned.Apps[0])
 	}
-	// Too many rows are refused.
 	many := apps.State{Apps: make([]apps.App, maxApps+1)}
 	raw, _ := json.Marshal(many)
 	if _, err := checkState("apps", raw); err == nil {

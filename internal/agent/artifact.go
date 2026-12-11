@@ -15,8 +15,6 @@ import (
 	"coremon/internal/sign"
 )
 
-// upgradeOnly refuses an agent version that is not higher than the running
-// one (current): the master can never make an agent go back.
 func upgradeOnly(current string, a *proto.Artifact) error {
 	if a == nil {
 		return errors.New("missing artifact")

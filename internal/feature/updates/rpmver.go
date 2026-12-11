@@ -6,7 +6,6 @@ package updates
 
 import "strings"
 
-// RPMVerCmp compares two [epoch:]version[-release] strings: -1, 0 or 1.
 func RPMVerCmp(a, b string) int {
 	ea, va, ra := rpmSplit(a)
 	eb, vb, rb := rpmSplit(b)
@@ -52,9 +51,6 @@ func isAlnum(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// rpmSegCmp: rpmvercmp. Segments of digits or letters are compared one by
-// one; digits are newer than letters; "~" sorts before everything (also
-// the end), "^" after the end but before anything else.
 func rpmSegCmp(a, b string) int {
 	if a == b {
 		return 0
@@ -106,7 +102,7 @@ func rpmSegCmp(a, b string) int {
 		var sa, sb string
 		sa, a = take(a)
 		sb, b = take(b)
-		if sb == "" { // different kinds: digits are newer
+		if sb == "" {
 			if digit {
 				return 1
 			}

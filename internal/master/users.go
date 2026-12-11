@@ -262,11 +262,8 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 
 const maxEmailLen = 254
 
-// emailRe: a plain address (local@domain.tld), nothing more is checked.
 var emailRe = regexp.MustCompile(`^[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.[A-Za-z]{2,63}$`)
 
-// handleNotifyEmail sets or clears the signed-in user's own notification
-// address. The address itself is not written to the audit log.
 func (s *Server) handleNotifyEmail(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Email string `json:"email"`

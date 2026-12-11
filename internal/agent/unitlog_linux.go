@@ -16,7 +16,6 @@ import (
 func unitLog(want string) (*proto.UnitLog, error) {
 	n := proto.UnitLogLines
 	if apps.OpenRC() {
-		// OpenRC: a crashed service; its lines from the system log.
 		out, _ := run("rc-status", "--crashed")
 		_, names := parseFailedUnits(out)
 		u := failedUnit(want, names)
@@ -48,7 +47,6 @@ func unitLog(want string) (*proto.UnitLog, error) {
 	return &proto.UnitLog{Unit: u, Status: clipHead(st), Log: clipTail(lg), Lines: n}, nil
 }
 
-// tailFile: the last max bytes of a file.
 func tailFile(path string, max int64) string {
 	f, err := os.Open(path)
 	if err != nil {

@@ -18,12 +18,8 @@ import (
 )
 
 type Checks struct {
-	// Address: an IP address, or (agentless devices) a name that the
-	// checking system looks up before every check.
-	Address string `json:"address"`
-	// Resolved: for a name, the address the last check went to (not stored).
-	Resolved string `json:"-"`
-	// The ping's results: kept in checks.dat, not in state.dat.
+	Address   string     `json:"address"`
+	Resolved  string     `json:"-"`
 	Checked   bool       `json:"-"` // up or down has been decided
 	Up        bool       `json:"-"`
 	Since     int64      `json:"-"` // when it went up or down
@@ -36,13 +32,11 @@ type Checks struct {
 	RTT       []rttSlot  `json:"-"`
 	PingMode  string     `json:"ping_mode,omitempty"` // "" pinged, "paused" or "removed"
 	Services  []*Service `json:"services,omitempty"`
-	// Probe: the agent that checks this device ("Checked by"); "" = the master.
-	Probe string `json:"probe,omitempty"`
+	Probe     string     `json:"probe,omitempty"`
 }
 
 func (c *Checks) pinging() bool { return c.PingMode == "" }
 
-// noteIP keeps the address a check of a device known by a name went to.
 func (c *Checks) noteIP(ip string) {
 	if probe.IsName(c.Address) {
 		if v := canonIP(ip); v != "" {
@@ -51,8 +45,6 @@ func (c *Checks) noteIP(ip string) {
 	}
 }
 
-// activeChecks: the checks from outside that run (the ping and the services
-// not paused; disk, memory and load are measured by the agent itself).
 func (c *Checks) activeChecks() int {
 	n := 0
 	if c.pinging() {
@@ -79,8 +71,6 @@ func (c *Checks) service(id string) *Service {
 	return nil
 }
 
-// checkDev: a device with checks, agentless or agent, or a virtual device
-// with Passive Pushes (its only checks: no address, no ping).
 type checkDev struct {
 	*Checks
 	ID      string
@@ -91,8 +81,6 @@ type checkDev struct {
 	Virtual *VirtualDevice // the virtual device, or nil
 }
 
-// adopt stores a checks block made for the device's first service on it.
-// Caller holds s.st.mu.
 func (d *checkDev) adopt() {
 	switch {
 	case d.Agent != nil && d.Agent.Checks == nil:
@@ -106,11 +94,8 @@ func virtualCheckDev(v *VirtualDevice) *checkDev {
 	return &checkDev{Checks: v.Checks, ID: v.ID, Name: v.Name, Virtual: v}
 }
 
-// agentHasChecks: the agent device has its own checks (approved, with a
-// checks block). Pending agents get none.
 func agentHasChecks(a *Agent) bool { return a.Checks != nil && a.Status != StatusPending }
 
-// checkDevs: every device with checks, in a fixed order. Caller holds s.st.mu.
 func (s *Server) checkDevs() []*checkDev {
 	out := make([]*checkDev, 0, len(s.st.st.Locals))
 	for _, d := range s.st.st.Locals {
@@ -130,7 +115,6 @@ func (s *Server) checkDevs() []*checkDev {
 	return out
 }
 
-// checkDevByID: the device with checks, or nil. Caller holds s.st.mu.
 func (s *Server) checkDevByID(id string) *checkDev {
 	if d := s.st.st.Locals[id]; d != nil {
 		return &checkDev{Checks: &d.Checks, ID: d.ID, Name: d.Name, Maint: d.Maint, Local: d}
@@ -144,9 +128,6 @@ func (s *Server) checkDevByID(id string) *checkDev {
 	return nil
 }
 
-// checkDevOr404: the device of a check request. An approved agent device
-// without checks yet is returned with an empty checks block only when
-// create is set (its first service). Caller holds s.st.mu.
 func (s *Server) checkDevOr404(w http.ResponseWriter, r *http.Request, create bool) *checkDev {
 	id := r.PathValue("id")
 	if d := s.checkDevByID(id); d != nil {
@@ -175,14 +156,10 @@ func (s *Server) checkDevOr404(w http.ResponseWriter, r *http.Request, create bo
 	return nil
 }
 
-// lastCheck: stopping one more check would leave an agentless device without
-// any (its status comes from them). An agent device may have none at all,
-// so for it this is never true.
 func (d *checkDev) lastCheck() bool {
 	return d.Local != nil && d.activeChecks()+d.activePush() <= 1
 }
 
-// devView: the device's own view (after a change), as the website needs it.
 func (s *Server) devView(d *checkDev, full bool) any {
 	switch {
 	case d.Local != nil:
@@ -193,8 +170,6 @@ func (s *Server) devView(d *checkDev, full bool) any {
 	return s.view(d.Agent, full)
 }
 
-// agentAddresses: the addresses of an agent device that its checks can use
-// (no loopback, link-local or unusable ones), IPv4 first.
 func agentAddresses(a *Agent) []string {
 	var v4, v6 []string
 	seen := map[string]bool{}
@@ -216,8 +191,6 @@ func agentAddresses(a *Agent) []string {
 	return append(v4, v6...)
 }
 
-// handleAgentChecks sets the address and "Checked by" of an agent device's
-// checks (created if needed).
 func (s *Server) handleAgentChecks(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Address *string `json:"address"`
@@ -236,7 +209,6 @@ func (s *Server) handleAgentChecks(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, a.Name+" is waiting for approval", http.StatusConflict)
 		return
 	}
-	// No checks yet: the settings are stored first, for the services to come.
 	c := a.Checks
 	isNew := c == nil
 	if isNew {
@@ -307,10 +279,7 @@ func (s *Server) handleAgentChecks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.view(a, true))
 }
 
-// attach gives an agent device that has no checks yet its checks block,
-// with its first usable address, checked by the master. Caller holds s.st.mu.
 func (s *Server) attach(d *checkDev) (int, error) {
-	// Already with an address (a block made for disk, memory or load only has none).
 	if d.Agent == nil || d.Address != "" {
 		return 0, nil
 	}

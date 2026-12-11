@@ -95,8 +95,6 @@ func (s *Server) handleBackupSchedule(w http.ResponseWriter, r *http.Request) {
 	s.handleBackups(w, r)
 }
 
-// handleBackupDownload: only with 2FA on, a fresh code, and an encryption
-// password that really encrypts the file.
 func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
 	me := userFrom(r)
 	var req struct {
@@ -142,7 +140,6 @@ func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
 
 // ---- restore ----
 
-// prepareRestore checks a backup completely before anything changes.
 func (s *Server) prepareRestore(archive []byte, source string) (map[string]any, error) {
 	files, m, err := unpackBackup(archive)
 	if err != nil {
@@ -254,7 +251,6 @@ func (s *Server) handleRestoreCheckFile(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, info)
 }
 
-// mergeAudit joins two audit logs: every entry once, oldest first.
 func mergeAudit(a, b []byte) []byte {
 	type line struct {
 		t int64
@@ -285,9 +281,6 @@ func mergeAudit(a, b []byte) []byte {
 	return out.Bytes()
 }
 
-// writeAtomic replaces a file safely: the new content is written to a
-// temporary file and flushed to disk first, then swapped in with one rename,
-// so a crash or power cut leaves either the old or the new file, never half.
 func writeAtomic(path string, b []byte) error {
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
@@ -307,8 +300,6 @@ func writeAtomic(path string, b []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// handleRestore applies a checked backup: a safety backup first, then the
-// files, then the master restarts.
 func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Token string `json:"token"`
@@ -343,7 +334,6 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 func (s *Server) restore(p *preparedRestore, who, ip string) error {
 	s.bk.mu.Lock()
 	defer s.bk.mu.Unlock()
-	// Safety net: the current situation, so this restore can be undone.
 	files, m, err := s.snapshot()
 	if err != nil {
 		return fmt.Errorf("before-restore backup: %w", err)

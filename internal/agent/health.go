@@ -94,8 +94,6 @@ func aptPeriodicOn(out string) bool {
 	return false
 }
 
-// dnfApplyOn: "apply_updates = yes" in the [commands] part of
-// /etc/dnf/automatic.conf.
 func dnfApplyOn(conf string) bool {
 	section := ""
 	for _, line := range strings.Split(conf, "\n") {

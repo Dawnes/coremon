@@ -14,7 +14,6 @@ import (
 	"coremon/internal/release"
 )
 
-// waitUpd polls the status until the update stops at an end state.
 func waitUpd(t *testing.T, c *uiClient) masterUpd {
 	t.Helper()
 	for i := 0; i < 200; i++ {
@@ -48,7 +47,6 @@ func TestMasterUpdateSteps(t *testing.T) {
 	c := newUIClient(t, srv.URL)
 	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
 
-	// Nothing is downloaded before the user starts.
 	if _, body := c.do("GET", "/api/ui/releases", ""); !strings.Contains(body, `"latest":"0.4.0"`) || s.repo.find("master", "0.4.0", runtime.GOOS, runtime.GOARCH) != nil {
 		t.Fatalf("before start: %s", body)
 	}
@@ -68,7 +66,6 @@ func TestMasterUpdateSteps(t *testing.T) {
 	if got, _ := os.ReadFile(s.repo.path("master", "0.4.0", plat)); string(got) != string(bin) {
 		t.Fatal("binary not stored for the installer")
 	}
-	// Installing: a second start and a cancel are refused.
 	if code, _ := c.do("POST", "/api/ui/master/update", `{}`); code != 409 {
 		t.Error("second start accepted while installing")
 	}
@@ -84,8 +81,6 @@ func TestMasterUpdateSteps(t *testing.T) {
 	}
 }
 
-// Test builds: put in place by hand, kept by the index sync, offered when
-// newer than the index, installed without a download, signature checked.
 func TestMasterUpdateTestBuild(t *testing.T) {
 	defer func(p time.Duration) { installPause = p }(installPause)
 	installPause = 0
@@ -128,7 +123,6 @@ func TestMasterUpdateTestBuild(t *testing.T) {
 	if v.Master.Latest != "0.4.1" || !v.Master.Test {
 		t.Fatalf("offer: %s", body)
 	}
-	// The agent test build is kept by the sync and marked; the forged one is refused.
 	if len(v.Repo.Core) != 2 || v.Repo.Core[0].Version != "0.3.6" || !v.Repo.Core[0].Test || v.Repo.Core[1].Test || !strings.Contains(body, "core test build 0.3.7") {
 		t.Fatalf("agents: %s", body)
 	}
@@ -148,7 +142,6 @@ func TestMasterUpdateTestBuild(t *testing.T) {
 	if got, _ := os.ReadFile(s.repo.path("master", "0.4.1", plat)); string(got) != string(bin) {
 		t.Fatal("test build not stored for the installer")
 	}
-	// A newer index release wins over an older test build.
 	s.mupd.job = nil
 	idx.Add("master", release.Release{Version: "0.5.0", Assets: map[string]release.Asset{plat: gh.asset(priv, "master", "0.5.0", plat, []byte("newer"))}})
 	gh.publish(t, priv, idx)
@@ -165,7 +158,6 @@ func TestMasterUpdateBadSignature(t *testing.T) {
 	s := testServer(t, pub, gh.srv.URL+"/versions.json", "0.3.0")
 	plat := runtime.GOOS + "-" + runtime.GOARCH
 	var idx release.Index
-	// Signed index, but the binary signed with another key.
 	idx.Add("master", release.Release{Version: "0.4.0", Assets: map[string]release.Asset{plat: gh.asset(other, "master", "0.4.0", plat, []byte("evil"))}})
 	gh.publish(t, priv, idx)
 	s.syncIndex()
@@ -185,11 +177,9 @@ func TestMasterUpdateBadSignature(t *testing.T) {
 	if s.repo.find("master", "0.4.0", runtime.GOOS, runtime.GOARCH) != nil {
 		t.Fatal("unverified binary stored")
 	}
-	// After a failure it can be started again.
 	if code, _ := c.do("POST", "/api/ui/master/update", `{}`); code != 200 {
 		t.Fatal("restart after failure refused")
 	}
-	// Let the second run end before the data folder is removed.
 	if j := waitUpd(t, c); j.End != "failed" {
 		t.Fatalf("second run: %+v", j)
 	}
@@ -200,7 +190,6 @@ func TestMasterUpdateCancel(t *testing.T) {
 	gh := newFakeGitHub(t)
 	s := testServer(t, pub, gh.srv.URL+"/versions.json", "0.3.0")
 	plat := runtime.GOOS + "-" + runtime.GOARCH
-	// A download that never ends.
 	release := make(chan struct{})
 	defer close(release)
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -55,7 +55,7 @@ Version: 1.17.1-2+deb12u2
 		Ports:   map[string][]Port{"tailscaled.service": {{Port: 41641, Proto: "udp", Addr: "0.0.0.0"}}},
 	}
 	rows := scan(strings.NewReader(status), sys, nil)
-	if len(rows) != 44 { // 43 applications, Tomcat twice
+	if len(rows) != 44 {
 		t.Fatalf("%d rows", len(rows))
 	}
 	by := map[string]App{}
@@ -84,8 +84,6 @@ Version: 1.17.1-2+deb12u2
 	}
 }
 
-// HAProxy, Squid, Chrony, NTPsec, vsftpd, ClamAV, Dovecot,
-// InfluxDB 1 and 2, Webmin.
 func TestApplications0314(t *testing.T) {
 	pkg := func(name, ver string) string {
 		return "Package: " + name + "\nStatus: install ok installed\nVersion: " + ver + "\n\n"
@@ -113,7 +111,7 @@ func TestApplications0314(t *testing.T) {
 	if by["InfluxDB 1"].Installed || by["InfluxDB 2"].Running != "running" {
 		t.Errorf("InfluxDB: %+v / %+v", by["InfluxDB 1"], by["InfluxDB 2"])
 	}
-	if c := by["ClamAV"]; c.Running != "running" || c.Boot != "enabled" { // freshclam runs, the scanner does not
+	if c := by["ClamAV"]; c.Running != "running" || c.Boot != "enabled" {
 		t.Errorf("ClamAV: %+v", c)
 	}
 	if by["HAProxy"].Running != "running" || by["Dovecot"].Package != "dovecot-core" {

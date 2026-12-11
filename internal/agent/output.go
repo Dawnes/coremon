@@ -44,7 +44,6 @@ func (o *outputBuffer) add(cmdID, line string) {
 	}
 }
 
-// addRaw: output as it comes (console), without adding a line end.
 func (o *outputBuffer) addRaw(cmdID, s string) {
 	o.mu.Lock()
 	b, ok := o.bufs[cmdID]

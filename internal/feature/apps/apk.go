@@ -51,7 +51,6 @@ func osID() string {
 	return ""
 }
 
-// suseID: SUSE Linux Enterprise or openSUSE.
 func suseID(id string) bool {
 	return id == "sles" || id == "sled" || strings.HasPrefix(id, "opensuse") || strings.HasPrefix(id, "sle-")
 }

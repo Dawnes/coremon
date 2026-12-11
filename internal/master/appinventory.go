@@ -106,7 +106,6 @@ func (s *Server) handleAppInventory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"apps": out, "groups": groups})
 }
 
-// naturalLess sorts "php 7.4" before "php 8.2" and "tomcat 9" before "tomcat 10".
 func naturalLess(a, b string) bool {
 	for a != "" && b != "" {
 		da, db := leadingDigits(a), leadingDigits(b)

@@ -39,8 +39,6 @@ func totpCode(secret string, step int64) string {
 	return fmt.Sprintf("%06d", v%1000000)
 }
 
-// totpCheck returns the time step the code belongs to (now, or one step
-// either side), or -1. Steps up to last were used already.
 func totpCheck(secret, code string, now time.Time, last int64) int64 {
 	code = strings.ReplaceAll(strings.TrimSpace(code), " ", "")
 	if len(code) != 6 || strings.Trim(code, "0123456789") != "" {

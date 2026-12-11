@@ -38,7 +38,6 @@ func TestUserLock(t *testing.T) {
 	if code, _ := bob.do("GET", "/api/ui/overview", ""); code != 200 {
 		t.Fatal("bob cannot work before the lock")
 	}
-	// Lock: signed out at once; sign-in says so only with the right password.
 	if code, body := admin.do("POST", "/api/ui/users/"+ids["bob"], `{"locked":true}`); code != 200 || !strings.Contains(body, `"locked":true`) {
 		t.Fatalf("lock bob: %d %s", code, body)
 	}
@@ -63,7 +62,6 @@ func TestUserLock(t *testing.T) {
 	if !found {
 		t.Error("no audit entry for the lock")
 	}
-	// Not on yourself; not together with other changes.
 	adminID := ""
 	s.st.mu.Lock()
 	adminID = s.st.userByName("admin").ID
@@ -74,8 +72,6 @@ func TestUserLock(t *testing.T) {
 	if code, _ := admin.do("POST", "/api/ui/users/"+ids["bob"], `{"locked":false,"role":"admin"}`); code != 400 {
 		t.Errorf("lock combined with a role change: %d", code)
 	}
-	// Another administrator may lock the permanent admin; then dave is the
-	// last administrator who can sign in and cannot demote himself.
 	dave, _, _ := login("dave", "secret1")
 	if code, body := dave.do("POST", "/api/ui/users/"+adminID, `{"locked":true}`); code != 200 {
 		t.Fatalf("dave locks admin: %d %s", code, body)
@@ -89,8 +85,6 @@ func TestUserLock(t *testing.T) {
 	if code, _ := dave.do("POST", "/api/ui/users/"+ids["dave"]+"/delete", ""); code != 409 {
 		t.Errorf("last active admin removed: %d", code)
 	}
-	// Unlock: works again; a locked account stays locked when its password
-	// is reset by an administrator.
 	dave.do("POST", "/api/ui/users/"+ids["bob"], `{"locked":false}`)
 	if _, code, _ := login("bob", "secret1"); code != 200 {
 		t.Errorf("bob after unlock: %d", code)
@@ -100,7 +94,6 @@ func TestUserLock(t *testing.T) {
 	if _, code, _ := login("bob", "secret2"); code != 403 {
 		t.Errorf("password reset unlocked the account: %d", code)
 	}
-	// coremon-reset unlocks the account it resets.
 	s.st.mu.Lock()
 	if err := s.st.writeNow(); err != nil {
 		t.Fatal(err)

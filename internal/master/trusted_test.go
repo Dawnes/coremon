@@ -36,7 +36,6 @@ func TestParseTrusted(t *testing.T) {
 		t.Error("trusted while always")
 	}
 
-	// Never trust: any width, and it always wins.
 	if n, err := parseNever("0.0.0.0/0, 192.168.5.1"); err != nil || len(n) != 2 {
 		t.Errorf("never: %v %v", n, err)
 	}
@@ -51,7 +50,7 @@ func TestParseTrusted(t *testing.T) {
 	if u := neverUnused(set); len(u) != 1 || u[0] != "10.8.0.0/24" {
 		t.Errorf("unused: %v", u)
 	}
-	set.TFANever = []string{"192.168.0.0/16"} // wider than the trusted one: still has effect
+	set.TFANever = []string{"192.168.0.0/16"}
 	if u := neverUnused(set); len(u) != 0 || trustedIP(set, "192.168.5.20") {
 		t.Errorf("wide never: %v", u)
 	}
@@ -77,7 +76,6 @@ func TestTrustedSignIn(t *testing.T) {
 		t.Fatalf("code not asked: %s", b)
 	}
 
-	// From a trusted network: no code.
 	if code, b := admin.do("POST", "/api/ui/settings/access", `{"ui_port":8443,"tfa_mode":"untrusted","tfa_trusted":"127.0.0.1"}`); code != 200 || !strings.Contains(b, `"client_trusted":true`) {
 		t.Fatalf("save: %d %s", code, b)
 	}
@@ -94,7 +92,6 @@ func TestTrustedSignIn(t *testing.T) {
 		t.Error("no audit note for the skipped code")
 	}
 
-	// Each block saves only its own settings.
 	for _, c := range []struct{ block, body string }{
 		{"agents", `{"heartbeat_sec":45,"check_interval_hours":12}`},
 		{"lookups", `{"os_info_days":30,"vuln_days":7,"github_repo":"owner/name"}`},
@@ -122,7 +119,6 @@ func TestTrustedSignIn(t *testing.T) {
 		}
 	}
 
-	// Never trust wins over a wider trusted network.
 	if code, b := admin.do("POST", "/api/ui/settings/access", `{"ui_port":8443,"tfa_mode":"untrusted","tfa_trusted":"127.0.0.0/8","tfa_never":"127.0.0.1, 10.8.0.1"}`); code != 200 ||
 		!strings.Contains(b, `"client_never":true`) || !strings.Contains(b, `"tfa_never_unused":["10.8.0.1/32"]`) {
 		t.Fatalf("never save: %d %s", code, b)
@@ -134,7 +130,6 @@ func TestTrustedSignIn(t *testing.T) {
 		t.Error("bad never-trust entry accepted")
 	}
 
-	// Networks kept while Always; an empty list is always Always.
 	admin.do("POST", "/api/ui/settings/access", `{"ui_port":8443,"tfa_mode":"","tfa_trusted":"127.0.0.1"}`)
 	if b := signIn(); !strings.Contains(b, "code_required") || len(s.st.st.Settings.TFATrusted) != 1 {
 		t.Errorf("always: %s", b)

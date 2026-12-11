@@ -13,16 +13,14 @@ import (
 )
 
 type VirtualDevice struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	GroupID string `json:"group_id"`
-	Order   int    `json:"order"`
-	AddedAt int64  `json:"added_at"`
-	Via     string `json:"via,omitempty"`
-	// Special: "upstream" for the internet connection (Settings → Upstream).
-	Special string `json:"special,omitempty"`
-	// Checks: only Passive Pushes (no address, no ping); nil until the first.
-	Checks *Checks `json:"checks,omitempty"`
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	GroupID string  `json:"group_id"`
+	Order   int     `json:"order"`
+	AddedAt int64   `json:"added_at"`
+	Via     string  `json:"via,omitempty"`
+	Special string  `json:"special,omitempty"`
+	Checks  *Checks `json:"checks,omitempty"`
 }
 
 const (
@@ -31,23 +29,19 @@ const (
 	upstreamID        = "v_upstream"
 )
 
-// virtualView: a virtual device as the website sees it.
 type virtualView struct {
-	ID      string  `json:"id"`
-	Name    string  `json:"name"`
-	GroupID string  `json:"group_id"`
-	Order   int     `json:"order"`
-	Via     *devRef `json:"via,omitempty"`
-	// ViaChain: the devices above it, nearest first.
-	ViaChain []devRef `json:"via_chain,omitempty"`
-	Special  string   `json:"special,omitempty"`
-	Unreach  *devRef  `json:"unreach,omitempty"` // a device above it is down or in maintenance
-	Monitor  string   `json:"monitor"`           // always "virtual"
-	// Checks: its Passive Pushes, once it has had one.
-	Checks *localView `json:"checks,omitempty"`
+	ID       string     `json:"id"`
+	Name     string     `json:"name"`
+	GroupID  string     `json:"group_id"`
+	Order    int        `json:"order"`
+	Via      *devRef    `json:"via,omitempty"`
+	ViaChain []devRef   `json:"via_chain,omitempty"`
+	Special  string     `json:"special,omitempty"`
+	Unreach  *devRef    `json:"unreach,omitempty"` // a device above it is down or in maintenance
+	Monitor  string     `json:"monitor"`           // always "virtual"
+	Checks   *localView `json:"checks,omitempty"`
 }
 
-// virtualViews: every virtual device. Caller holds s.st.mu.
 func (s *Server) virtualViews() []virtualView {
 	out := []virtualView{}
 	now := time.Now().Unix()
@@ -58,7 +52,6 @@ func (s *Server) virtualViews() []virtualView {
 	return out
 }
 
-// virtualView: caller holds s.st.mu.
 func (s *Server) virtualView(v *VirtualDevice, now int64) virtualView {
 	x := virtualView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Order: v.Order, Special: v.Special, Monitor: "virtual"}
 	if v.Via != "" {
@@ -74,7 +67,6 @@ func (s *Server) virtualView(v *VirtualDevice, now int64) virtualView {
 	return x
 }
 
-// isPlainVirtual: id is a virtual device other than Upstream. Caller holds s.st.mu.
 func (s *Server) isPlainVirtual(id string) bool {
 	v := s.st.st.Virtuals[id]
 	return v != nil && v.Special == ""
@@ -190,18 +182,14 @@ func (s *Server) handleVirtualDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"removed": true})
 }
 
-// gatewayHint: the device whose address is the default gateway of most
-// agents: probably the internet router.
 type gatewayHint struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	IP    string `json:"ip"`
 	Count int    `json:"count"`
-	// Done: it is already connected via Upstream.
-	Done bool `json:"done"`
+	Done  bool   `json:"done"`
 }
 
-// gateway: caller holds s.st.mu. nil when no gateway belongs to a device.
 func (s *Server) gateway() *gatewayHint {
 	count := map[string]int{}
 	for _, a := range s.st.st.Agents {
@@ -229,7 +217,6 @@ func (s *Server) gateway() *gatewayHint {
 	return best
 }
 
-// applyVirtual checks and applies a request. Caller holds s.st.mu.
 func (s *Server) applyVirtual(v *VirtualDevice, req virtualReq) error {
 	if req.Name != nil {
 		n, err := checkName("device name", *req.Name, maxSystemName)

@@ -17,26 +17,22 @@ import (
 )
 
 const (
-	upstreamAddrs   = 3
-	upstreamTimeout = 3 * time.Second
-	defaultUpstream = "Upstream"
-	// Ping interval in seconds: default, lowest and highest.
+	upstreamAddrs     = 3
+	upstreamTimeout   = 3 * time.Second
+	defaultUpstream   = "Upstream"
 	defaultUpInterval = 60
 	minUpInterval     = 30
 	maxUpInterval     = 3600
 )
 
-// Quad9 (Switzerland), DNS4EU unfiltered (EU), Cloudflare.
 var defaultUpstreamAddrs = []string{"9.9.9.9", "86.54.11.100", "1.1.1.1"}
 
 type UpstreamSettings struct {
-	Enabled bool     `json:"enabled,omitempty"`
-	Name    string   `json:"name,omitempty"`
-	Addrs   []string `json:"addrs,omitempty"`
-	// IntervalSec: seconds between ping rounds (minUpInterval–maxUpInterval).
-	IntervalSec int `json:"interval_sec,omitempty"`
-	// HideTile: the summary tile is not shown (zero value: shown).
-	HideTile bool `json:"hide_tile,omitempty"`
+	Enabled     bool     `json:"enabled,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	Addrs       []string `json:"addrs,omitempty"`
+	IntervalSec int      `json:"interval_sec,omitempty"`
+	HideTile    bool     `json:"hide_tile,omitempty"`
 }
 
 func (u *UpstreamSettings) normalize() {
@@ -57,7 +53,6 @@ func (u *UpstreamSettings) normalize() {
 	}
 }
 
-// upAddr: the last ping result of one address.
 type upAddr struct {
 	Addr  string `json:"addr"`
 	OK    bool   `json:"ok"`
@@ -66,7 +61,6 @@ type upAddr struct {
 	At    int64  `json:"at,omitempty"`
 }
 
-// upstreamState: the results, in memory only.
 type upstreamState struct {
 	mu    sync.Mutex
 	addrs []upAddr
@@ -77,7 +71,6 @@ type upstreamState struct {
 	kick  chan struct{}
 }
 
-// upstreamView: Upstream as the website sees it.
 type upstreamView struct {
 	Enabled  bool     `json:"enabled"`
 	ID       string   `json:"id,omitempty"`
@@ -119,7 +112,6 @@ func upstreamStateOf(addrs []upAddr) string {
 	return "down"
 }
 
-// upstreamView: caller holds s.st.mu.
 func (s *Server) upstreamView() upstreamView {
 	u := s.st.st.Upstream
 	v := upstreamView{Enabled: u.Enabled, Name: u.Name, ShowTile: !u.HideTile, State: "off", Addrs: []upAddr{}, Interval: u.IntervalSec}
@@ -281,8 +273,6 @@ func nonEmpty(xs []string) []string {
 	return out
 }
 
-// handleUpstreamVia: "Connected via" of the Upstream device itself (the
-// map places it above the master; usually empty).
 func (s *Server) handleUpstreamVia(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Via string `json:"via"`
@@ -310,8 +300,6 @@ func (s *Server) handleUpstreamVia(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"upstream": s.upstreamView()})
 }
 
-// upstreamNext: when the next ping round starts (zero: Upstream is off).
-// A changed interval counts from the last round. Caller holds s.st.mu.
 func (s *Server) upstreamNext(now time.Time) time.Time {
 	u := s.st.st.Upstream
 	if !u.Enabled || len(nonEmpty(u.Addrs)) == 0 {
@@ -325,12 +313,10 @@ func (s *Server) upstreamNext(now time.Time) time.Time {
 	return s.up.last.Add(time.Duration(u.IntervalSec) * time.Second)
 }
 
-// upstreamLoop pings the Upstream addresses while it is on, every
-// IntervalSec seconds; a new address list or switching it on pings at once.
 func (s *Server) upstreamLoop(stop <-chan struct{}) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	start := time.Now().Add(5 * time.Second) // first round shortly after start
+	start := time.Now().Add(5 * time.Second)
 	for {
 		select {
 		case <-stop:

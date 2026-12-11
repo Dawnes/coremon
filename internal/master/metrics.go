@@ -34,7 +34,6 @@ const (
 	defaultLoadCore = 1.5  // 1-minute load per CPU above 1.5 for 5 minutes
 )
 
-// metricDefaults: limit and readings in a row of a new service.
 var metricDefaults = map[string]struct {
 	limit    float64
 	readings int
@@ -44,12 +43,10 @@ var metricDefaults = map[string]struct {
 	metricLoad: {defaultLoadCore, 5},
 }
 
-// isMetric: measured by the device's own agent, not checked from outside.
 func (sv *Service) isMetric() bool {
 	return sv.Method == metricDisk || sv.Method == metricMem || sv.Method == metricLoad
 }
 
-// outside: the services checked from outside (by the master or a remote probe).
 func (c *Checks) outside() []*Service {
 	out := make([]*Service, 0, len(c.Services))
 	for _, sv := range c.Services {
@@ -60,7 +57,6 @@ func (c *Checks) outside() []*Service {
 	return out
 }
 
-// metricUnit: the unit of the service's value and limit.
 func (sv *Service) metricUnit() string {
 	switch {
 	case sv.Method == metricLoad:
@@ -73,7 +69,6 @@ func (sv *Service) metricUnit() string {
 	return ""
 }
 
-// valSlot: the readings of five minutes, for the graph.
 type valSlot struct {
 	T   int64   `json:"t"`
 	N   int     `json:"n"`
@@ -121,7 +116,6 @@ func recentVals(vs []valSlot, now int64) []valPoint {
 
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
-// gb: bytes as GB with one decimal (below 100) or none.
 func gb(b uint64) string {
 	v := float64(b) / gib
 	if v < 100 {
@@ -136,8 +130,6 @@ func num(v float64) string {
 	return s
 }
 
-// reading: what one sample means for the service: the graph value, a text
-// and, when past the limit (or not measurable), why it failed.
 func (sv *Service) reading(m *proto.MetricSample) (val float64, has bool, text, fail string) {
 	switch sv.Method {
 	case metricDisk:
@@ -188,7 +180,6 @@ func (sv *Service) reading(m *proto.MetricSample) (val float64, has bool, text, 
 	return 0, false, "", "not a measured service"
 }
 
-// storeMetric stores one reading. Caller holds s.st.mu.
 func (s *Server) storeMetric(sv *Service, val float64, has bool, text, fail string, at time.Time) {
 	t := at.Unix()
 	sv.LastCheck = t
@@ -213,13 +204,11 @@ func (s *Server) storeMetric(sv *Service, val float64, has bool, text, fail stri
 	s.markChecks()
 }
 
-// metricIntake: the filesystems and readings an agent sent with its poll.
-// In maintenance the readings are dropped. Caller holds s.st.mu.
 func (s *Server) metricIntake(a *Agent, m *proto.Metrics, now time.Time) {
 	if m == nil {
 		return
 	}
-	if m.Disks != nil { // the filesystems now; kept as they were when not sent
+	if m.Disks != nil {
 		disks := make([]proto.DiskInfo, 0, len(m.Disks))
 		for _, d := range m.Disks {
 			if len(disks) == maxAgentDisks {
@@ -259,7 +248,6 @@ type metricReq struct {
 	Readings  *int     `json:"readings"`
 }
 
-// setMetric: a service that becomes measured starts with the defaults.
 func (sv *Service) setMetric(m string) {
 	sv.Method, sv.Port, sv.Greeting, sv.Reverse = m, 0, false, false
 	sv.Host, sv.Path, sv.Codes, sv.CertValid, sv.CertDays, sv.RType, sv.Expect, sv.MaxMs = "", "", "", false, 0, "", "", 0
@@ -272,7 +260,6 @@ func (sv *Service) setMetric(m string) {
 	sv.Interval, sv.Retries, sv.Timeout = metricEverySec, 0, 0
 }
 
-// applyMetric checks and applies the settings of a measured service.
 func (req *serviceReq) applyMetric(sv *Service) error {
 	if req.Mount != nil && sv.Method == metricDisk {
 		sv.Mount = strings.TrimSpace(*req.Mount)
@@ -321,8 +308,6 @@ func (sv *Service) describeMetric() string {
 	return fmt.Sprintf("%s (%s), down after %d reading%s with %s", sv.Name, what, sv.Readings, map[bool]string{true: "", false: "s"}[sv.Readings == 1], lim)
 }
 
-// metricTaken: another measured service of the device already watches the
-// same thing (one memory and one load service; one per filesystem).
 func (c *Checks) metricTaken(sv *Service) string {
 	for _, x := range c.Services {
 		if x.ID == sv.ID || x.Method != sv.Method {

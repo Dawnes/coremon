@@ -40,7 +40,6 @@ type notifyMsg struct {
 	Click  string   `json:"click,omitempty"`
 }
 
-// notifyLogEntry: what happened to a message (Activity → Notifications).
 type notifyLogEntry struct {
 	At     int64  `json:"at"`
 	Target string `json:"target"`
@@ -50,7 +49,6 @@ type notifyLogEntry struct {
 	Error  string `json:"error,omitempty"`
 }
 
-// sumItem: something for the daily summary.
 type sumItem struct {
 	Kind  string   `json:"kind"`
 	Dev   string   `json:"dev,omitempty"`
@@ -70,7 +68,6 @@ type ntfOutage struct {
 	OK      bool  `json:"ok"` // a message went through again
 }
 
-// notifyFile: kept in notify.json, so a restart loses nothing waiting.
 type notifyFile struct {
 	Seq      int64                 `json:"seq"`
 	Queue    []notifyMsg           `json:"queue"`
@@ -91,12 +88,11 @@ type ntfDev struct {
 	Down, Unknown            bool
 	Since                    int64
 	Svcs                     map[string]ntfSvc
-	// full snapshots only
-	Security int
-	Reboot   bool
-	OS       string            // "" fine, else the support state (soon/expired and the date)
-	osText   string            // the OS support line for the summary
-	CVEs     map[string]string // CVE → application
+	Security                 int
+	Reboot                   bool
+	OS                       string            // "" fine, else the support state (soon/expired and the date)
+	osText                   string            // the OS support line for the summary
+	CVEs                     map[string]string // CVE → application
 }
 
 type ntfSnap struct {
@@ -191,7 +187,6 @@ func (s *Server) notifyLoop(stop <-chan struct{}) {
 	}
 }
 
-// notifyTickOnce: one round: compare, queue, summary, deliver.
 func (s *Server) notifyTickOnce(now time.Time) {
 	n := &s.ntf
 	full := n.lastFull.IsZero() || now.Sub(n.lastFull) >= notifyFullTick
@@ -241,7 +236,6 @@ func clockText(cfg *NotifySettings, at int64) string {
 	return t.Format("15:04")
 }
 
-// notifySnap: caller holds s.st.mu.
 func (s *Server) notifySnap(full bool, now time.Time) *ntfSnap {
 	ts := now.Unix()
 	cfg := &NotifySettings{TZ: s.st.st.Settings.TimeZone}
@@ -298,7 +292,7 @@ func (s *Server) notifySnap(full bool, now time.Time) *ntfSnap {
 					}
 				}
 			}
-			if d.OS != "" { // the OS support service is down
+			if d.OS != "" {
 				d.OS, d.osText = "down", "OS support for "+releaseName(a.Facts)+" is ending"
 				if o := s.supportFor(a.Facts.OSID, a.Facts.OSVersion, now); o != nil && o.End != "" {
 					if o.Status == "expired" {
@@ -341,7 +335,6 @@ func (s *Server) notifySnap(full bool, now time.Time) *ntfSnap {
 		ntfServices(d, lv, l.Checks.Services)
 		sn.devs[l.ID] = d
 	}
-	// Virtual devices: only their Passive Pushes.
 	for _, v := range s.st.st.Virtuals {
 		if v.Special != "" || v.Checks == nil || len(v.Checks.Services) == 0 {
 			continue
@@ -370,8 +363,6 @@ func failText(step, err string) string {
 	return "no answer."
 }
 
-// ntfServices: the running services of a device that were checked; the OS
-// support service marks the OS line instead.
 func ntfServices(d *ntfDev, lv *localView, svcs []*Service) {
 	for i, sv := range svcs {
 		if sv.Paused || i >= len(lv.Services) {
@@ -394,8 +385,6 @@ func ntfServices(d *ntfDev, lv *localView, svcs []*Service) {
 
 // ---- comparing ----
 
-// diff compares the snapshot with the previous one: the events to send now
-// and the items for the summary. Caller holds n.mu.
 func (n *notifyState) diff(now *ntfSnap, cfg *NotifySettings, at time.Time) ([]ntfEvent, []*sumItem) {
 	prev := n.prev
 	baseline := prev == nil || at.Sub(n.started) < notifyGrace
@@ -418,7 +407,7 @@ func (n *notifyState) diff(now *ntfSnap, cfg *NotifySettings, at time.Time) ([]n
 			p = prev.devs[id]
 		}
 		if p == nil {
-			continue // new, or back from maintenance: the starting point
+			continue
 		}
 		if d.Unknown {
 			d.Down, d.Behind, d.Why, d.Since = p.Down, p.Behind, p.Why, p.Since
@@ -448,13 +437,13 @@ func (n *notifyState) diff(now *ntfSnap, cfg *NotifySettings, at time.Time) ([]n
 			delete(n.notified, key)
 		}
 		if d.Down || d.Unknown {
-			d.Svcs = p.Svcs // services wait while the device itself is down
+			d.Svcs = p.Svcs
 			continue
 		}
 		for sid, ps := range p.Svcs {
 			sv, ok := d.Svcs[sid]
 			if !ok {
-				d.Svcs[sid] = ps // not checked this time: unchanged
+				d.Svcs[sid] = ps
 				continue
 			}
 			skey := "svc:" + id + ":" + sid
@@ -474,7 +463,6 @@ func (n *notifyState) diff(now *ntfSnap, cfg *NotifySettings, at time.Time) ([]n
 			}
 		}
 	}
-	// Upstream: ok, partial, down; wait and off change nothing.
 	if prev != nil {
 		ps, cs := prev.upState, now.upState
 		if cs == "wait" || cs == "" {
@@ -516,11 +504,10 @@ func (n *notifyState) diff(now *ntfSnap, cfg *NotifySettings, at time.Time) ([]n
 	}
 	n.prev = now
 
-	// The summary items, from full snapshots.
 	var items []*sumItem
 	if !now.full {
 		if n.prevFull != nil {
-			for id, d := range now.devs { // keep the last full values for the next comparison
+			for id, d := range now.devs {
 				if p := n.prevFull.devs[id]; p != nil {
 					d.Security, d.Reboot, d.OS, d.CVEs, d.osText = p.Security, p.Reboot, p.OS, p.CVEs, p.osText
 				}
@@ -570,7 +557,6 @@ func upFirst(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// spanText: 125 → "2 minutes".
 func spanText(sec int64) string {
 	switch {
 	case sec < 90:
@@ -587,8 +573,6 @@ func spanText(sec int64) string {
 
 // ---- sending ----
 
-// emit: an event becomes a message for every target that is on, unless the
-// device sent too many lately or it is quiet. Caller holds n.mu.
 func (n *notifyState) emit(cfg *NotifySettings, e ntfEvent, at time.Time) {
 	ev := cfg.Events[e.Kind]
 	if !ev.On {
@@ -602,7 +586,6 @@ func (n *notifyState) emit(cfg *NotifySettings, e ntfEvent, at time.Time) {
 	n.queue(cfg, e.Kind, e.Title, e.Body, ev.Prio, e.Tags, e.Click, at)
 }
 
-// allow: the device may send one more message now (and that is counted).
 func (n *notifyState) allow(cfg *NotifySettings, dev string, at time.Time) bool {
 	cut := at.Add(-time.Duration(cfg.ThrottleM) * time.Minute).Unix()
 	keep := n.sends[dev][:0]
@@ -619,8 +602,6 @@ func (n *notifyState) allow(cfg *NotifySettings, dev string, at time.Time) bool 
 	return true
 }
 
-// queue: a message for every target that is on; in quiet hours only
-// Urgent ones. Caller holds n.mu.
 func (n *notifyState) queue(cfg *NotifySettings, event, title, body string, prio int, tags []string, click string, at time.Time) {
 	if prio < 5 && cfg.inQuiet(at) {
 		n.logEntry(notifyLogEntry{At: at.Unix(), Event: event, Title: title, Status: "quiet"})
@@ -636,8 +617,6 @@ func (n *notifyState) queue(cfg *NotifySettings, event, title, body string, prio
 	n.dirty = true
 }
 
-// releaseHeld: a throttled device whose window has room again sends one
-// message with how things stand now. Caller holds n.mu.
 func (n *notifyState) releaseHeld(cfg *NotifySettings, snap *ntfSnap, at time.Time) {
 	for dev, count := range n.held {
 		if !n.allow(cfg, dev, at) {
@@ -698,7 +677,6 @@ func (n *notifyState) addSummary(it *sumItem) {
 	n.dirty = true
 }
 
-// summarySlot: the most recent daily summary time (unix), at or before now.
 func summarySlot(cfg *NotifySettings, now time.Time) int64 {
 	lt := now.In(cfg.loc())
 	m := minuteOf(cfg.SummaryAt)
@@ -709,8 +687,6 @@ func summarySlot(cfg *NotifySettings, now time.Time) int64 {
 	return slot.Unix()
 }
 
-// summary: once a day, at the chosen time (or when the quiet hours end),
-// what is new and still true. Caller holds n.mu.
 func (n *notifyState) summary(cfg *NotifySettings, at time.Time) {
 	slot := summarySlot(cfg, at)
 	if n.f.LastSlot == 0 {
@@ -818,15 +794,12 @@ func (n *notifyState) summary(cfg *NotifySettings, at time.Time) {
 	n.queue(cfg, "summary", "Coremon daily summary", strings.Join(lines, "\n"), prio, []string{"memo"}, click, at)
 }
 
-// deliver sends what is waiting, oldest first, per target; nothing is
-// locked while a message is on its way.
 func (s *Server) deliver(cfg *NotifySettings, at time.Time) {
 	n := &s.ntf
 	for _, t := range cfg.Targets {
 		for {
 			n.mu.Lock()
 			if !t.On {
-				// Switched off: nothing is kept.
 				n.dropTarget(t.ID)
 				n.mu.Unlock()
 				break
@@ -909,7 +882,6 @@ func (n *notifyState) dropTarget(id string) {
 	delete(n.f.Outage, id)
 }
 
-// expire: messages older than 24 hours are given up.
 func (n *notifyState) expire(id string, at time.Time) {
 	cut := at.Add(-notifyKeep).Unix()
 	keep := n.f.Queue[:0]
@@ -926,8 +898,6 @@ func (n *notifyState) expire(id string, at time.Time) {
 	n.f.Queue = keep
 }
 
-// outageNote: after an outage, once everything waiting went out: a note
-// that messages were late. Caller holds n.mu.
 func (n *notifyState) outageNote(cfg *NotifySettings, t *NotifyTarget, at time.Time) {
 	o := n.f.Outage[t.ID]
 	if o == nil || (!o.OK && o.Dropped == 0) {
@@ -959,7 +929,6 @@ func serviceName(typ string) string {
 	return typ
 }
 
-// sendTarget: one message to one notifier, by its type.
 func sendTarget(t *NotifyTarget, m notifyMsg) (bool, error) {
 	if t.NoLink {
 		m.Click = ""

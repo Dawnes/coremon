@@ -15,8 +15,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// Virtual devices pass on the state above them; Upstream is managed only in
-// its settings, is pinged by the master and is never a cause.
 func TestVirtualAndUpstream(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -40,7 +38,6 @@ func TestVirtualAndUpstream(t *testing.T) {
 	c := newUIClient(t, srv.URL)
 	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
 
-	// A virtual switch behind the router, the printer behind the switch.
 	code, b := c.do("POST", "/api/ui/virtuals", `{"name":"switch","via":"l_rt"}`)
 	var v VirtualDevice
 	json.Unmarshal([]byte(b), &v)
@@ -56,7 +53,6 @@ func TestVirtualAndUpstream(t *testing.T) {
 	if code, _ := c.do("POST", "/api/ui/virtuals/"+v.ID, `{"via":"l_pc"}`); code != 400 {
 		t.Error("loop accepted")
 	}
-	// Virtual devices are arranged on Devices > Cards like other devices.
 	c.do("POST", "/api/ui/groups", `{"name":"Net"}`)
 	gid := s.st.st.Groups[0].ID
 	if code, b := c.do("POST", "/api/ui/layout", `{"groups":[{"id":"`+gid+`","agents":["`+v.ID+`","l_rt"]},{"id":"","agents":["l_pc"]}]}`); code != 200 {
@@ -70,7 +66,6 @@ func TestVirtualAndUpstream(t *testing.T) {
 	rt, pc := s.st.st.Locals["l_rt"], s.st.st.Locals["l_pc"]
 	rt.Checked, rt.Up = true, false
 	pc.Checked, pc.Up = true, false
-	// The router is down: the printer is unreachable behind the router, not the switch.
 	if x := s.localDeviceView(pc, true); x.Unreach == nil || x.Unreach.ID != "l_rt" {
 		t.Errorf("printer behind virtual: %+v", x.Unreach)
 	}
@@ -83,7 +78,6 @@ func TestVirtualAndUpstream(t *testing.T) {
 	}
 	s.st.mu.Unlock()
 
-	// Upstream: not a device until switched on; then pinged.
 	if code, _ := c.do("POST", "/api/ui/upstream", `{"enabled":true,"name":"Internet","addrs":["9.9.9.9","86.54.11.100","nope"],"show_tile":true}`); code != 400 {
 		t.Error("bad address accepted")
 	}
@@ -97,7 +91,6 @@ func TestVirtualAndUpstream(t *testing.T) {
 	if u.State != "partial" || u.Answer != 2 || u.Total != 3 || u.RTTus != 14000 || u.Name != "Internet" {
 		t.Errorf("upstream: %+v", u)
 	}
-	// Ping interval: 30–3600 s, default 60; the next round counts from the last one.
 	if s.st.st.Upstream.IntervalSec != 60 {
 		t.Errorf("default interval %d", s.st.st.Upstream.IntervalSec)
 	}
@@ -140,7 +133,6 @@ func TestVirtualAndUpstream(t *testing.T) {
 		t.Errorf("upstream down: %+v", u)
 	}
 	rt.Up = false
-	// Upstream down is never a cause: the router itself is simply down.
 	if x := s.localDeviceView(rt, true); x.Unreach != nil {
 		t.Errorf("router behind upstream: %+v", x.Unreach)
 	}
@@ -149,7 +141,6 @@ func TestVirtualAndUpstream(t *testing.T) {
 	}
 	s.st.mu.Unlock()
 
-	// Switching off removes the device and every "Connected via" to it.
 	if code, b := c.do("POST", "/api/ui/upstream", `{"enabled":false,"name":"Internet","addrs":["9.9.9.9","",""],"show_tile":false}`); code != 200 {
 		t.Fatalf("disable: %d %s", code, b)
 	}
@@ -159,7 +150,6 @@ func TestVirtualAndUpstream(t *testing.T) {
 	}
 	s.st.mu.Unlock()
 
-	// Removing the switch frees the printer.
 	if code, _ := c.do("POST", "/api/ui/virtuals/"+v.ID+"/delete", ""); code != 200 || pc.Via != "" {
 		t.Errorf("delete: %d via=%q", code, pc.Via)
 	}

@@ -43,7 +43,6 @@ func productOf(app string) *nvdProduct {
 	return nil
 }
 
-// prodData: every CVE NVD lists for a product.
 type prodData struct {
 	At   int64     `json:"at"`
 	CVEs []prodCVE `json:"cves"`
@@ -56,7 +55,6 @@ type prodCVE struct {
 	M      []prodMatch `json:"m"`
 }
 
-// prodMatch: one affected CPE: an exact version, or a range of versions.
 type prodMatch struct {
 	Ver string `json:"v,omitempty"` // the CPE's version ("*" = any, then the range applies)
 	SI  string `json:"si,omitempty"`
@@ -65,8 +63,6 @@ type prodMatch struct {
 	EE  string `json:"ee,omitempty"` // the first version that is not affected: the fix
 }
 
-// affects: whether the installed version ver is affected, and the version
-// that fixes it (if known).
 func (m prodMatch) affects(ver string) (bool, string) {
 	switch m.Ver {
 	case "-":
@@ -82,7 +78,6 @@ func (m prodMatch) affects(ver string) (bool, string) {
 	return true, m.EE
 }
 
-// wantedProductsLocked: the products installed somewhere. Caller holds s.st.mu.
 func (s *Server) wantedProductsLocked() map[string]bool {
 	out := map[string]bool{}
 	for _, a := range s.st.st.Agents {
@@ -100,8 +95,6 @@ func (s *Server) wantedProductsLocked() map[string]bool {
 	return out
 }
 
-// nextProduct: a product whose CVE list is missing or older than the
-// vulnerability check interval.
 func (s *Server) nextProduct(now time.Time) string {
 	s.st.mu.Lock()
 	want := s.wantedProductsLocked()
@@ -130,7 +123,6 @@ type nvdMetric struct {
 	} `json:"cvssData"`
 }
 
-// nvdScore: the primary CVSS base score, newest CVSS version first.
 func nvdScore(metrics map[string][]nvdMetric) (float64, bool) {
 	for _, k := range []string{"cvssMetricV31", "cvssMetricV30", "cvssMetricV40", "cvssMetricV2"} {
 		list := metrics[k]
@@ -246,15 +238,13 @@ func (s *Server) lookupProduct(id, key string) error {
 		case c.Scored && !m.Scored:
 			m.Score, m.Scored, m.Src = c.Score, true, "nvd"
 		case !c.Scored:
-			m.NVDAt = now // NVD has no score yet: asked again later
+			m.NVDAt = now
 		}
 	}
 	s.saveVulnsLocked()
 	return nil
 }
 
-// productCVEs: the CVEs of a product that apply to the installed version.
-// avail: the version an update would install ("" when none). Caller holds s.vul.mu.
 func (s *Server) productCVEs(pd *prodData, ver, avail string) []cveView {
 	d := &s.vul.d
 	var out []cveView

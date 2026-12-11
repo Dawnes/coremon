@@ -12,8 +12,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// Failed services: admins ignore one and fetch its log from the agent; the
-// log only goes to the request, the audit log records it.
 func TestUnitIgnoreAndLog(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -29,7 +27,6 @@ func TestUnitIgnoreAndLog(t *testing.T) {
 	ro := newUIClient(t, srv.URL)
 	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
 
-	// Ignore: only a unit that is failed now; read-only users may not.
 	if code, _ := ro.do("POST", "/api/ui/agents/a_web/units/ignore", `{"unit":"kdump.service","ignore":true}`); code != 403 {
 		t.Errorf("read-only ignore: %d", code)
 	}
@@ -39,7 +36,6 @@ func TestUnitIgnoreAndLog(t *testing.T) {
 	if code, body := c.do("POST", "/api/ui/agents/a_web/units/ignore", `{"unit":"kdump.service","ignore":true}`); code != 200 || !strings.Contains(body, "kdump.service") {
 		t.Fatalf("ignore: %d %s", code, body)
 	}
-	// It stays ignored after it recovered, until watched again.
 	a.Facts.Health.Failed, a.Facts.Health.FailedCount = []string{"quotaon@srv-devx2ddisk.service"}, 1
 	if _, body := c.do("GET", "/api/ui/agents/a_web", ""); !strings.Contains(body, `"ignored_units":["kdump.service"]`) {
 		t.Fatalf("view: %s", body)
@@ -48,7 +44,6 @@ func TestUnitIgnoreAndLog(t *testing.T) {
 		t.Fatalf("watch again: %d %s", code, body)
 	}
 
-	// The log: the agent answers once; read-only users may not ask.
 	if code, _ := ro.do("POST", "/api/ui/agents/a_web/units/log", `{"unit":"quotaon@srv-devx2ddisk.service"}`); code != 403 {
 		t.Errorf("read-only log: %d", code)
 	}

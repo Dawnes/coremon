@@ -29,14 +29,12 @@ func TestScan(t *testing.T) {
 		got[a.Name] = a
 		order = append(order, a.Name)
 	}
-	// One row per version, a-z.
 	if !got["PHP 7.4"].Installed || got["PHP 8.2"].Version != "8.2.26" || got["PHP 8.2"].Full != "8.2.26-1~deb12u1" {
 		t.Fatalf("PHP rows: %+v %+v", got["PHP 7.4"], got["PHP 8.2"])
 	}
 	if got["SSH server"].Version != "9.2p1" || got["MariaDB/MySQL"].Version != "10.11.6" || got["Python 3.11"].Version != "3.11.2" || got["OpenSSL"].Version != "3.0.15" {
 		t.Fatalf("versions: %+v", got)
 	}
-	// Removed but not purged (config files only) is not installed.
 	if got["Nginx"].Installed || got["Docker"].Installed {
 		t.Fatalf("not installed shown as installed: %+v %+v", got["Nginx"], got["Docker"])
 	}
@@ -55,7 +53,6 @@ func TestScan(t *testing.T) {
 	if i74 < 0 || i82 != i74+1 {
 		t.Fatalf("PHP versions not together in order: %v", order)
 	}
-	// All 16 applications appear (installed or not detected).
 	names := map[string]bool{}
 	for _, a := range rows {
 		names[strings.SplitN(a.Name, " ", 2)[0]] = true

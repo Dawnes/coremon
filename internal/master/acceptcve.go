@@ -27,8 +27,6 @@ const (
 	maxAcceptNote   = 200
 )
 
-// cveIDRe: a vulnerability ID as the data sources write it (CVE-2024-6387,
-// GHSA-xxxx-xxxx-xxxx, …).
 var cveIDRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,9}-[A-Za-z0-9][A-Za-z0-9:-]{2,60}$`)
 
 func checkCVEID(id string) (string, error) {
@@ -71,9 +69,6 @@ func (s *Server) handleCVEAccept(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"accepted": s.st.st.AcceptedCVEs[id]})
 }
 
-// forgetAccepted drops the acceptance of CVEs that no device has any more
-// (known: every CVE in the data after a complete check). Called only after
-// a successful complete check, so a failed or partial one forgets nothing.
 func (s *Server) forgetAccepted(known []string) {
 	in := make(map[string]bool, len(known))
 	for _, id := range known {

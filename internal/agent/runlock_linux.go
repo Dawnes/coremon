@@ -10,12 +10,8 @@ import (
 	"time"
 )
 
-// The running agent holds a lock on this file; the system frees it when the
-// process ends, also after a crash. The file holds "PID start-time".
 const runLockPath = "/run/coremon-agent.lock"
 
-// takeRunLock makes sure this is the only agent running; the lock lasts
-// until the process ends.
 func takeRunLock() error {
 	if on, pid, _ := runState(); on {
 		return &AlreadyRunning{PID: pid}
@@ -40,8 +36,6 @@ func takeRunLock() error {
 
 var runLockFile *os.File
 
-// runState: whether an agent holds the lock, with its PID and start time.
-// Works without root.
 func runState() (on bool, pid int, since int64) {
 	f, err := os.Open(runLockPath)
 	if err != nil {

@@ -33,7 +33,6 @@ type probeFuncs struct {
 	svc  func(ctx context.Context, addr string, s probe.Service, timeout time.Duration) probe.Outcome
 }
 
-// svcSpec: the service check of a tcp, https or dns check.
 func svcSpec(c proto.ProbeCheck) probe.Service {
 	return probe.Service{Method: c.Kind, Port: c.Port, Greeting: c.Greeting, Host: c.Host, Path: c.Path, Codes: c.Codes,
 		CertValid: c.CertValid, CertDays: c.CertDays, RType: c.RType, Expect: c.Expect, MaxMs: c.MaxMs, CertTime: c.CertTime}
@@ -100,8 +99,6 @@ func validProbeList(l proto.ProbeList) error {
 	return nil
 }
 
-// setList replaces the whole list. Checks that did not change keep their
-// schedule and state; new ones start within 20 seconds, spread out.
 func (p *prober) setList(l proto.ProbeList, now time.Time) error {
 	if err := validProbeList(l); err != nil {
 		return err
@@ -124,7 +121,6 @@ func (p *prober) setList(l proto.ProbeList, now time.Time) error {
 	return nil
 }
 
-// clear drops the list and every result not sent yet.
 func (p *prober) clear() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -137,8 +133,6 @@ func (p *prober) version() (string, int) {
 	return p.ver, len(p.checks)
 }
 
-// take: the version and up to max results waiting (oldest first), removed
-// until putBack returns them after a failed send.
 func (p *prober) take(max int, now time.Time) (proto.ProbeReport, []presult) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -165,7 +159,7 @@ func (p *prober) putBack(rs []presult) {
 	defer p.mu.Unlock()
 	p.results = append(append([]presult(nil), rs...), p.results...)
 	if over := len(p.results) - probeKeep; over > 0 {
-		p.results = p.results[over:] // the oldest go first
+		p.results = p.results[over:]
 	}
 }
 
@@ -182,7 +176,6 @@ func (p *prober) signal() {
 	}
 }
 
-// due marks the checks whose time has come as busy and returns them.
 func (p *prober) due(now time.Time) []proto.ProbeCheck {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -231,15 +224,12 @@ func (p *prober) run(ctx context.Context, c proto.ProbeCheck) proto.ProbeResult 
 	return res
 }
 
-// record stores a result and plans the next check, like the master does:
-// a ping every interval; a TCP check every interval while up, 30 s apart
-// after a failure. A status change is sent to the master right away.
 func (p *prober) record(c proto.ProbeCheck, res proto.ProbeResult, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	pc := p.checks[c.ID]
 	if pc == nil || pc.c != c {
-		return // cleared or changed meanwhile: the result is of no use
+		return
 	}
 	pc.busy = false
 	if res.Setup {
@@ -307,7 +297,6 @@ func (p *prober) loop(ctx context.Context) {
 	}
 }
 
-// sendLoop sends results right away when a status changed or many wait.
 func (a *Agent) probeSendLoop(ctx context.Context) {
 	for {
 		select {

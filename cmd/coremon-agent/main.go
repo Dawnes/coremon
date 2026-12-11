@@ -24,8 +24,8 @@ func main() {
 		case "version":
 			fmt.Println(version)
 			return
-		case "console-exec": // internal: one console line
-			agent.ConsoleExec(os.Args[2:]) // does not return
+		case "console-exec":
+			agent.ConsoleExec(os.Args[2:])
 		case "report-lock":
 			os.Exit(agent.ReportLock(os.Args[2:], os.Stdout, os.Stderr))
 		case "status", "restart", "reload", "stop":

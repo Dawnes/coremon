@@ -20,7 +20,6 @@ type Maintenance struct {
 	By    string `json:"by"`
 }
 
-// maintChoices: the durations offered, in minutes; 0 = until ended by hand.
 var maintChoices = []int{5, 30, 60, 240, 0}
 
 func maintText(minutes int, until int64) string {
@@ -37,8 +36,6 @@ func durText(m int) string {
 	return plural(m, "minute")
 }
 
-// maintOffline: during maintenance agent actions need a connected agent.
-// Caller holds s.st.mu.
 func (s *Server) maintOffline(a *Agent) bool {
 	return a.Maint != nil && !s.online(a, time.Now().Unix())
 }
@@ -77,7 +74,6 @@ func (s *Server) handleMaintStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.Maint = m
-		// Automatic jobs still waiting are cancelled; the user's own stay.
 		for _, j := range s.st.st.Jobs {
 			if j.AgentID == a.ID && j.Status == JobQueued && j.Actor == "scheduler" && j.Type == proto.CmdAction {
 				j.Status, j.Finished, j.Error = JobCancelled, now.Unix(), "cancelled: device in maintenance"
@@ -86,13 +82,13 @@ func (s *Server) handleMaintStart(w http.ResponseWriter, r *http.Request) {
 		}
 		s.st.markDirty()
 		s.audit.writeAgent(actor(r), clientIP(r), "device.maintenance_started", a, detail)
-		s.probeSyncAll(now) // a probe drops the device's service checks
+		s.probeSyncAll(now)
 		writeJSON(w, map[string]any{"maint": a.Maint})
 	case s.st.st.Locals[id] != nil:
 		d := s.st.st.Locals[id]
 		d.Maint = m
 		s.st.markDirty()
-		s.writeLocalAudit(r, "device.maintenance_started", d, detail) // also sends a probe its new list
+		s.writeLocalAudit(r, "device.maintenance_started", d, detail)
 		writeJSON(w, map[string]any{"maint": d.Maint})
 	default:
 		http.Error(w, "device not found", http.StatusNotFound)
@@ -111,8 +107,6 @@ func (s *Server) handleMaintEnd(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
-// endMaint ends a device's maintenance and restarts its checks right away.
-// Caller holds s.st.mu.
 func (s *Server) endMaint(id, who, ip, detail string, now time.Time) {
 	if a := s.st.st.Agents[id]; a != nil {
 		if a.Maint == nil {
@@ -134,8 +128,6 @@ func (s *Server) endMaint(id, who, ip, detail string, now time.Time) {
 	s.checksNow(s.checkDevByID(id), now)
 }
 
-// checksNow: after maintenance every check of the device runs straight
-// away, and a probe gets the device's checks back. Caller holds s.st.mu.
 func (s *Server) checksNow(d *checkDev, now time.Time) {
 	pushFresh(d, now)
 	if d != nil && d.Probe == "" {
@@ -151,7 +143,6 @@ func (s *Server) checksNow(d *checkDev, now time.Time) {
 	s.probeSyncAll(now)
 }
 
-// maintExpire ends maintenance whose time is up. Caller holds s.st.mu.
 func (s *Server) maintExpire(now time.Time) {
 	t := now.Unix()
 	for id, a := range s.st.st.Agents {

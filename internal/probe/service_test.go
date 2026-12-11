@@ -89,7 +89,6 @@ func TestCheckHTTPS(t *testing.T) {
 	if hosts[len(hosts)-1] != "example.com:"+ps {
 		t.Errorf("Host header %q", hosts[len(hosts)-1])
 	}
-	// The test certificate is self-signed: not trusted by the system.
 	if o := run(Service{CertValid: true}); o.Failed != StepCert || !strings.Contains(o.Err.Error(), "not trusted") {
 		t.Errorf("cert: %+v", o)
 	}

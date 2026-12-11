@@ -105,7 +105,6 @@ func (idx *Index) Add(track string, r Release) error {
 	return nil
 }
 
-// Remove takes a version out of a track (a release published by mistake).
 func (idx *Index) Remove(track, version string) error {
 	list := &idx.Agent
 	if track == "master" {

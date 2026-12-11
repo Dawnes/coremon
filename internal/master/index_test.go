@@ -36,7 +36,6 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	return f
 }
 
-// asset publishes a signed binary and returns its index entry.
 func (f *fakeGitHub) asset(priv ed25519.PrivateKey, kind, version, plat string, body []byte) release.Asset {
 	goos, arch, _ := strings.Cut(plat, "-")
 	sum := sha256.Sum256(body)
@@ -62,8 +61,6 @@ func testServer(t *testing.T, pub, indexURL, version string) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Most tests sign in as admin with the generated password; the forced
-	// change is tested on its own (TestForcedChangeAndPermanentAdmin).
 	if u := s.st.userByName(adminName); u != nil {
 		u.MustChange = false
 	}
@@ -98,12 +95,10 @@ func TestIndexSync(t *testing.T) {
 	if strings.Join(got, ",") != "0.4.0,0.3.1,0.3.0" {
 		t.Fatalf("agent versions = %v, want the newest three of 0.3.0 and later", got)
 	}
-	// The newer master is offered, but only downloaded when the update starts.
 	if s.idx.offer == nil || s.idx.offer.Version != "0.3.0" || s.repo.masterLatest() != "" {
 		t.Fatalf("master offer %+v, on disk %q", s.idx.offer, s.repo.masterLatest())
 	}
 
-	// A new release pushes the oldest out of the list and off the disk.
 	idx.Add("agent", release.Release{Version: "0.5.0", Assets: map[string]release.Asset{
 		"linux-amd64": gh.asset(priv, "core", "0.5.0", "linux-amd64", []byte("agent 0.5.0")),
 	}})
@@ -118,7 +113,6 @@ func TestIndexSync(t *testing.T) {
 		t.Fatal("0.3.0 should have been removed from disk")
 	}
 
-	// An index signed with another key is rejected and changes nothing.
 	_, other := keys(t)
 	gh.publish(t, other, idx)
 	if err := s.syncIndex(); err == nil || !strings.Contains(err.Error(), "signature") {
@@ -128,7 +122,6 @@ func TestIndexSync(t *testing.T) {
 		t.Fatalf("rejected index changed the store: %v", got)
 	}
 
-	// A correctly signed index whose binary was swapped is rejected.
 	idx2 := idx
 	idx2.Agent = append([]release.Release(nil), idx.Agent...)
 	bad := gh.asset(priv, "core", "0.6.0", "linux-amd64", []byte("good"))
@@ -156,7 +149,6 @@ func TestMasterNeverDowngrades(t *testing.T) {
 		t.Fatalf("older master %s must not be offered", s.idx.offer.Version)
 	}
 
-	// apply-update refuses an older version even if one is on disk.
 	data := t.TempDir()
 	keyPath := filepath.Join(t.TempDir(), "signing.pub")
 	os.WriteFile(keyPath, []byte(pub), 0o644)
@@ -216,7 +208,6 @@ func TestGroupsAndRetention(t *testing.T) {
 		t.Fatalf("order = %v (groups in order, ungrouped last)", names)
 	}
 
-	// Retention: old finished jobs and audit entries go, recent ones stay.
 	now := time.Now().Unix()
 	old, recent := now-5*86400, now-3600
 	st.st.Jobs = []*Job{
@@ -235,7 +226,7 @@ func TestGroupsAndRetention(t *testing.T) {
 	}
 	os.WriteFile(s.audit.path, []byte(lines), 0o600)
 
-	s.purge() // default retention: 3 days
+	s.purge()
 	var ids []string
 	for _, j := range st.st.Jobs {
 		ids = append(ids, j.ID)

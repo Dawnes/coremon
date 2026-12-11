@@ -63,7 +63,7 @@ func TestNewestKernel(t *testing.T) {
 		running   string
 		want      string
 	}{
-		{pi, "6.18.60+rpt-rpi-2712", "6.18.60+rpt-rpi-2712"}, // Pi 5: the Pi 4 kernel does not count
+		{pi, "6.18.60+rpt-rpi-2712", "6.18.60+rpt-rpi-2712"},
 		{pi, "6.18.60+rpt-rpi-v8", "6.18.60+rpt-rpi-v8"},
 		{append(pi, "6.18.70+rpt-rpi-2712"), "6.18.60+rpt-rpi-2712", "6.18.70+rpt-rpi-2712"},
 		{[]string{"6.1.0-9-amd64", "6.1.0-23-amd64"}, "6.1.0-9-amd64", "6.1.0-23-amd64"},

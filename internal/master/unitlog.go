@@ -20,9 +20,6 @@ const (
 	maxUnitLogText  = 40 << 10
 )
 
-// handleUnitIgnore: POST /api/ui/agents/{id}/units/ignore {unit, ignore}.
-// Ignoring needs the unit to be failed now; watching again works for any
-// ignored unit.
 func (s *Server) handleUnitIgnore(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Unit   string `json:"unit"`
@@ -62,8 +59,6 @@ func (s *Server) handleUnitIgnore(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ignored_units": a.IgnoredUnits})
 }
 
-// handleUnitLog: POST /api/ui/agents/{id}/units/log {unit}: asks the agent
-// for the unit's status and last log lines and answers with them.
 func (s *Server) handleUnitLog(w http.ResponseWriter, r *http.Request) {
 	var req proto.UnitLogParams
 	if !readJSON(w, r, &req, 1024) {
@@ -137,8 +132,6 @@ func (s *Server) handleUnitLog(w http.ResponseWriter, r *http.Request) {
 		"log": clip(cleanLog(l.Log), maxUnitLogText), "lines": l.Lines, "at": time.Now().Unix()})
 }
 
-// unitLogAnswered hands a CmdUnitLog result to the request that waits for
-// it; nothing of it is kept. Caller holds s.st.mu.
 func (s *Server) unitLogAnswered(j *Job, res proto.Result) {
 	if ch := s.pings[j.ID]; ch != nil {
 		select {

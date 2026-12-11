@@ -63,9 +63,6 @@ func (m *meter) measure(now time.Time) {
 	}
 }
 
-// take: the filesystems and the waiting readings for a poll (nil when the
-// system cannot be measured at all). The readings are handed back with
-// putBack when the poll fails.
 func (m *meter) take(now time.Time) (*proto.Metrics, []metricReading) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -29,7 +29,6 @@ type upcomingCheck struct {
 	Running  bool   `json:"running,omitempty"`
 }
 
-// soonest: the later of t and now (a task that is overdue runs at the next tick).
 func soonest(t, now time.Time) time.Time {
 	if t.Before(now) {
 		return now
@@ -46,7 +45,6 @@ func plural(n int, word string) string {
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// masterTasks: each scheduled task of the master once, at its next run.
 func (s *Server) masterTasks(now time.Time) []upcomingTask {
 	var out []upcomingTask
 	add := func(key, title, detail string, at time.Time) {
@@ -136,8 +134,6 @@ func (s *Server) masterTasks(now time.Time) []upcomingTask {
 		}
 		s.net.mu.Lock()
 		nf := s.net.f
-		// Devices that never told their own name are asked again once a day,
-		// within the first scan after that day has passed.
 		unnamed, firstTry := 0, int64(0)
 		for _, h := range nf.Hosts {
 			if h.LocalTried == "" || h.Local != "" || h.DNS != "" || h.Note != "" || (h.MAC != "" && nf.MACs[h.MAC] != nil && nf.MACs[h.MAC].Name != "") {
@@ -179,7 +175,6 @@ func (s *Server) masterTasks(now time.Time) []upcomingTask {
 	return out
 }
 
-// nextChecks: the next agentless checks (ping and services), soonest first.
 func (s *Server) nextChecks(now time.Time) []upcomingCheck {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
@@ -188,7 +183,7 @@ func (s *Server) nextChecks(now time.Time) []upcomingCheck {
 	out := []upcomingCheck{} // never null: the website reads its length
 	for _, d := range s.checkDevs() {
 		if d.Probe != "" || d.Maint != nil {
-			continue // checked by a remote probe on its own schedule, or in maintenance
+			continue
 		}
 		if d.pinging() {
 			if next, ok := s.loc.next[d.ID]; ok {

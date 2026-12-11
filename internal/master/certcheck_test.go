@@ -14,8 +14,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// Certificate Validity: the web address gives the name and port, the
-// defaults follow the agreed design, and what the check saw is kept.
 func TestCertificateCheck(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -41,7 +39,6 @@ func TestCertificateCheck(t *testing.T) {
 	if st := probe.Steps(sv.spec()); strings.Join(st, ",") != "connect,tls,cert,cert_time,cert_days" {
 		t.Errorf("steps %v", st)
 	}
-	// Renaming keeps the port of the web address.
 	if code, b := c.do("POST", "/api/ui/locals/l_web/services/"+sv.ID, `{"preset":"cert","name":"Shop"}`); code != 200 || sv.Port != 8443 || sv.Name != "Shop" {
 		t.Errorf("rename: %d %s %+v", code, b, sv)
 	}
@@ -58,7 +55,6 @@ func TestCertificateCheck(t *testing.T) {
 		t.Errorf("change: %d %s %+v", code, b, sv)
 	}
 
-	// A remote probe gets the new settings.
 	s.st.mu.Lock()
 	d.Probe = "a_probe"
 	l := s.probeList("a_probe")
@@ -68,7 +64,6 @@ func TestCertificateCheck(t *testing.T) {
 		t.Errorf("probe list: %+v", l.Checks)
 	}
 
-	// A failed check keeps what the server presented, cleaned, in checks.dat.
 	info := &proto.CertInfo{Addr: "93.184.216.34:443", TLS: "TLS 1.3", Chain: []proto.CertEntry{{Subject: "CN=example.org\x07", Names: []string{"example.org", "www.example.org"}, NotAfter: time.Now().Unix()}}}
 	s.st.mu.Lock()
 	s.loc.mu.Lock()
@@ -86,7 +81,6 @@ func TestCertificateCheck(t *testing.T) {
 	if r := cd.Devices["l_web"].Services[sv.ID]; r.Cert == nil || r.Cert.TLS != "TLS 1.3" {
 		t.Errorf("checks.dat: %+v", r)
 	}
-	// Another method drops the certificate settings and the hour heartbeat.
 	if code, b := c.do("POST", "/api/ui/locals/l_web/services/"+sv.ID, `{"preset":"","method":"tcp","port":443}`); code != 200 || sv.CertTime || sv.Interval != defaultSvcInterval || sv.Cert != nil {
 		t.Errorf("to tcp: %d %s %+v", code, b, sv)
 	}

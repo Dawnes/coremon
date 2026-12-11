@@ -29,7 +29,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// The commands of the read-only mode (first word of the line).
 var consoleReadOnlyList = []string{"cd", "ls", "pwd", "uname", "uptime", "ps"}
 
 // Never run from the console, whatever the mode: making, changing or
@@ -68,14 +67,10 @@ var consoleForbiddenPairs = []struct {
 	{"btrfs", []string{"resize", "add", "delete", "remove", "balance", "replace", "rescue", "--repair"}},
 }
 
-// Stopping, disabling or killing the agent itself.
 var consoleAgentVerbs = []string{"stop", "disable", "kill", "mask", "restart", "reload", "try-restart", "reload-or-restart", "pkill", "killall"}
 
-// The only systemctl, service and rc-service actions allowed on the agent's
-// own service: looking at it.
 var consoleAgentLook = map[string]bool{"status": true, "show": true, "is-active": true, "is-enabled": true, "is-failed": true}
 
-// consoleAgentLine: the line does more than look at the agent's service.
 func consoleAgentLine(words, base []string) bool {
 	for i, b := range base {
 		if b == "systemctl" || b == "service" || b == "rc-service" || b == "rc-update" {
@@ -100,9 +95,6 @@ func consoleAgentLine(words, base []string) bool {
 // line (consoleOffLimits).
 var consoleOffLimitWords = []string{"passwd", "shadow", "sudoers"}
 
-// consoleWords: every word of a line in lower case, with quotes and
-// backslashes removed and shell operators taken as separators, so that
-// "m'k'fs", "$(mkfs …)", "a;mkfs" and "sh -c 'mkfs …'" show the word mkfs.
 func consoleWords(line string) []string {
 	line = strings.ToLower(line)
 	line = strings.NewReplacer(`'`, "", `"`, "", `\`, "").Replace(line)
@@ -115,8 +107,6 @@ func consoleWords(line string) []string {
 	return strings.Fields(line)
 }
 
-// consoleDenied: the line contains a forbidden command or names an
-// off-limits file.
 func consoleDenied(line string) bool {
 	words := consoleWords(line)
 	base := make([]string, len(words))
@@ -166,11 +156,8 @@ func consoleDenied(line string) bool {
 	return false
 }
 
-// Characters that make a line need the shell.
 const consoleShellChars = ";|&()`$<>{}!\\'\"*?[~\n"
 
-// consoleArgs: what to start for a line in a mode, and whether it goes
-// through the shell; nil when it may not run.
 func consoleArgs(mode, line string) (args []string, shell bool) {
 	line = strings.TrimSpace(line)
 	if line == "" || len(line) > proto.ConsoleMaxLine || strings.ContainsRune(line, 0) || consoleDenied(line) {
@@ -180,7 +167,6 @@ func consoleArgs(mode, line string) (args []string, shell bool) {
 	case proto.ConsoleFull:
 		return []string{line}, true
 	case proto.ConsoleReadOnly:
-		// Without the shell: plain words only.
 		if strings.ContainsAny(line, consoleShellChars) {
 			return nil, false
 		}
@@ -194,7 +180,6 @@ func consoleArgs(mode, line string) (args []string, shell bool) {
 	return nil, false
 }
 
-// consoleHome: where a session starts.
 func consoleHome() string {
 	if st, err := os.Stat("/root"); err == nil && st.IsDir() {
 		return "/root"
@@ -202,7 +187,6 @@ func consoleHome() string {
 	return "/"
 }
 
-// consoleDir: the session's directory if it still exists, else the start.
 func consoleDir(cwd string) string {
 	if cwd != "" && path.IsAbs(cwd) && path.Clean(cwd) == cwd && !strings.ContainsRune(cwd, 0) {
 		if st, err := os.Stat(cwd); err == nil && st.IsDir() {
@@ -212,7 +196,6 @@ func consoleDir(cwd string) string {
 	return consoleHome()
 }
 
-// consoleCd: the directory after "cd args" in cwd, or an error text.
 func consoleCd(cwd string, args []string) (string, string) {
 	if len(args) > 1 {
 		return cwd, "cd: too many arguments\n"
@@ -240,8 +223,6 @@ func consoleCd(cwd string, args []string) (string, string) {
 
 var ansiRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[@-Z\\-_]`)
 
-// consoleOut: the output of one line, to the master as it comes, at most
-// proto.ConsoleMaxOutput bytes.
 type consoleOut struct {
 	mu      sync.Mutex
 	n       int
@@ -280,7 +261,6 @@ func (o *consoleOut) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// consoleStops: the running lines, to stop one early.
 var consoleStops = struct {
 	sync.Mutex
 	m map[string]context.CancelFunc
@@ -296,7 +276,6 @@ func consoleStopRun(id string) bool {
 	return false
 }
 
-// console runs one line and says how it ended. Refused lines run nothing.
 func (a *Agent) console(ctx context.Context, c proto.Command) proto.ConsoleEnd {
 	end := proto.ConsoleEnd{Code: -1}
 	var p proto.ConsoleParams

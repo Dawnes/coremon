@@ -3,7 +3,6 @@
 // it is real data. It stops once its canvas leaves the page and stands
 // still with "reduce motion".
 
-// The logo's colours: cyan for the globe, violet for the blips.
 const LINE = '34, 211, 238';
 const BLIP = '167, 139, 250';
 const TURN = 30; // seconds per rotation
@@ -27,7 +26,6 @@ async function loadCoast() {
   return coast;
 }
 
-// Lines of the graticule: meridians every 20°, a few parallels and the equator.
 function graticule() {
   const mer = [], par = [];
   for (let lon = -180; lon < 180; lon += 20) {
@@ -43,10 +41,6 @@ function graticule() {
   return { mer, par };
 }
 
-// Where blips show up: 50 cities [name, lon, lat], mostly well inland so
-// they sit on land rather than on the coastline; a few large coastal ones.
-// Amsterdam and New York are drawn a little inland; the contact log shows
-// their real position (the 4th and 5th values). No Antarctica or Greenland.
 const SPOTS = [
   // Americas
   ['DENVER', -104.99, 39.74], ['DALLAS', -96.8, 32.78], ['KANSAS CITY', -94.58, 39.1], ['CHICAGO', -87.63, 41.88], ['ATLANTA', -84.39, 33.75],
@@ -70,13 +64,11 @@ const SPOTS = [
 ];
 const NAME_W = Math.max(...SPOTS.map((s) => s[0].length));
 
-// "52.4N 004.9E"
 function pos(lat, lon) {
   const f = (v, w) => Math.abs(v).toFixed(1).padStart(w, '0');
   return `${f(lat, 4)}${lat < 0 ? 'S' : 'N'} ${f(lon, 5)}${lon < 0 ? 'W' : 'E'}`;
 }
 
-// The backdrop: grid, ticks, scanlines and the corner read-outs (HTML).
 export function backdrop() {
   return `<div class="radarbg" aria-hidden="true">
     <div class="rb-corner tl rb-log" data-rb-log></div>
@@ -86,8 +78,6 @@ export function backdrop() {
   </div>`;
 }
 
-// globe starts drawing on the canvas, and the read-outs in root. offset:
-// the master's time zone as seconds east of UTC, for LOCAL TIME.
 export async function globe(canvas, root, offset = 0) {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const lines = await loadCoast();
@@ -107,8 +97,6 @@ export async function globe(canvas, root, offset = 0) {
     }
   }
 
-  // A new blip at a city on (or just turning onto) the near side; the globe
-  // turns west to east, so spots west of the centre come into view.
   function spawn(lon0, now) {
     const free = SPOTS.filter((s) => {
       const d = ((s[1] - lon0 + 540) % 360) - 180;
@@ -120,13 +108,9 @@ export async function globe(canvas, root, offset = 0) {
     return true;
   }
 
-  // The contact log (top left): a line per blip once it shows on the near
-  // side, typed out; at most 4 lines, the newest at the bottom and brightest,
-  // the oldest fading out at the top.
   const logEl = root?.querySelector('[data-rb-log]');
   const two = (n) => String(n).padStart(2, '0');
   const hms = (x) => `${two(x.getUTCHours())}:${two(x.getUTCMinutes())}:${two(x.getUTCSeconds())}`;
-  // Contacts are typed one after another.
   const queue = [];
   let typing = false;
   function contact(spot) {
@@ -167,11 +151,9 @@ export async function globe(canvas, root, offset = 0) {
     fit();
     if (!size) return;
     const sec = (now - t0) / 1000;
-    // Turning west to east, like the real thing: the centre longitude goes down.
     const lon0 = still ? 10 : 180 - ((sec * 360) / TURN) % 360;
     const phi0 = TILT * D2R, sp0 = Math.sin(phi0), cp0 = Math.cos(phi0);
     const R = (size / 2 - 6) * dpr, cx = (size / 2) * dpr, cy = cx;
-    // Orthographic projection; z > 0 is the near side.
     const proj = (lon, lat) => {
       const l = (lon - lon0) * D2R, p = lat * D2R, cl = Math.cos(l), cp = Math.cos(p), spp = Math.sin(p);
       return [cx + R * cp * Math.sin(l), cy - R * (cp0 * spp - sp0 * cp * cl), sp0 * spp + cp0 * cp * cl];
@@ -179,7 +161,6 @@ export async function globe(canvas, root, offset = 0) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.lineCap = ctx.lineJoin = 'round';
 
-    // Lines in two passes: the far side faint, the near side bright.
     const stroke = (list, near, alpha, width, glow) => {
       ctx.beginPath();
       for (const l of list) {
@@ -202,7 +183,6 @@ export async function globe(canvas, root, offset = 0) {
     stroke(mer, false, 0.07, 1, 0);
     stroke(others, false, 0.05, 1, 0);
     stroke(lines, false, 0.12, 1, 0);
-    // The rim, with a soft halo.
     const halo = ctx.createRadialGradient(cx, cy, R * 0.85, cx, cy, R * 1.08);
     halo.addColorStop(0, `rgba(${LINE}, 0)`);
     halo.addColorStop(0.7, `rgba(${LINE}, 0.10)`);
@@ -222,7 +202,6 @@ export async function globe(canvas, root, offset = 0) {
     stroke(eq, true, 0.45, 1, 3);
     stroke(lines, true, 0.95, 1.3, 6);
 
-    // Blips: fade in, turn with the globe, pulse, fade out.
     if (!still || !blips.length) {
       for (let i = blips.length - 1; i >= 0; i--) if (sec - blips[i].born > blips[i].life) blips.splice(i, 1);
       while (blips.length < 3 || (blips.length < 5 && Math.random() < 0.005)) if (!spawn(lon0, sec)) break;
@@ -247,7 +226,6 @@ export async function globe(canvas, root, offset = 0) {
       ctx.stroke();
     }
 
-    // The read-outs.
     const d = new Date(), l = new Date(d.getTime() + offset * 1000);
     set('utc', `UTC ${hms(d)}`);
     set('local', `LOCAL TIME ${hms(l)}`);
@@ -261,7 +239,6 @@ export async function globe(canvas, root, offset = 0) {
   }
   if (still) {
     draw(performance.now());
-    // Only the clock moves; redrawn on resize.
     const tick = setInterval(() => { if (!canvas.isConnected) clearInterval(tick); else draw(performance.now()); }, 1000);
   } else requestAnimationFrame(frame);
 }

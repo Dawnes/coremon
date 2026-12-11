@@ -12,8 +12,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// A device behind a device that is down (or in maintenance) is unreachable,
-// not down; the cause is the highest device of the run that is down.
 func TestConnectedVia(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -40,7 +38,6 @@ func TestConnectedVia(t *testing.T) {
 			t.Fatalf("%s: %d %s", path, code, b)
 		}
 	}
-	// No loops, not itself, no pending or unknown device.
 	for path, body := range map[string]string{
 		"/api/ui/locals/l_core": `{"via":"l_pc"}`,
 		"/api/ui/locals/l_sw":   `{"via":"l_sw"}`,
@@ -65,31 +62,26 @@ func TestConnectedVia(t *testing.T) {
 	set("l_core", true, true)
 	set("l_sw", true, false)
 	set("l_pc", true, false)
-	// The switch is down, the core is up: the printer is unreachable behind the switch.
 	if v := s.localDeviceView(pc, true); v.Unreach == nil || v.Unreach.ID != "l_sw" || len(v.ViaChain) != 2 || v.ViaChain[1].ID != "l_core" {
 		t.Errorf("printer: %+v %+v", v.Unreach, v.ViaChain)
 	}
 	if v := s.localDeviceView(sw, false); v.Unreach != nil {
 		t.Errorf("switch is down itself, not unreachable: %+v", v.Unreach)
 	}
-	// The core down too: the cause is the core, for both.
 	set("l_core", true, false)
 	if v := s.localDeviceView(pc, false); v.Unreach == nil || v.Unreach.ID != "l_core" {
 		t.Errorf("printer behind core: %+v", v.Unreach)
 	}
 	set("l_core", true, true)
-	// An offline agent behind the down switch.
 	s.st.st.Agents["a_web"].LastSeen = now - 3600
 	if v := s.view(s.st.st.Agents["a_web"], false); v.Unreach == nil || v.Unreach.ID != "l_sw" {
 		t.Errorf("agent: %+v", v.Unreach)
 	}
-	// A device that still answers is up, whatever is above it.
 	set("l_pc", true, true)
 	if v := s.localDeviceView(pc, false); v.Unreach != nil {
 		t.Errorf("printer up: %+v", v.Unreach)
 	}
 	set("l_pc", true, false)
-	// The switch in maintenance: unreachable too; the switch up again: down.
 	set("l_sw", true, true)
 	if v := s.localDeviceView(pc, false); v.Unreach != nil {
 		t.Errorf("switch up: %+v", v.Unreach)
@@ -98,7 +90,6 @@ func TestConnectedVia(t *testing.T) {
 	if v := s.localDeviceView(pc, false); v.Unreach == nil || v.Unreach.ID != "l_sw" {
 		t.Errorf("switch in maintenance: %+v", v.Unreach)
 	}
-	// The history counts failures while unreachable.
 	at := time.Now()
 	s.record(&pc.Checks, 0, errors.New("no answer"), at)
 	s.noteBehind(pc.ID, true, pc.Hist, at)
@@ -111,7 +102,6 @@ func TestConnectedVia(t *testing.T) {
 	if h := pc.Hist[len(pc.Hist)-1]; h.U != 1 || h.N != 2 {
 		t.Errorf("history slot, switch up: %+v", h)
 	}
-	// A removed device carries no others.
 	s.dropVia("l_sw")
 	if pc.Via != "" || s.st.st.Agents["a_web"].Via != "" || sw.Via != "l_core" {
 		t.Errorf("after removing the switch: %q %q", pc.Via, s.st.st.Agents["a_web"].Via)

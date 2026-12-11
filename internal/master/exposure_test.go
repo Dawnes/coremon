@@ -19,7 +19,6 @@ import (
 	"coremon/internal/seal"
 )
 
-// Parallel wrong logins must not get past the limit of 5 per address.
 func TestLoginLimitHoldsInParallel(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -53,7 +52,6 @@ func TestLoginLimitHoldsInParallel(t *testing.T) {
 	if n := len(s.audit.list("", "", 100)); n != loginFails {
 		t.Errorf("%d audit entries, want %d", n, loginFails)
 	}
-	// A correct login gives its reserved attempt back.
 	s2 := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	srv2 := httptest.NewTLSServer(s2.routes())
 	defer srv2.Close()
@@ -70,7 +68,6 @@ func TestLoginLimitHoldsInParallel(t *testing.T) {
 	}
 }
 
-// Large bodies to the agent endpoint are admitted a few at a time.
 func TestIntakeLimits(t *testing.T) {
 	var in intake
 	if !in.try("1.1.1.1", true) || in.try("1.1.1.1", true) {
@@ -92,25 +89,21 @@ func TestIntakeLimits(t *testing.T) {
 		t.Fatal("small requests are limited per address, not for others")
 	}
 
-	// Through the server: with the large slots taken, a large body gets 503
-	// and is not read.
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	s.intake.largeTotal = 1
-	s.intake.try("203.0.113.9", true) // someone else holds the only slot
+	s.intake.try("203.0.113.9", true)
 	srv := httptest.NewTLSServer(s.routes())
 	defer srv.Close()
 	big := bytes.Repeat([]byte("A"), intakeLargeFrom+10)
-	s.intake.wait = 300 * time.Millisecond // normally 20 s
+	s.intake.wait = 300 * time.Millisecond
 	if resp, err := srv.Client().Post(srv.URL+"/api/agent/v5", "application/json", bytes.NewReader(big)); err != nil || resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("large body with no free slot: %v %v, want 503", err, resp)
 	}
-	// Small bodies still pass (and are refused for what they are).
 	resp, err := srv.Client().Post(srv.URL+"/api/agent/v5", "application/json", strings.NewReader(`{}`))
 	if err != nil || resp.StatusCode != http.StatusMisdirectedRequest {
 		t.Fatalf("small request while large slots are taken: %v %v", err, resp)
 	}
-	// Announced as too large: refused at once.
 	req, _ := http.NewRequest("POST", srv.URL+"/api/agent/v5", bytes.NewReader(nil))
 	req.ContentLength = maxSealedBody + 1
 	req.Body = io.NopCloser(io.LimitReader(neverEnding('A'), maxSealedBody+1))
@@ -128,8 +121,6 @@ func (b neverEnding) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Registrations: wrong tokens are limited and summarised; with a valid
-// token one system per address may wait for approval.
 func TestRegistrationRules(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -145,7 +136,6 @@ func TestRegistrationRules(t *testing.T) {
 		}
 		return 0
 	}
-	// Wrong token: 5 looked at, then refused; one audit line now, one summary later.
 	for i := 0; i < 30; i++ {
 		c := code(enroll("198.51.100.7", "nope", "evil\x1b[2J"))
 		if (i < enrollFails && c != 403) || (i >= enrollFails && c != 429) {
@@ -161,12 +151,10 @@ func TestRegistrationRules(t *testing.T) {
 	if len(e) != 2 || !strings.Contains(e[0].Detail, "29 more rejected") {
 		t.Fatalf("summary: %+v", e)
 	}
-	// Another address is not affected.
 	if c := code(enroll("198.51.100.8", "nope", "x")); c != 403 {
 		t.Fatalf("other address: %d", c)
 	}
 
-	// Valid tokens: one pending system per address.
 	tok := func(v string) {
 		s.st.mu.Lock()
 		s.st.st.Tokens[sha256hex(v)] = &EnrollToken{Hash: sha256hex(v), Prefix: v, Expires: time.Now().Add(time.Hour).Unix()}
@@ -177,7 +165,7 @@ func TestRegistrationRules(t *testing.T) {
 	if err := enroll("203.0.113.5", "tok-a", "first"); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 3; i++ { // the waiting agent retries
+	for i := 0; i < 3; i++ {
 		if c := code(enroll("203.0.113.5", "tok-b", "second")); c != 429 {
 			t.Fatalf("second system while the first is pending: %d", c)
 		}
@@ -201,12 +189,10 @@ func TestRegistrationRules(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("%d 'waiting' audit lines for 3 retries, want 1", n)
 	}
-	// A different address may register meanwhile.
 	tok("tok-c")
 	if err := enroll("203.0.113.6", "tok-c", "elsewhere"); err != nil {
 		t.Fatalf("other address: %v", err)
 	}
-	// After approval the second one gets in.
 	s.st.mu.Lock()
 	first.Status = StatusActive
 	s.st.mu.Unlock()
@@ -215,7 +201,6 @@ func TestRegistrationRules(t *testing.T) {
 	}
 }
 
-// What a stranger can see.
 func TestNothingForStrangers(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "9.8.7")
@@ -232,7 +217,6 @@ func TestNothingForStrangers(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(b)
 	}
-	// No folder listings; files are still served.
 	for _, p := range []string{"/legal/", "/legal"} {
 		if code, body := get(p); code != 404 || strings.Contains(body, "LICENSE") {
 			t.Errorf("%s: %d %q", p, code, body)
@@ -251,7 +235,6 @@ func TestNothingForStrangers(t *testing.T) {
 			t.Errorf("font content type %q", ct)
 		}
 	}
-	// No version or date before signing in; both after.
 	if _, body := get("/api/ui/session"); strings.Contains(body, "9.8.7") || strings.Contains(body, "version") || strings.Contains(body, "build_date") {
 		t.Errorf("session tells a stranger the version: %s", body)
 	}
@@ -261,7 +244,6 @@ func TestNothingForStrangers(t *testing.T) {
 	if _, body := c.do("GET", "/api/ui/session", ""); !strings.Contains(body, `"version":"9.8.7"`) {
 		t.Errorf("signed-in session has no version: %s", body)
 	}
-	// The same answer for an existing and a non-existing agent ID.
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
 	answer := func(id string) (int, string) {
 		keyStr := s.desiredPins()[0]

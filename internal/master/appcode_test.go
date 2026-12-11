@@ -10,7 +10,6 @@ import (
 	"testing"
 )
 
-// The application code is only for signed-in users; the sign-in page is public.
 func TestAppCodeSignedInOnly(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -42,7 +41,6 @@ func TestAppCodeSignedInOnly(t *testing.T) {
 	if code, _ := c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`); code != 200 {
 		t.Fatal("login")
 	}
-	// Also with the forced password change still open.
 	s.st.mu.Lock()
 	s.st.userByName("admin").MustChange = true
 	s.st.mu.Unlock()

@@ -75,16 +75,13 @@ func jobAllowed(a *Agent, j *Job) bool {
 		return j.Type != proto.CmdAction || readOnlyAction(j.Feature)
 	}
 	if j.Type == proto.CmdGuests {
-		return false // pending devices are not asked
+		return false
 	}
 	return j.Type == proto.CmdUninstall
 }
 
 func readOnlyAction(feature string) bool { return feature == "apps" }
 
-// lockIntake follows a report-only lock set on the device itself: the
-// device becomes report only. When the lock goes, it stays report only
-// until an admin allows changes.
 func (s *Server) lockIntake(a *Agent, locked bool) {
 	if locked == a.ReportLock {
 		return
@@ -255,8 +252,6 @@ func (s *Server) pollCore(ctx context.Context, agentID string, req proto.PollReq
 	} else {
 		a.Facts = sanitizeFacts(req.Facts)
 		if a.setBoot(now) {
-			// "Reboot required" and the update list come from the last
-			// check: check again now instead of at the next round.
 			if s.bootCheck == nil {
 				s.bootCheck = map[string]bool{}
 			}
@@ -400,7 +395,7 @@ func (s *Server) outputCore(agentID string, req proto.OutputBatch) {
 		}
 		n, _ := f.WriteString(data)
 		f.Close()
-		j.LogSize += int64(n) // read from the log file at start: nothing to save
+		j.LogSize += int64(n)
 	}
 }
 
@@ -476,9 +471,9 @@ func (s *Server) resultCore(agentID string, res proto.Result, ip string) {
 		delete(s.wakes, a.ID)
 		s.dropVia(a.ID)
 		s.markChecks()
-		s.probeSyncAll(time.Unix(now, 0)) // a probe drops the device's service checks
+		s.probeSyncAll(time.Unix(now, 0))
 		s.kickVulns()
-		s.st.markDirty() // the registration is gone
+		s.st.markDirty()
 	}
 	s.st.markJobs()
 	s.st.markAgents()
@@ -592,7 +587,6 @@ func (s *Server) schedulerTick() {
 	nowU := time.Now().Unix()
 	s.maintExpire(time.Now())
 	interval := int64(s.st.st.Settings.CheckIntervalHours) * 3600
-	// Update checks run for all systems at once, one round per interval.
 	round := nowU-s.st.st.CheckRoundAt >= interval
 	if round {
 		s.st.st.CheckRoundAt = nowU
@@ -626,14 +620,10 @@ func (s *Server) schedulerTick() {
 			s.syncMode(a, "scheduler")
 		}
 		if a.Status != StatusActive || a.Maint != nil {
-			continue // no automatic jobs during maintenance
+			continue
 		}
 
-		// No results at all (new agent, or agents.dat lost): check it now
-		// instead of waiting for the next round; once per agent.
 		first := len(a.StateAt) == 0 && !s.firstCheck[a.ID]
-		// Rebooted since its last check: check it now (waits here while the
-		// device is in maintenance or report only).
 		if s.bootCheck[a.ID] {
 			first = true
 			delete(s.bootCheck, a.ID)
@@ -656,7 +646,7 @@ func (s *Server) schedulerTick() {
 			}
 		}
 	}
-	for _, c := range checks { // queued together: one row on the Jobs page
+	for _, c := range checks {
 		s.enqueue(c.a, c.j)
 	}
 	s.probeSyncAll(time.Now())

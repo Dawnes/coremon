@@ -14,7 +14,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// spyFeature records whether it was called.
 type spyFeature struct{ called bool }
 
 func (s *spyFeature) Info() proto.FeatureInfo {
@@ -47,7 +46,6 @@ func TestAgentRefusesActionsInReportOnly(t *testing.T) {
 		feats: map[string]feature.Feature{"updates": spy}, locks: map[string]*sync.Mutex{"updates": {}}}
 	ctx := context.Background()
 
-	// Report only: an install sent by mistake is refused by the agent itself.
 	mode := func(on bool) proto.Command {
 		p, _ := json.Marshal(proto.ModeParams{ReportOnly: on})
 		return proto.Command{ID: "m", Type: proto.CmdSetMode, Params: p}
@@ -64,14 +62,12 @@ func TestAgentRefusesActionsInReportOnly(t *testing.T) {
 		t.Fatalf("expected a refusal, got %+v", last)
 	}
 
-	// After "allow changes" the same command runs.
 	a.execute(ctx, mode(false))
 	a.execute(ctx, proto.Command{ID: "j2", Type: proto.CmdAction, Feature: "updates", Action: "install", Params: json.RawMessage(`{"packages":["curl"]}`)})
 	if !spy.called {
 		t.Fatal("the install did not run after changes were allowed")
 	}
 
-	// Ping is answered in report-only mode too, and does nothing else.
 	spy.called = false
 	a.opt.Version = "9.9.9"
 	cl.lastPin = "K1"
@@ -90,7 +86,6 @@ func TestAgentRefusesActionsInReportOnly(t *testing.T) {
 		t.Fatal("ping must be handled at once, actions not")
 	}
 
-	// Report only still refuses actions, except the application scan.
 	scan := &spyFeature{}
 	a.feats["apps"], a.locks["apps"] = scan, &sync.Mutex{}
 	a.execute(ctx, proto.Command{ID: "s", Type: proto.CmdAction, Feature: "apps", Action: "scan", Params: json.RawMessage(`{}`)})

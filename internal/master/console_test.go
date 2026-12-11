@@ -12,9 +12,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// The remote console: off by default; when on, a line goes to the agent with
-// the user's mode, its output comes back as it arrives, and nothing of it is
-// a job or in the audit log (only opening the console is).
 func TestConsole(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -35,7 +32,6 @@ func TestConsole(t *testing.T) {
 		return code, r.Session
 	}
 
-	// Off by default, for everyone; only admins change it.
 	if code, _ := open(c); code != 403 {
 		t.Fatalf("open while off: %d", code)
 	}
@@ -59,12 +55,10 @@ func TestConsole(t *testing.T) {
 	if all := s.audit.list("a_web", "", 10); len(all) != 1 || all[0].Action != "agent.console" {
 		t.Fatalf("audit: %+v", all)
 	}
-	// Another user cannot use the session.
 	if code, _ := ro.do("POST", "/api/ui/agents/a_web/console/run", `{"session":"`+ses+`","line":"uptime"}`); code != 410 {
 		t.Errorf("someone else's session: %d", code)
 	}
 
-	// A line: to the agent in the admin mode, output as it comes, then the end.
 	_, body := c.do("POST", "/api/ui/agents/a_web/console/run", `{"session":"`+ses+`","line":"df -h"}`)
 	var run struct{ Run string }
 	json.Unmarshal([]byte(body), &run)
@@ -98,7 +92,6 @@ func TestConsole(t *testing.T) {
 		t.Fatalf("end: %v", m)
 	}
 
-	// Nothing of it is a job or in the audit log.
 	s.st.mu.Lock()
 	for _, j := range s.st.st.Jobs {
 		if j.AgentID == "a_web" {
@@ -110,7 +103,6 @@ func TestConsole(t *testing.T) {
 		t.Errorf("audit has more than the opening: %+v", all)
 	}
 
-	// The next line goes with the current directory; stop takes a waiting line back.
 	_, body = c.do("POST", "/api/ui/agents/a_web/console/run", `{"session":"`+ses+`","line":"uptime"}`)
 	json.Unmarshal([]byte(body), &run)
 	c.do("POST", "/api/ui/agents/a_web/console/stop", `{"session":"`+ses+`"}`)
@@ -131,7 +123,6 @@ func TestConsole(t *testing.T) {
 		t.Fatalf("current directory not sent: %+v", cmds)
 	}
 
-	// Read-only users, once allowed: the read-only mode.
 	c.do("POST", "/api/ui/settings/remote", `{"remote_commands":true,"remote_readonly":true}`)
 	code, rses := open(ro)
 	if code != 200 {
@@ -145,7 +136,6 @@ func TestConsole(t *testing.T) {
 	if len(cmds) != 1 || json.Unmarshal(cmds[0].Params, &p) != nil || p.Mode != proto.ConsoleReadOnly || p.Cwd != "" {
 		t.Fatalf("read-only mode: %+v", cmds)
 	}
-	// Report-only devices refuse; turning remote commands off ends the session.
 	a.Status = StatusReportOnly
 	if code, _ := open(c); code != 409 {
 		t.Errorf("report-only device: %d", code)

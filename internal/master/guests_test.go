@@ -46,7 +46,6 @@ func TestGuestsKnown(t *testing.T) {
 	if v.Guests[2].Known != nil {
 		t.Errorf("unknown guest matched: %+v", v.Guests[2])
 	}
-	// A later report a few seconds off keeps the start time; a restart moves it.
 	s.guestIntake(host, &proto.GuestReport{Node: "pve1", Guests: []proto.Guest{
 		{ID: 100, Type: "lxc", Status: "running", Uptime: 7200 + 75},
 		{ID: 101, Type: "lxc", Status: "running", Uptime: 30},
@@ -54,7 +53,6 @@ func TestGuestsKnown(t *testing.T) {
 	if host.Guests.Guests[0].StartedAt != now.Unix()-7200 || host.Guests.Guests[1].StartedAt != now.Add(time.Minute).Unix()-30 {
 		t.Errorf("start times %+v", host.Guests.Guests)
 	}
-	// Kept in agents.dat.
 	r := host.run(false)
 	b, _ := json.Marshal(r)
 	var back agentRun
@@ -64,8 +62,6 @@ func TestGuestsKnown(t *testing.T) {
 	}
 }
 
-// A guest watched as a service on the host: up while running, the name
-// follows the guest, down when stopped or gone; paused services are left alone.
 func TestGuestService(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -112,7 +108,6 @@ func TestGuestService(t *testing.T) {
 		t.Errorf("svc in the list: %+v", v.Guests)
 	}
 
-	// Renamed and stopped; 101 gone while its service is paused.
 	vm.Paused = true
 	at := vm.LastCheck
 	s.guestIntake(host, &proto.GuestReport{Node: "pve1", Guests: []proto.Guest{
@@ -124,7 +119,6 @@ func TestGuestService(t *testing.T) {
 	if vm.LastCheck != at {
 		t.Error("a paused guest service got a reading")
 	}
-	// Resumed: decided at once from the current list.
 	if code, _ := c.do("POST", "/api/ui/locals/a_pve/services/"+vm.ID+"/pause", `{"paused":false}`); code != 200 || vm.Up || vm.LastError != "not on this node" {
 		t.Errorf("resume: %d %+v", code, vm)
 	}
@@ -134,7 +128,6 @@ func TestGuestService(t *testing.T) {
 	if code, _ := c.do("POST", "/api/ui/locals/a_pve/services/"+ct.ID, `{"readings":3}`); code != 200 || ct.Readings != 3 {
 		t.Errorf("edit readings: %d %d", code, ct.Readings)
 	}
-	// The removed guest's service can still be deleted.
 	if code, _ := c.do("POST", "/api/ui/locals/a_pve/services/"+vm.ID+"/delete", ``); code != 200 || host.Checks.guestSvc(101) != nil {
 		t.Errorf("delete: %d", code)
 	}
@@ -155,7 +148,6 @@ func TestGuestsRefresh(t *testing.T) {
 	ro := newUIClient(t, srv.URL)
 	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
 
-	// The agent answers the command (as it would on its next poll).
 	go func() {
 		for i := 0; i < 100; i++ {
 			time.Sleep(20 * time.Millisecond)
@@ -170,7 +162,6 @@ func TestGuestsRefresh(t *testing.T) {
 			}
 		}
 	}()
-	// Read-only users may refresh (report-only devices answer too).
 	code, body := ro.do("POST", "/api/ui/agents/a_pve/guests", `{}`)
 	if code != 200 || !strings.Contains(body, `"name":"ct"`) || !strings.Contains(body, `"node":"pve1"`) {
 		t.Fatalf("refresh: %d %s", code, body)
@@ -178,7 +169,6 @@ func TestGuestsRefresh(t *testing.T) {
 	if _, body := c.do("GET", "/api/ui/agents/a_pve", ""); !strings.Contains(body, `"guests":{"at":`) {
 		t.Fatalf("agent view: %s", body)
 	}
-	// Not a Proxmox host.
 	s.st.st.Agents["a_x"] = &Agent{ID: "a_x", Name: "x", Status: StatusActive}
 	if code, _ := c.do("POST", "/api/ui/agents/a_x/guests", `{}`); code != 409 {
 		t.Errorf("non-Proxmox device: %d", code)

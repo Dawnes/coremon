@@ -7,7 +7,6 @@ import (
 	"strings"
 )
 
-// parseLoadavg: the 1, 5 and 15 minute load averages of /proc/loadavg.
 func parseLoadavg(s string) (l1, l5, l15 float64, ok bool) {
 	f := strings.Fields(s)
 	if len(f) < 3 {
@@ -20,8 +19,6 @@ func parseLoadavg(s string) (l1, l5, l15 float64, ok bool) {
 	return l1, l5, l15, err1 == nil && err2 == nil && err3 == nil
 }
 
-// parseMeminfo: MemTotal and MemAvailable of /proc/meminfo, in bytes. Swap
-// is not looked at.
 func parseMeminfo(s string) (total, avail uint64, ok bool) {
 	var haveT, haveA bool
 	sc := bufio.NewScanner(strings.NewReader(s))
@@ -44,9 +41,6 @@ func parseMeminfo(s string) (total, avail uint64, ok bool) {
 	return total, avail, haveT && haveA && total > 0
 }
 
-// localFS: filesystem types that hold data on this system. Temporary,
-// virtual, read-only images (squashfs), container layers (overlay) and
-// network filesystems (they can hang) are left out.
 var localFS = map[string]bool{
 	"ext2": true, "ext3": true, "ext4": true, "xfs": true, "btrfs": true, "zfs": true, "f2fs": true,
 	"jfs": true, "reiserfs": true, "vfat": true, "exfat": true, "ntfs": true, "ntfs3": true, "fuseblk": true,
@@ -54,9 +48,6 @@ var localFS = map[string]bool{
 
 type mountEntry struct{ source, mount, fs string }
 
-// parseMounts: the local filesystems of /proc/self/mounts, one per source
-// (bind mounts of the same filesystem are left out), sorted by mount point.
-// Snap and container paths are skipped.
 func parseMounts(s string) []mountEntry {
 	bySrc := map[string]mountEntry{}
 	sc := bufio.NewScanner(strings.NewReader(s))
@@ -81,7 +72,6 @@ func parseMounts(s string) []mountEntry {
 	return out
 }
 
-// unescapeMount: /proc/mounts writes space, tab, newline and backslash as \040 and so on.
 func unescapeMount(s string) string {
 	if !strings.Contains(s, `\`) {
 		return s

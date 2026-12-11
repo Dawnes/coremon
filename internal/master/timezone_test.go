@@ -16,14 +16,12 @@ func TestTimeZone(t *testing.T) {
 	if set.TimeZone != "Europe/Amsterdam" {
 		t.Fatalf("default zone %q", set.TimeZone)
 	}
-	// With the host's zone data (always on Linux): summer time.
 	if l, err := time.LoadLocation("Europe/Amsterdam"); err == nil {
 		_, w := time.Date(2026, 1, 15, 12, 0, 0, 0, l).Zone()
 		_, s := time.Date(2026, 7, 15, 12, 0, 0, 0, l).Zone()
 		if w != 3600 || s != 7200 || zoneOf("Europe/Amsterdam") != zoneOf("Europe/Amsterdam") {
 			t.Errorf("Amsterdam offsets %d %d", w, s)
 		}
-		// Backups at 01:00 Amsterdam time, also across the summer time change.
 		got := nextBackupAfter("daily", time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC), l)
 		if got.In(l).Hour() != 1 || got.UTC().Hour() != 0 {
 			t.Errorf("backup %v", got)
@@ -39,7 +37,6 @@ func TestTimeZone(t *testing.T) {
 	defer srv.Close()
 	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
 	c := newUIClient(t, srv.URL)
-	// Before sign-in: only the offset from UTC, for the sign-in page clock.
 	_, off := time.Now().In(s.zoneNow()).Zone()
 	if _, body := c.do("GET", "/api/ui/session", ""); strings.Contains(body, "time_zone") || !strings.Contains(body, fmt.Sprintf(`"utc_offset":%d`, off)) {
 		t.Errorf("session before sign-in: %s", body)

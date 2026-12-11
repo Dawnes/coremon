@@ -150,8 +150,6 @@ func kernelFiles() []string {
 	return vers
 }
 
-// kernelKind is the part after the last dash: amd64, generic, pve, or on a
-// Raspberry Pi 2712 (Pi 5) and v8 (Pi 4), which are installed side by side.
 func kernelKind(v string) string {
 	if i := strings.LastIndex(v, "-"); i >= 0 {
 		return v[i+1:]
@@ -159,8 +157,6 @@ func kernelKind(v string) string {
 	return ""
 }
 
-// newestKernel is the newest installed kernel of the same kind as the
-// running one ("" when there is none).
 func newestKernel(installed []string, running string) string {
 	kind := kernelKind(running)
 	var vers []string

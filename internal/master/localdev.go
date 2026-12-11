@@ -25,10 +25,8 @@ type LocalDevice struct {
 	Order   int    `json:"order"`
 	AddedAt int64  `json:"added_at"`
 	Checks
-	// Maint: in maintenance; nothing is checked.
 	Maint *Maintenance `json:"maint,omitempty"`
-	// Via: the device it is connected via ("Connected via"); "" = none.
-	Via string `json:"via,omitempty"`
+	Via   string       `json:"via,omitempty"`
 }
 
 const (
@@ -36,8 +34,6 @@ const (
 	pingRemoved = "removed"
 )
 
-// rttSlot: the round-trip times of the pings in five minutes, for the graph.
-// Times in microseconds; F counts the unanswered pings.
 type rttSlot struct {
 	T   int64 `json:"t"`
 	N   int   `json:"n,omitempty"`
@@ -47,7 +43,6 @@ type rttSlot struct {
 	F   int   `json:"f,omitempty"`
 }
 
-// rttPoint: one five-minute slot as the website shows it.
 type rttPoint struct {
 	T    int64 `json:"t"`
 	Avg  int64 `json:"avg"`
@@ -59,8 +54,6 @@ type rttPoint struct {
 
 const rttSlotSec = 300
 
-// addRTT counts one ping in its five minutes and drops what is older than
-// three days (the day files keep it by then).
 func addRTT(rs []rttSlot, ok bool, us int64, t int64) []rttSlot {
 	slot := t - t%rttSlotSec
 	if n := len(rs); n == 0 || rs[n-1].T != slot {
@@ -89,7 +82,6 @@ func addRTT(rs []rttSlot, ok bool, us int64, t int64) []rttSlot {
 	return rs
 }
 
-// recentRTT: the slots of the last 24 hours with their average.
 func recentRTT(rs []rttSlot, now int64) []rttPoint {
 	out := []rttPoint{}
 	for _, r := range rs {
@@ -105,7 +97,6 @@ func recentRTT(rs []rttSlot, now int64) []rttPoint {
 	return out
 }
 
-// histSlot: the pings of one quarter of an hour, for the 24-hour bar.
 type histSlot struct {
 	T  int64  `json:"t"`
 	OK int    `json:"ok"`
@@ -154,11 +145,8 @@ func (l *LocalSettings) normalize() {
 	l.DownAfter = clamp(l.DownAfter, minDownAfter, maxDownAfter)
 }
 
-// pingFunc sends one echo request and waits for the answer.
 type pingFunc func(ctx context.Context, ip net.IP, timeout time.Duration) (time.Duration, error)
 
-// icmpPing: the master's own ping, with a hint for the admin when the
-// system does not allow it.
 func icmpPing(ctx context.Context, ip net.IP, timeout time.Duration) (time.Duration, error) {
 	rtt, err := probe.Ping(ctx, ip, timeout)
 	var se *probe.SetupError
@@ -180,8 +168,6 @@ type localState struct {
 
 // ---- addresses ----
 
-// parseDeviceIP accepts an IPv4 or IPv6 address only (no host names: DNS
-// is not relied on) and returns its canonical form.
 func parseDeviceIP(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -207,9 +193,6 @@ func parseDeviceIP(s string) (string, error) {
 	return ip.String(), nil
 }
 
-// parseLocalAddr: an agentless device's address: an IP address (as
-// parseDeviceIP), or a name that the checking system looks up in DNS
-// before every check. A name is kept in lower case, without a final dot.
 func parseLocalAddr(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if s == "" || net.ParseIP(s) != nil || strings.ContainsAny(s, "%/:") {
@@ -227,8 +210,6 @@ func parseLocalAddr(s string) (string, error) {
 	return n, nil
 }
 
-// canonIP: the comparable form of an address, or "" for addresses that
-// every system has (loopback, link-local) and are never compared.
 func canonIP(s string) string {
 	if i := strings.IndexAny(s, "%/"); i >= 0 {
 		s = s[:i]
@@ -246,10 +227,6 @@ type ipConflict struct {
 	Name string `json:"name"`
 }
 
-// ipOwner: the device (other than except) that already uses ip in the
-// network seen by probe ("" = the master). The same address may be used
-// by devices that different probes check: separate networks. Agent
-// devices count in the master's network. Caller holds s.st.mu.
 func (s *Server) ipOwner(ip, except, probe string) (id, name string) {
 	if probe == "" {
 		for _, a := range s.st.st.Agents {
@@ -265,7 +242,6 @@ func (s *Server) ipOwner(ip, except, probe string) (id, name string) {
 			return d.ID, d.Name
 		}
 	}
-	// The address an agent device's services are checked on.
 	for _, a := range s.st.st.Agents {
 		if a.ID != except && agentHasChecks(a) && a.Checks.Address == ip && a.Checks.Probe == probe {
 			return a.ID, a.Name
@@ -274,8 +250,6 @@ func (s *Server) ipOwner(ip, except, probe string) (id, name string) {
 	return "", ""
 }
 
-// agentConflicts: local devices checked by the master using one of this
-// agent device's addresses.
 func (s *Server) agentConflicts(a *Agent) []ipConflict {
 	var out []ipConflict
 	for _, x := range a.Facts.IPs {
@@ -327,7 +301,6 @@ type localView struct {
 	Interval  int         `json:"interval"`
 	DownAfter int         `json:"down_after"`
 
-	// Ping not running: the status above comes from the services; the ping fields are empty.
 	Ping      bool          `json:"ping"`      // the ping runs
 	PingMode  string        `json:"ping_mode"` // on, paused or removed
 	PingInfo  *pingView     `json:"ping_info,omitempty"`
@@ -343,7 +316,6 @@ type localView struct {
 	Probe *localProbeView `json:"probe,omitempty"` // checked by an agent instead of the master
 }
 
-// svcFailView: a service that is down, the sub-probe that failed and why.
 type svcFailView struct {
 	Name   string `json:"name"`
 	Step   string `json:"step,omitempty"`
@@ -351,9 +323,6 @@ type svcFailView struct {
 	Error  string `json:"error,omitempty"`
 }
 
-// statView: one letter on Devices > Cards and List: d(isk), m(emory) or c(pu load), and
-// its state: ok, down, or unk (paused, no readings yet or now). All disks of
-// a device share one letter: down when any is down, else ok when any is ok.
 type statView struct {
 	K string `json:"k"`
 	S string `json:"s"`
@@ -388,7 +357,6 @@ func metricStats(vs []serviceView, svcs []*Service) []statView {
 	return out
 }
 
-// pingView: the ping as one of the device's checks, also while paused.
 type pingView struct {
 	Mode      string     `json:"mode"`
 	Checked   bool       `json:"checked"`
@@ -425,9 +393,6 @@ func (s *Server) localDeviceView(d *LocalDevice, full bool) agentView {
 	return v
 }
 
-// checksView: the ping and services of a device as the website shows them.
-// noReadings: the device's agent is offline: disk, memory and load are
-// unknown (not down), as no readings come in.
 func (s *Server) checksView(d *Checks, full, noReadings bool) *localView {
 	now := time.Now().Unix()
 	mode := d.PingMode
@@ -492,9 +457,6 @@ func (s *Server) checksView(d *Checks, full, noReadings bool) *localView {
 	return lv
 }
 
-// servicesStatus: with ping off, the device is up while at least one
-// service is up and down when all are down. Reversed services count only
-// when there are no others.
 func servicesStatus(lv *localView, svcs []serviceView) {
 	use := []serviceView{}
 	for _, sv := range svcs {
@@ -542,7 +504,6 @@ func servicesStatus(lv *localView, svcs []serviceView) {
 	}
 }
 
-// sortViews: by group (in group order, ungrouped last), then position, then name.
 func (s *Server) sortViews(out []agentView) {
 	gpos := map[string]int{"": len(s.st.st.Groups)}
 	for i, g := range s.st.st.Groups {
@@ -562,7 +523,6 @@ func (s *Server) sortViews(out []agentView) {
 
 // ---- results ----
 
-// record stores one ping result. Caller holds s.st.mu.
 func (s *Server) record(d *Checks, rtt time.Duration, err error, now time.Time) {
 	ls := s.st.st.Local
 	t := now.Unix()
@@ -585,9 +545,6 @@ func (s *Server) record(d *Checks, rtt time.Duration, err error, now time.Time) 
 	s.markChecks()
 }
 
-// addHist counts one result in its quarter of an hour and drops what is
-// older than three days. failed: the sub-probe that failed (services), kept
-// as the slot's latest failure.
 func addHist(hist []histSlot, ok bool, failed string, t int64) []histSlot {
 	slot := t - t%histSlotSec
 	if n := len(hist); n > 0 && hist[n-1].T == slot {
@@ -616,7 +573,6 @@ func addHist(hist []histSlot, ok bool, failed string, t int64) []histSlot {
 	return hist
 }
 
-// recentHist: the slots of the last 24 hours, and the share that was ok (-1: none).
 func recentHist(hist []histSlot, now int64) ([]histSlot, float64) {
 	out := []histSlot{}
 	ok, n := 0, 0
@@ -632,7 +588,6 @@ func recentHist(hist []histSlot, now int64) ([]histSlot, float64) {
 	return out, float64(ok) / float64(n)
 }
 
-// pingOne pings a device and records the result. Without the lock held.
 func (s *Server) pingOne(id string) {
 	s.st.mu.Lock()
 	d := s.checkDevByID(id)
@@ -642,8 +597,6 @@ func (s *Server) pingOne(id string) {
 	}
 	addr, timeout := d.Address, time.Duration(s.st.st.Local.TimeoutSec)*time.Second
 	s.st.mu.Unlock()
-	// A name is looked up first (a failed lookup is a failed ping): up to
-	// one timeout for the lookup and one for the ping.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*timeout+time.Second)
 	ip, rtt, err := probe.PingAddr(ctx, addr, timeout, s.pinger)
 	cancel()
@@ -677,7 +630,6 @@ func (s *Server) pingOne(id string) {
 	s.st.mu.Unlock()
 }
 
-// localLoop pings every local device once per interval.
 func (s *Server) localLoop(stop <-chan struct{}) {
 	sem := make(chan struct{}, pingsAtOnce)
 	t := time.NewTicker(time.Second)
@@ -699,7 +651,6 @@ func (s *Server) localLoop(stop <-chan struct{}) {
 			pinged[id] = true
 			next, seen := s.loc.next[id]
 			if !seen {
-				// First check soon, spread a little so not all start at once.
 				next = now.Add(time.Duration(len(s.loc.next)%10) * time.Second)
 				s.loc.next[id] = next
 			}
@@ -754,20 +705,15 @@ func (s *Server) localOr404(w http.ResponseWriter, r *http.Request) *LocalDevice
 	return d
 }
 
-// writeLocalAudit records a change of an agentless device. Every such
-// change may change a probe agent's check list: it is sent right away.
-// Caller holds s.st.mu.
 func (s *Server) writeLocalAudit(r *http.Request, action string, d *LocalDevice, detail string) {
 	s.writeDevAudit(r, action, d.ID, d.Name, detail)
 }
 
-// writeDevAudit: the same for any device with checks. Caller holds s.st.mu.
 func (s *Server) writeDevAudit(r *http.Request, action, id, name, detail string) {
 	s.audit.add(auditEntry{Actor: actor(r), IP: clientIP(r), Action: action, Agent: id, Target: name, Detail: detail})
 	s.probeSyncAll(time.Now())
 }
 
-// checkAddress: a valid IP that no other device uses. Caller holds s.st.mu.
 func (s *Server) checkAddress(addr, except, probe string) (string, int, error) {
 	ip, err := parseDeviceIP(addr)
 	if err != nil {
@@ -779,9 +725,6 @@ func (s *Server) checkAddress(addr, except, probe string) (string, int, error) {
 	return ip, 0, nil
 }
 
-// checkLocalAddress: an agentless device's address. An IP address must be
-// free (checkAddress); a name may be used by several devices, as several
-// names may point to one server. Caller holds s.st.mu.
 func (s *Server) checkLocalAddress(addr, except, probe string) (string, int, error) {
 	a, err := parseLocalAddr(addr)
 	if err != nil {
@@ -938,7 +881,6 @@ func (s *Server) handleLocalUpdate(w http.ResponseWriter, r *http.Request) {
 	if ip != d.Address {
 		changes = append(changes, "address "+d.Address+" → "+ip)
 		d.Address, d.Resolved = ip, ""
-		// A new address starts over.
 		d.resetPing()
 		s.loc.mu.Lock()
 		delete(s.loc.next, d.ID)
@@ -1015,10 +957,9 @@ func (s *Server) handleLocalPing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.devView(d, true))
 }
 
-// handlePingState pauses, resumes, removes or adds the ping of a device.
 func (s *Server) handlePingState(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		State string `json:"state"` // on, paused or removed
+		State string `json:"state"`
 	}
 	if !readJSON(w, r, &req, 1024) {
 		return
@@ -1065,7 +1006,7 @@ func (s *Server) handlePingState(w http.ResponseWriter, r *http.Request) {
 		d.resetPing()
 		action = "device.ping_added"
 	case mode == "":
-		d.Fails = 0 // resumed: decide afresh from the next pings
+		d.Fails = 0
 	}
 	d.PingMode = mode
 	s.loc.mu.Lock()
@@ -1092,9 +1033,6 @@ func (s *Server) handleLocalSettingsGet(w http.ResponseWriter, r *http.Request) 
 			"timeout_min": minPingTimeout, "timeout_max": maxPingTimeout, "down_min": minDownAfter, "down_max": maxDownAfter}})
 }
 
-// replanPings applies a new ping interval right away instead of after the
-// old one: a ping waiting longer than the new interval since the last one is
-// moved forward. Services keep their own schedule. Caller holds s.st.mu.
 func (s *Server) replanPings(intervalSec int, now time.Time) {
 	iv := time.Duration(intervalSec) * time.Second
 	s.loc.mu.Lock()
@@ -1142,7 +1080,7 @@ func (s *Server) handleLocalSettingsSave(w http.ResponseWriter, r *http.Request)
 	if old.IntervalSec != req.IntervalSec {
 		s.replanPings(req.IntervalSec, time.Now())
 	}
-	s.probeSyncAll(time.Now()) // the ping settings are part of the check lists
+	s.probeSyncAll(time.Now())
 	s.st.mu.Unlock()
 	s.audit.write(actor(r), clientIP(r), "settings.local", "", fmt.Sprintf("ping every %ds, timeout %ds, down after %d failed", req.IntervalSec, req.TimeoutSec, req.DownAfter))
 	writeJSON(w, map[string]any{"settings": req})

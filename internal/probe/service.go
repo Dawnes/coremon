@@ -48,10 +48,8 @@ const (
 	maxExpect       = 200
 )
 
-// DNSTypes: the record types a DNS check can ask for.
 var DNSTypes = []string{"A", "AAAA", "MX", "TXT", "CNAME", "NS"}
 
-// Service is what a service check needs.
 type Service struct {
 	Method    string // "" means tcp
 	Port      int
@@ -67,7 +65,6 @@ type Service struct {
 	CertTime  bool   // cert: valid at this time
 }
 
-// Outcome of one check.
 type Outcome struct {
 	IP     string        // the address checked: the device's own, or what its name resolved to
 	RTT    time.Duration // time to connect
@@ -77,7 +74,6 @@ type Outcome struct {
 	Cert   *proto.CertInfo // cert: what the server presented (also when failed)
 }
 
-// Steps: the sub-probes a service runs, in order.
 func Steps(s Service) []string {
 	if s.Method == MethodDNS {
 		st := []string{StepQuery, StepRcode, StepRecords}
@@ -118,7 +114,6 @@ func Steps(s Service) []string {
 	return []string{StepConnect}
 }
 
-// KnownStep: s is a sub-probe name (for results that come from an agent).
 func KnownStep(s string) bool {
 	switch s {
 	case StepLookup, StepConnect, StepGreeting, StepTLS, StepCert, StepCertTime, StepCertDays, StepHTTP,
@@ -128,7 +123,6 @@ func KnownStep(s string) bool {
 	return false
 }
 
-// Validate checks a service's settings.
 func Validate(s Service) error {
 	if s.Port < 1 || s.Port > 65535 {
 		return errors.New("the port must be 1-65535")
@@ -171,7 +165,6 @@ func Validate(s Service) error {
 	return nil
 }
 
-// ValidHost: a hostname (FQDN) or an IP address.
 func ValidHost(h string) error {
 	if h == "" {
 		return errors.New("a hostname is required for an HTTPS check")
@@ -196,7 +189,6 @@ func ValidHost(h string) error {
 	return nil
 }
 
-// ValidPath: starts with "/", printable ASCII without spaces.
 func ValidPath(p string) error {
 	if p == "" || p[0] != '/' || len(p) > maxPath {
 		return fmt.Errorf("the path must start with / (at most %d characters)", maxPath)
@@ -209,7 +201,6 @@ func ValidPath(p string) error {
 	return nil
 }
 
-// ParseCodes reads "200-399" or "200,204,301-302" (HTTP status 100-599).
 func ParseCodes(s string) ([][2]int, error) {
 	bad := errors.New(`status codes must look like 200-399 or 200,204,301-302 (100-599)`)
 	var out [][2]int
@@ -236,7 +227,6 @@ func ParseCodes(s string) ([][2]int, error) {
 	return out, nil
 }
 
-// CleanCodes: the codes written the same way every time ("200-399, 404" → "200-399,404").
 func CleanCodes(s string) string {
 	rs, err := ParseCodes(s)
 	if err != nil {
@@ -262,7 +252,6 @@ func codeOK(rs [][2]int, code int) bool {
 	return false
 }
 
-// ValidAddress: an IP address, or a name to look up.
 func ValidAddress(addr string) error {
 	if net.ParseIP(addr) != nil {
 		return nil
@@ -273,7 +262,6 @@ func ValidAddress(addr string) error {
 	return nil
 }
 
-// Check runs one service check against addr (an IP address or a name).
 func Check(ctx context.Context, addr string, s Service, timeout time.Duration) Outcome {
 	ip, err := Resolve(ctx, addr, timeout)
 	if err != nil {
@@ -295,8 +283,6 @@ func Check(ctx context.Context, addr string, s Service, timeout time.Duration) O
 	return o
 }
 
-// PingAddr pings addr (an IP address or a name); ip is the address pinged
-// ("" when a name could not be looked up).
 func PingAddr(ctx context.Context, addr string, timeout time.Duration, ping func(context.Context, net.IP, time.Duration) (time.Duration, error)) (ip string, rtt time.Duration, err error) {
 	a, err := Resolve(ctx, addr, timeout)
 	if err != nil {

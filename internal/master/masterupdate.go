@@ -25,8 +25,6 @@ import (
 	"coremon/internal/sign"
 )
 
-// masterOffer: the newest master in the version index for this platform,
-// when it is newer than the running one.
 type masterOffer struct {
 	Version string
 	Plat    string
@@ -34,8 +32,6 @@ type masterOffer struct {
 	Path    string // a test build: the file on this system (nothing to download)
 }
 
-// currentOffer: the newer master for this system, from the version index or
-// a test build, whichever is newer; nil when there is none.
 func (s *Server) currentOffer() *masterOffer {
 	s.idx.mu.Lock()
 	o := s.idx.offer
@@ -60,13 +56,10 @@ type masterUpd struct {
 	Steps   [3]updStep `json:"steps"`
 	Got     int64      `json:"got"`
 	Total   int64      `json:"total"`
-	// End: "" while download or verify runs; "installing" once handed to the
-	// root service; "failed" or "cancelled".
-	End    string `json:"end,omitempty"`
-	cancel context.CancelFunc
+	End     string     `json:"end,omitempty"`
+	cancel  context.CancelFunc
 }
 
-// installPause: the wait before the install is handed to the root service.
 var installPause = 1500 * time.Millisecond
 
 type masterUpdState struct {
@@ -90,7 +83,6 @@ func (u *masterUpdState) set(f func(j *masterUpd)) {
 	f(u.job)
 }
 
-// handleMasterUpdate: POST /api/ui/master/update starts the three steps.
 func (s *Server) handleMasterUpdate(w http.ResponseWriter, r *http.Request) {
 	s.repo.rescanTests()
 	offer := s.currentOffer()
@@ -100,7 +92,6 @@ func (s *Server) handleMasterUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mupd.mu.Lock()
 	if j := s.mupd.job; j != nil && (j.End == "" || j.End == "installing") {
-		// Running, or handed to the installer (the master restarts).
 		s.mupd.mu.Unlock()
 		http.Error(w, "an update of the master is already running", http.StatusConflict)
 		return
@@ -119,8 +110,6 @@ func (s *Server) handleMasterUpdateStatus(w http.ResponseWriter, r *http.Request
 	writeJSON(w, s.mupd.view())
 }
 
-// handleMasterUpdateCancel: POST /api/ui/master/update/cancel, during
-// download or verify only.
 func (s *Server) handleMasterUpdateCancel(w http.ResponseWriter, r *http.Request) {
 	s.mupd.mu.Lock()
 	j := s.mupd.job
@@ -157,7 +146,6 @@ func (s *Server) runMasterUpdate(ctx context.Context, o masterOffer, who, ip str
 		})
 	}
 
-	// 1. Download (a test build is already on this system: read it).
 	a := o.Asset
 	var body []byte
 	var err error
@@ -261,7 +249,6 @@ func (s *Server) runMasterUpdate(ctx context.Context, o masterOffer, who, ip str
 	}()
 }
 
-// download: GET with progress (bytes so far, total when known).
 func (s *Server) download(ctx context.Context, u string, max int64, progress func(n, total int64)) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {

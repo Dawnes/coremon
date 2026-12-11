@@ -21,7 +21,6 @@ const (
 
 func (sv *Service) isOSSupport() bool { return sv.Method == methodOSSupport }
 
-// osSupportSvc: the device's OS support service, or nil.
 func (c *Checks) osSupportSvc() *Service {
 	for _, sv := range c.Services {
 		if sv.isOSSupport() {
@@ -31,8 +30,6 @@ func (c *Checks) osSupportSvc() *Service {
 	return nil
 }
 
-// ensureOSSupport gives an approved agent device its OS support service
-// (and a checks block when it has none). Caller holds s.st.mu.
 func (s *Server) ensureOSSupport(a *Agent) *Service {
 	if a.Status == StatusPending {
 		return nil
@@ -50,9 +47,6 @@ func (s *Server) ensureOSSupport(a *Agent) *Service {
 	return sv
 }
 
-// osSupportCheck adds the service when missing and decides it now. Not in
-// maintenance, paused, or for an agent below the lowest allowed version (no
-// data is used from it). Caller holds s.st.mu.
 func (s *Server) osSupportCheck(a *Agent, now time.Time) {
 	sv := s.ensureOSSupport(a)
 	if sv == nil || sv.Paused || a.Maint != nil || s.belowMin(a) {
@@ -73,8 +67,6 @@ func (s *Server) osSupportCheck(a *Agent, now time.Time) {
 	s.storeService(sv, 0, text, err == nil, err, "", now)
 }
 
-// supportVerdict: what the support dates mean for the service: a text, why
-// it is down ("" when up), and whether anything is known at all.
 func supportVerdict(o *osSupport, days int, now time.Time) (text, fail string, known bool) {
 	if o == nil {
 		return "No support dates are known for this OS release", "", false
@@ -104,9 +96,6 @@ func supportVerdict(o *osSupport, days int, now time.Time) (text, fail string, k
 	return text, "", true
 }
 
-// osSupportLoop decides every agent device's OS support service once a
-// day: every 10 minutes it decides those not decided in the last 24 hours
-// (new, resumed, after maintenance, or a day old). "Check now" decides at once.
 func (s *Server) osSupportLoop(stop <-chan struct{}) {
 	t := time.NewTicker(osSupportTick)
 	defer t.Stop()
@@ -127,9 +116,6 @@ func (s *Server) osSupportLoop(stop <-chan struct{}) {
 	}
 }
 
-// decideOSSupportAll decides every OS support service now, not waiting for
-// its day: after new support dates arrived (a release that had none gets
-// its verdict at once).
 func (s *Server) decideOSSupportAll() {
 	now := time.Now()
 	s.st.mu.Lock()
@@ -139,7 +125,6 @@ func (s *Server) decideOSSupportAll() {
 	}
 }
 
-// applyOSSupport: only the name and the days before the end can change.
 func (req *serviceReq) applyOSSupport(sv *Service) error {
 	if (req.Preset != nil && *req.Preset != "") || (req.Method != nil && *req.Method != methodOSSupport) {
 		return errors.New("OS support cannot be changed into another check")

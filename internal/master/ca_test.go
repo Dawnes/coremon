@@ -29,8 +29,6 @@ func TestCertNamesClean(t *testing.T) {
 	}
 }
 
-// The website certificate is signed by the CA, which may sign any name, and
-// Go's own verification (like a browser) accepts it once the CA is trusted.
 func TestCoremonCA(t *testing.T) {
 	dir := t.TempDir()
 	if _, _, err := loadOrCreateCert(dir, []string{"coremon.example.org", "203.0.113.7"}); err != nil {
@@ -56,7 +54,6 @@ func TestCoremonCA(t *testing.T) {
 			t.Errorf("verify %s: %v", name, err)
 		}
 	}
-	// IP addresses only when given, never automatically.
 	if len(leaf.IPAddresses) != 1 || leaf.IPAddresses[0].String() != "203.0.113.7" {
 		t.Errorf("IP addresses %v", leaf.IPAddresses)
 	}
@@ -80,7 +77,6 @@ func TestCoremonCA(t *testing.T) {
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: "web.lan.example.org"}); err != nil {
 		t.Errorf("wildcard: %v", err)
 	}
-	// Any name, also a public one.
 	if err := createCert(crt, key, []string{"www.other.net", "8.8.8.8"}); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +88,6 @@ func TestCoremonCA(t *testing.T) {
 			t.Errorf("verify %s: %v", name, err)
 		}
 	}
-	// A restart keeps the same CA.
 	if _, _, err := loadOrCreateCert(dir, nil); err != nil || caFingerprint(loadCA(dir).cert) != caFingerprint(ca.cert) {
 		t.Fatal("CA changed on restart")
 	}
@@ -127,7 +122,6 @@ func TestCertNamesAPI(t *testing.T) {
 	if e := s.audit.list("", "", 1); e[0].Action != "identity.cert_names" || !strings.Contains(e[0].Detail, "none → coremon.lan, mon.other.net") {
 		t.Fatalf("audit %+v", e[0])
 	}
-	// A new CA, and the website certificate signed by it.
 	if code, body := c.do("POST", "/api/ui/identity/ca", `{}`); code != 200 || !strings.Contains(body, `"ca":{`) {
 		t.Fatalf("new CA: %d %s", code, body)
 	}
@@ -139,7 +133,6 @@ func TestCertNamesAPI(t *testing.T) {
 	if e := s.audit.list("", "", 2); e[1].Action != "identity.ca" {
 		t.Fatalf("audit %+v", e)
 	}
-	// Download, also for read-only users; changing is not.
 	code, body = c.do("GET", "/api/ui/identity/ca.crt", "")
 	if blk, _ := pem.Decode([]byte(body)); code != 200 || blk == nil || blk.Type != "CERTIFICATE" {
 		t.Fatalf("download %d", code)
@@ -156,7 +149,6 @@ func TestCertNamesAPI(t *testing.T) {
 	if code, _ := ro.do("POST", "/api/ui/identity/ca", `{}`); code != 403 {
 		t.Error("read-only user made a new CA")
 	}
-	// Not without signing in.
 	if code, _ := newUIClient(t, srv.URL).do("GET", "/api/ui/identity/ca.crt", ""); code == 200 {
 		t.Error("CA downloadable without signing in")
 	}

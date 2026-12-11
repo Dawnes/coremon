@@ -25,8 +25,6 @@ func run(name string, args ...string) (string, error) {
 	return string(out), err
 }
 
-// dnfAutomatic: automatic updates with dnf-automatic. The install timer
-// always installs; the plain timer only when apply_updates is on.
 func dnfAutomatic() string {
 	active := func(unit string) bool {
 		out, _ := run("systemctl", "is-active", unit)
@@ -65,9 +63,9 @@ func collectHealth() *proto.Health {
 		out, err := run("rc-status", "--crashed")
 		var ee *exec.ExitError
 		if err == nil || (errors.As(err, &ee) && ee.ExitCode() == 1 && strings.TrimSpace(out) == "") {
-			h.FailedCount, h.Failed = parseFailedUnits(out) // one name per line
+			h.FailedCount, h.Failed = parseFailedUnits(out)
 		}
-		return h // no automatic-updates tool, no upgrade history
+		return h
 	}
 	if out, err := run("systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"); err == nil {
 		h.FailedCount, h.Failed = parseFailedUnits(out)

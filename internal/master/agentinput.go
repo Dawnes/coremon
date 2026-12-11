@@ -62,7 +62,6 @@ func checkState(feature string, raw json.RawMessage) (json.RawMessage, error) {
 			return nil, fmt.Errorf("result has an invalid package name %q", cleanText(n, 64))
 		}
 	}
-	// Why a reboot is needed: package names, or "kernel 6.12.0-… (running …)".
 	for i, n := range s.RebootPkgs {
 		s.RebootPkgs[i] = cleanText(n, 128)
 	}
@@ -134,7 +133,6 @@ func checkApps(raw json.RawMessage) (json.RawMessage, error) {
 
 const maxAppPorts = 32
 
-// debVersionRe: a Debian or RPM version (RPM releases have _ and ^: el9_4).
 var debVersionRe = regexp.MustCompile(`^[0-9][A-Za-z0-9.+~:_^-]{0,126}$`)
 
 type rateLimiter struct {

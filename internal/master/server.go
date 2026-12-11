@@ -69,37 +69,36 @@ type Server struct {
 	signingKeyB64 string
 	wakes         map[string]chan struct{}
 	pings         map[string]chan proto.Result
-	// Remote console (console.go), all under st.mu.
-	cons        map[string]*consoleSession
-	conRuns     map[string]*consoleRun
-	conQueue    map[string][]proto.Command
-	polls       map[string]chan struct{}
-	pushStart   int64     // Passive Pushes (push.go): when the master started
-	pushGuard   pushGuard // addresses that called unknown Passive Push addresses
-	agentRate   rateLimiter
-	intake      intake
-	enrolls     enrollGuard
-	hashSem     chan struct{}
-	tfa         twoFAState
-	bk          backupState
-	exit        func(int) // os.Exit; tests replace it
-	idx         *indexSync
-	nonces      nonceCache
-	osi         osInfo
-	vul         vulnStore
-	loc         localState
-	up          upstreamState
-	ntf         notifyState
-	net         netScanState
-	pinger      pingFunc
-	svcCheck    svcCheckFunc
-	checksDirty bool              // check results changed; guarded by st.mu
-	firstCheck  map[string]bool   // agents checked because they had no results; guarded by st.mu
-	bootCheck   map[string]bool   // agents that rebooted since their last check: check again; guarded by st.mu
-	probeWant   map[string]string // check list version per probe agent; guarded by st.mu
-	probeRecv   []probeDelivery   // recent result deliveries (memory only); guarded by st.mu
-	checksMu    sync.Mutex        // one write of checks.dat at a time
-	histMu      sync.RWMutex      // the day files of the check history (historyfile.go)
+	cons          map[string]*consoleSession
+	conRuns       map[string]*consoleRun
+	conQueue      map[string][]proto.Command
+	polls         map[string]chan struct{}
+	pushStart     int64     // Passive Pushes (push.go): when the master started
+	pushGuard     pushGuard // addresses that called unknown Passive Push addresses
+	agentRate     rateLimiter
+	intake        intake
+	enrolls       enrollGuard
+	hashSem       chan struct{}
+	tfa           twoFAState
+	bk            backupState
+	exit          func(int) // os.Exit; tests replace it
+	idx           *indexSync
+	nonces        nonceCache
+	osi           osInfo
+	vul           vulnStore
+	loc           localState
+	up            upstreamState
+	ntf           notifyState
+	net           netScanState
+	pinger        pingFunc
+	svcCheck      svcCheckFunc
+	checksDirty   bool              // check results changed; guarded by st.mu
+	firstCheck    map[string]bool   // agents checked because they had no results; guarded by st.mu
+	bootCheck     map[string]bool   // agents that rebooted since their last check: check again; guarded by st.mu
+	probeWant     map[string]string // check list version per probe agent; guarded by st.mu
+	probeRecv     []probeDelivery   // recent result deliveries (memory only); guarded by st.mu
+	checksMu      sync.Mutex        // one write of checks.dat at a time
+	histMu        sync.RWMutex      // the day files of the check history (historyfile.go)
 
 	handler http.Handler
 
@@ -286,7 +285,6 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// AccountInfo describes an account for coremon-reset, read-only.
 type AccountInfo struct {
 	Exists     bool     `json:"exists"`
 	Name       string   `json:"name"`
@@ -373,7 +371,6 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /dl/core/{version}/{plat}", s.handlePublicCore)
 	mux.HandleFunc("GET /install.sh", s.handleInstallScript)
 	mux.HandleFunc("GET /dl/agent/{plat}", s.handlePublicAgent)
-	// Passive Pushes (push.go): no sign-in, the secret in the address.
 	for _, m := range []string{"GET", "POST"} {
 		mux.HandleFunc(m+" /api/push/{secret}", s.handlePush(false))
 		mux.HandleFunc(m+" /api/push/{secret}/fail", s.handlePush(true))
@@ -399,7 +396,6 @@ func (s *Server) routes() http.Handler {
 	change("POST /api/ui/agents/{id}/guests/{gid}/monitor", s.handleGuestMonitor)
 	change("POST /api/ui/agents/{id}/units/ignore", s.handleUnitIgnore)
 	change("POST /api/ui/agents/{id}/units/log", s.handleUnitLog)
-	// Remote console: read-only users too, when the settings allow it (console.go checks).
 	view("POST /api/ui/agents/{id}/console/open", s.handleConsoleOpen)
 	view("POST /api/ui/agents/{id}/console/run", s.handleConsoleRun)
 	view("GET /api/ui/agents/{id}/console/run/{run}", s.handleConsoleOut)
@@ -502,7 +498,6 @@ func (s *Server) routes() http.Handler {
 		}
 
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-		// The application code: signed-in users only, under a name that changes with every version.
 		if name == appScript {
 			http.NotFound(w, r)
 			return
@@ -519,7 +514,6 @@ func (s *Server) routes() http.Handler {
 			w.Write(b)
 			return
 		}
-		// Files only: no directory listings.
 		if st, err := fs.Stat(sub, name); err != nil || !st.Mode().IsRegular() || strings.HasSuffix(r.URL.Path, "/") {
 			http.NotFound(w, r)
 			return

@@ -39,7 +39,6 @@ type settingsBlock struct {
 	RemoteRO           bool   `json:"remote_readonly"`
 }
 
-// devicesHome: the sub-page the Devices menu opens on.
 func devicesHome(v string) string {
 	if v == "list" {
 		return "list"
@@ -89,7 +88,7 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(nets) == 0 {
-			req.TFAMode = tfaAlways // no networks: always ask
+			req.TFAMode = tfaAlways
 		}
 	case "lookups":
 		if !validOSInfoDays(req.OSInfoDays) {
@@ -171,7 +170,7 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 		set.RemoteCmds, set.RemoteRO = req.RemoteCmds, req.RemoteRO
 		detail = fmt.Sprintf("remote commands %s, read-only users %s", onOff(set.RemoteCmds), onOff(set.RemoteRO))
 		if !set.RemoteCmds {
-			s.cons = nil // open consoles end
+			s.cons = nil
 		}
 	}
 	now := *set

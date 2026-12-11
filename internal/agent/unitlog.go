@@ -12,8 +12,6 @@ import (
 	"unicode"
 )
 
-// unitKey: a unit name as the master shows it: the master drops shell and
-// markup characters, such as the backslash of systemd's \x2d escapes.
 func unitKey(s string) string {
 	return strings.Map(func(r rune) rune {
 		if strings.ContainsRune("<>\"'`$\\;|&", r) || unicode.IsControl(r) {
@@ -25,7 +23,6 @@ func unitKey(s string) string {
 
 var unitNameRe = regexp.MustCompile(`^[A-Za-z0-9:_.@\\-]{1,256}$`)
 
-// failedUnit: the unit of the failed list that the master means, or "".
 func failedUnit(want string, failed []string) string {
 	for _, n := range failed {
 		if want != "" && unitKey(n) == want && unitNameRe.MatchString(n) && !strings.HasPrefix(n, "-") {
@@ -41,7 +38,6 @@ func notFailed(want string) error {
 
 const maxUnitLogPart = 32 << 10
 
-// clipHead keeps the start of s, clipTail the end (whole lines).
 func clipHead(s string) string {
 	if len(s) <= maxUnitLogPart {
 		return s
@@ -64,7 +60,6 @@ func clipTail(s string) string {
 	return "[…]\n" + s
 }
 
-// lastLinesWith: the last n lines of text that mention name.
 func lastLinesWith(text, name string, n int) string {
 	var out []string
 	for _, l := range strings.Split(text, "\n") {

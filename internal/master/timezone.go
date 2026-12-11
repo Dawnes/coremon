@@ -14,7 +14,6 @@ const defaultTimeZone = "Europe/Amsterdam"
 
 var zoneCache sync.Map // name → *time.Location
 
-// zoneOf: the location of an IANA name; UTC when it is unknown.
 func zoneOf(name string) *time.Location {
 	if l, ok := zoneCache.Load(name); ok {
 		return l.(*time.Location)
@@ -27,10 +26,8 @@ func zoneOf(name string) *time.Location {
 	return l
 }
 
-// zone: the installation's time zone. Caller holds s.st.mu.
 func (s *Server) zone() *time.Location { return zoneOf(s.st.st.Settings.TimeZone) }
 
-// zoneNow: the installation's time zone, taking the lock itself.
 func (s *Server) zoneNow() *time.Location {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()

@@ -19,7 +19,6 @@ import (
 
 type zypperBackend struct{ rolling bool }
 
-// ZYPP_LOCK_TIMEOUT: wait for another zypper instead of failing at once.
 var zypperEnv = []string{"LANG=C", "LC_ALL=C", "ZYPP_LOCK_TIMEOUT=300"}
 
 func (zypperBackend) Refresh(c *feature.Ctx) error {
@@ -57,7 +56,7 @@ func (z zypperBackend) List(c *feature.Ctx) (*Snapshot, error) {
 	s := parseZypper(inst, up, info)
 	s.Backend = "zypper"
 	s.SecurityFromCVE = z.rolling
-	s.NoSources = strings.Contains(repos, "<stream") && zypperRepos(repos) == 0 // only when zypper answered
+	s.NoSources = strings.Contains(repos, "<stream") && zypperRepos(repos) == 0
 	s.RefreshedAt = newestMtime("/var/cache/zypp/solv/*/solv")
 	s.RebootRequired, s.RebootPkgs = rebootRequired()
 	// zypper's own verdict: exit code 102 when a reboot is needed; libzypp
@@ -93,7 +92,6 @@ type zypperPkg struct {
 	install                        bool // newly installed (a dependency)
 }
 
-// xmlTag: one tag of zypper's XML output.
 type xmlTag struct {
 	name  string
 	attr  map[string]string
@@ -103,8 +101,6 @@ type xmlTag struct {
 
 var xmlEntities = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&apos;", "'", "&amp;", "&")
 
-// xmlTags: the tags of a simple XML document (zypper's --xmlout), in order;
-// text, comments and declarations are skipped.
 func xmlTags(s string) []xmlTag {
 	var out []xmlTag
 	for {
@@ -162,9 +158,6 @@ func xmlTags(s string) []xmlTag {
 	}
 }
 
-// zypperPkgs reads zypper's XML: list-updates (<update kind="package">) or
-// a dry run's install summary (<solvable type="package"> under to-upgrade,
-// to-install, …).
 func zypperPkgs(out string) []zypperPkg {
 	var list []zypperPkg
 	var stack []string
@@ -211,8 +204,6 @@ func zypperPkgs(out string) []zypperPkg {
 	return list
 }
 
-// neededPatches: the security patches "zypper --xmlout list-patches" lists
-// as needed (its XML lists all categories, despite --category).
 func neededPatches(out string) []string {
 	var names []string
 	seen := map[string]bool{}
@@ -229,10 +220,6 @@ func neededPatches(out string) []string {
 	return names
 }
 
-// patchFixes reads "zypper info -t patch": a patch's Conflicts lines
-// ("libsystemd0.x86_64 < 257.13-160000.2.1", or without the arch) name the
-// package versions it replaces. Key name.arch, or name for any arch; value
-// the highest fixed version.
 func patchFixes(info string) map[string]string {
 	fix := map[string]string{}
 	in := false
@@ -268,7 +255,6 @@ func parseZypper(inst, up, info string) *Snapshot {
 		}
 	}
 	fixes := patchFixes(info)
-	// fixed: a waiting security patch replaces this installed version.
 	fixed := func(name, arch, current string) bool {
 		for _, k := range []string{name + "." + arch, name} {
 			if v, ok := fixes[k]; ok && current != "" && RPMVerCmp(current, v) < 0 {
@@ -303,8 +289,6 @@ func parseZypper(inst, up, info string) *Snapshot {
 	return s
 }
 
-// srpmName: "openssl-3-3.5.0-160000.4.1.src.rpm" → "openssl-3" (the
-// name without version and release); "" for "(none)".
 func srpmName(s string) string {
 	s = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(s), ".src.rpm"), ".nosrc.rpm")
 	for range 2 {
@@ -317,7 +301,6 @@ func srpmName(s string) string {
 	return s
 }
 
-// zypperRepos: the number of enabled repositories in "zypper --xmlout repos".
 func zypperRepos(out string) int {
 	n := 0
 	for _, t := range xmlTags(out) {
@@ -328,7 +311,6 @@ func zypperRepos(out string) int {
 	return n
 }
 
-// exitCode: the exit status of a finished command, -1 when it did not run.
 func exitCode(err error) int {
 	if err == nil {
 		return 0

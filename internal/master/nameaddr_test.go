@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// An agentless device known by a name: accepted in lower case, never an
-// address conflict, sent to a probe as it is; the address its checks went
-// to is shown, with the known device that has it.
 func TestNameAddress(t *testing.T) {
 	for in, want := range map[string]string{"NAS.Example.LAN.": "nas.example.lan", "nas": "nas", " 10.0.0.9 ": "10.0.0.9"} {
 		if got, err := parseLocalAddr(in); err != nil || got != want {
@@ -56,7 +53,6 @@ func TestNameAddress(t *testing.T) {
 	if l := s.probeList("a_probe"); len(l.Checks) != 1 || l.Checks[0].Address != "shop.example.org" {
 		t.Errorf("probe list: %+v", l.Checks)
 	}
-	// An IP address device never keeps a resolved address.
 	ip := &Checks{Address: "10.0.0.9"}
 	ip.noteIP("10.0.0.10")
 	if ip.Resolved != "" {

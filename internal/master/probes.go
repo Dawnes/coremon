@@ -38,7 +38,6 @@ type probeRequest struct {
 	at       int64    // sort key of the done rows: answered or received at
 }
 
-// probeDelivery: one batch of results a probe agent sent (memory only).
 type probeDelivery struct {
 	AgentID, Agent string
 	At             int64
@@ -46,7 +45,6 @@ type probeDelivery struct {
 	Items          []string
 }
 
-// add counts one check result; a nil delivery (setting off) ignores it.
 func (dl *probeDelivery) add(title string, ok bool, what string) {
 	if dl == nil {
 		return
@@ -61,7 +59,6 @@ func (dl *probeDelivery) add(title string, ok bool, what string) {
 	}
 }
 
-// outcome: short text of one result.
 func outcome(reached bool, good string, rtt time.Duration, err error) string {
 	if !reached {
 		if err != nil {
@@ -83,7 +80,6 @@ func onOff(b bool) string {
 	return "off"
 }
 
-// addDelivery stores a delivery with results and drops expired ones. Caller holds s.st.mu.
 func (s *Server) addDelivery(dl *probeDelivery, now int64) {
 	keep := s.probeRecv[:0]
 	for _, d := range s.probeRecv {
@@ -100,7 +96,6 @@ func (s *Server) addDelivery(dl *probeDelivery, now int64) {
 	s.probeRecv = keep
 }
 
-// onMaster: the agent runs on the master's own system.
 func onMaster(a *Agent, local map[string]bool) bool {
 	for _, ip := range a.Facts.IPs {
 		if p := net.ParseIP(strings.TrimSpace(ip)); p != nil && local[p.String()] {
@@ -110,7 +105,6 @@ func onMaster(a *Agent, local map[string]bool) bool {
 	return false
 }
 
-// gaveUp: the job ended without an answer from its agent.
 func gaveUp(j *Job) bool {
 	switch j.Status {
 	case JobTimeout:
@@ -121,7 +115,6 @@ func gaveUp(j *Job) bool {
 	return false
 }
 
-// probeRequests lists the open and recently abandoned requests. Caller holds s.st.mu.
 func (s *Server) probeRequests(now int64, local map[string]bool) []probeRequest {
 	out := []probeRequest{}
 	hb := int64(s.heartbeat())
@@ -189,18 +182,16 @@ func (s *Server) probeRequests(now int64, local map[string]bool) []probeRequest 
 	sort.SliceStable(out, func(i, j int) bool {
 		ri, rj := rank(out[i]), rank(out[j])
 		if ri != rj {
-			return ri < rj // open requests first, then the answered ones, then those that gave up
+			return ri < rj
 		}
 		if ri == 1 {
-			return out[i].at > out[j].at // latest answer first
+			return out[i].at > out[j].at
 		}
-		return out[i].Since < out[j].Since // oldest first
+		return out[i].Since < out[j].Since
 	})
 	return out
 }
 
-// answered: the agent sent a result, good or bad (not a failure the master
-// decided itself, such as a lost or discarded command).
 func answered(j *Job) bool {
 	switch j.Status {
 	case JobSuccess:
@@ -212,9 +203,6 @@ func answered(j *Job) bool {
 	return false
 }
 
-// overdueChecks: checks of remote probes that should have reported by now
-// (interval + timeout + one heartbeat after the last result), for probes
-// that are online and run the current list. Caller holds s.st.mu.
 func (s *Server) overdueChecks(now int64, local map[string]bool) []probeRequest {
 	var out []probeRequest
 	hb := int64(s.heartbeat())
@@ -227,7 +215,7 @@ func (s *Server) overdueChecks(now int64, local map[string]bool) []probeRequest 
 		}
 		add := func(title string, last int64, every, timeout int) {
 			if a.ProbeAt > last {
-				last = a.ProbeAt // the list was (re)confirmed later
+				last = a.ProbeAt
 			}
 			due := last + int64(every)
 			if now <= due+int64(timeout)+hb {

@@ -6,7 +6,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// The agent itself refuses any version that is not higher than its own.
 func TestUpgradeOnly(t *testing.T) {
 	for _, c := range []struct {
 		cur, offered string

@@ -13,11 +13,8 @@ import (
 	"time"
 )
 
-// ConsoleExec is the sandbox step of the console on Linux only.
 func ConsoleExec(args []string) { os.Exit(126) }
 
-// consoleStart on a development build (Windows, macOS): the line runs with
-// the system's own shell, without a sandbox; for trying the console out.
 func consoleStart(ctx context.Context, id, cwd string, args []string, shell bool, out io.Writer) (int, error) {
 	line := strings.Join(args, " ")
 	argv := []string{"/bin/sh", "-c", line}

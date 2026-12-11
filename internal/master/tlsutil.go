@@ -58,8 +58,6 @@ func certCN(host string) string {
 	return "coremon " + host
 }
 
-// createCert: a website certificate for the automatic names plus extra,
-// signed by the Coremon CA of the same directory.
 func createCert(certPath, keyPath string, extra []string) error {
 	ca, err := ensureCA(filepath.Dir(certPath))
 	if err != nil {

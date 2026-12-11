@@ -14,7 +14,6 @@ import (
 	"time"
 )
 
-// LocalName: the device's mDNS name, else its NetBIOS name, else "".
 func LocalName(ctx context.Context, ip string, timeout time.Duration) string {
 	if n := mdnsName(ctx, ip, timeout); n != "" {
 		return n
@@ -22,8 +21,6 @@ func LocalName(ctx context.Context, ip string, timeout time.Duration) string {
 	return netbiosName(ctx, ip, timeout)
 }
 
-// mdnsName asks the device on port 5353 for the name of its own address
-// (a reverse lookup); responders answer such a direct query to the sender.
 func mdnsName(ctx context.Context, ip string, timeout time.Duration) string {
 	x := net.ParseIP(ip).To4()
 	if x == nil {
@@ -43,8 +40,6 @@ func mdnsName(ctx context.Context, ip string, timeout time.Duration) string {
 	return ""
 }
 
-// netbiosName sends a NetBIOS node status request to port 137 and returns
-// the first unique name the device has (its computer name).
 func netbiosName(ctx context.Context, ip string, timeout time.Duration) string {
 	id := uint16(rand.UintN(65536))
 	q := make([]byte, 12, 50)
@@ -83,7 +78,6 @@ func netbiosName(ctx context.Context, ip string, timeout time.Duration) string {
 	}
 }
 
-// parseNBStat reads the name table of a node status answer.
 func parseNBStat(m []byte) string {
 	if len(m) < 12 || binary.BigEndian.Uint16(m[6:]) == 0 {
 		return ""

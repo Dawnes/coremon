@@ -22,30 +22,23 @@ type Package struct {
 	Current   string `json:"current,omitempty"`
 	Available string `json:"available"`
 	Origin    string `json:"origin,omitempty"`
-	// Source: the source package (apk, Tumbleweed): an update of another
-	// package of the same source fixes the same CVEs.
-	Source   string `json:"source,omitempty"`
-	Security bool   `json:"security"`
-	New      bool   `json:"new"`
+	Source    string `json:"source,omitempty"`
+	Security  bool   `json:"security"`
+	New       bool   `json:"new"`
 }
 
 type Snapshot struct {
-	Backend        string    `json:"backend"`
-	CheckedAt      int64     `json:"checked_at"`
-	RefreshedAt    int64     `json:"refreshed_at"`
-	Packages       []Package `json:"packages"`
-	Removals       []string  `json:"removals"`
-	RebootRequired bool      `json:"reboot_required"`
-	RebootPkgs     []string  `json:"reboot_pkgs"`
-	Total          int       `json:"total"`
-	Security       int       `json:"security"`
-	// SecurityFromCVE: the package manager does not mark security updates
-	// (apk, zypper on Tumbleweed): the master counts an update as security
-	// when it fixes a CVE it knows for the device.
-	SecurityFromCVE bool `json:"security_from_cve,omitempty"`
-	// NoSources: no enabled package sources (e.g. SLES not registered):
-	// "up to date" would mean nothing.
-	NoSources bool `json:"no_sources,omitempty"`
+	Backend         string    `json:"backend"`
+	CheckedAt       int64     `json:"checked_at"`
+	RefreshedAt     int64     `json:"refreshed_at"`
+	Packages        []Package `json:"packages"`
+	Removals        []string  `json:"removals"`
+	RebootRequired  bool      `json:"reboot_required"`
+	RebootPkgs      []string  `json:"reboot_pkgs"`
+	Total           int       `json:"total"`
+	Security        int       `json:"security"`
+	SecurityFromCVE bool      `json:"security_from_cve,omitempty"`
+	NoSources       bool      `json:"no_sources,omitempty"`
 }
 
 type Backend interface {
@@ -89,8 +82,6 @@ func osReleaseID() string {
 	return ""
 }
 
-// PackageNameRe: a Debian or RPM package name (RPM names may have capitals
-// and underscores, like NetworkManager or perl_Foo).
 var PackageNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+._\-]{0,127}(:[a-z0-9]{1,16})?$`)
 
 type Updates struct{}

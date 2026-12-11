@@ -69,7 +69,6 @@ func rsRemainder(data, div []byte) []byte {
 	return r
 }
 
-// qrCodewords builds the data and error correction codewords, interleaved.
 func qrCodewords(data []byte, ver int) []byte {
 	v := qrVersions[ver]
 	var bits []bool
@@ -338,7 +337,6 @@ func (m *qrMatrix) penalty() int {
 	return p
 }
 
-// qrEncode returns the QR code of text as rows of '1' (dark) and '0'.
 func qrEncode(text string) ([]string, error) {
 	data := []byte(text)
 	ver := 0

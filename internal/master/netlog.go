@@ -10,16 +10,12 @@ import (
 
 const netLogMax = 15
 
-// netEvent: one change. Kind: found, lost, back, gone (forgotten after the
-// keep time), moved (forgotten: its MAC answers at To) or first (the first
-// scan of the subnet, Count addresses found).
 type netEvent struct {
-	At   int64  `json:"at"`
-	Kind string `json:"kind"`
-	IP   string `json:"ip,omitempty"`
-	Name string `json:"name,omitempty"`
-	MAC  string `json:"mac,omitempty"` // to show the device's current name later
-	// Vendor: filled in for the website only, when there is no name.
+	At     int64  `json:"at"`
+	Kind   string `json:"kind"`
+	IP     string `json:"ip,omitempty"`
+	Name   string `json:"name,omitempty"`
+	MAC    string `json:"mac,omitempty"` // to show the device's current name later
 	Vendor string `json:"vendor,omitempty"`
 	To     string `json:"to,omitempty"`
 	Count  int    `json:"count,omitempty"`
@@ -33,7 +29,6 @@ type netSub struct {
 	on   bool
 }
 
-// netEvents collects the changes of one scan round.
 type netEvents struct {
 	now  int64
 	subs []netSub
@@ -66,9 +61,6 @@ func (e *netEvents) add(kind string, h *netHost, name, to string) {
 	}
 }
 
-// commit adds the round's changes to the logs. A scanned subnet without a log
-// yet gets one line for its first scan instead of a line per address.
-// Caller holds s.net.mu.
 func (e *netEvents) commit(f *netScanFile, answered map[string]bool) {
 	if f.Log == nil {
 		f.Log = map[string][]netEvent{}
@@ -102,7 +94,6 @@ func (e *netEvents) commit(f *netScanFile, answered map[string]bool) {
 	}
 }
 
-// netLabel: the best name of a host for the log ("" when it has none).
 func netLabel(h *netHost, own map[string]bool, m netMatch, macs map[string]*netMAC) string {
 	switch {
 	case own[h.IP]:

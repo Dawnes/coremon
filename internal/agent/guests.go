@@ -38,8 +38,7 @@ type guestWatch struct {
 	sentAt  time.Time
 	pending bool
 	ips     map[int]cachedIPs
-	// read: the guest list of this node; nil when this is no Proxmox VE host.
-	read func(ctx context.Context, w *guestWatch, force bool) *proto.GuestReport
+	read    func(ctx context.Context, w *guestWatch, force bool) *proto.GuestReport
 }
 
 type cachedIPs struct {
@@ -63,7 +62,6 @@ func (w *guestWatch) loop(ctx context.Context) {
 	}
 }
 
-// collect reads the list and marks it for sending when it changed.
 func (w *guestWatch) collect(ctx context.Context, force bool, now time.Time) *proto.GuestReport {
 	r := w.read(ctx, w, force)
 	if r == nil {
@@ -81,8 +79,6 @@ func (w *guestWatch) collect(ctx context.Context, force bool, now time.Time) *pr
 	return r
 }
 
-// restarted: a running guest whose uptime went back (it restarted between
-// two readings), which the signature does not show.
 func restarted(old, cur *proto.GuestReport, gap time.Duration) bool {
 	was := map[int]int64{}
 	for _, g := range old.Guests {
@@ -98,8 +94,6 @@ func restarted(old, cur *proto.GuestReport, gap time.Duration) bool {
 	return false
 }
 
-// guestSig: what makes a change worth sending at once (not uptime or memory
-// in use, which change all the time).
 func guestSig(r *proto.GuestReport) string {
 	var b strings.Builder
 	b.WriteString(r.Error)
@@ -109,7 +103,6 @@ func guestSig(r *proto.GuestReport) string {
 	return b.String()
 }
 
-// take: the list for a poll when it is due; sent marks it delivered.
 func (w *guestWatch) take(now time.Time) *proto.GuestReport {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -128,7 +121,6 @@ func (w *guestWatch) sent(r *proto.GuestReport, now time.Time) {
 	w.sentSig, w.sentAt, w.pending = guestSig(r), now, false
 }
 
-// aged: a copy with the uptimes as they are now.
 func aged(r *proto.GuestReport, since time.Duration) *proto.GuestReport {
 	c := *r
 	c.Guests = append([]proto.Guest(nil), r.Guests...)
@@ -142,7 +134,6 @@ func aged(r *proto.GuestReport, since time.Duration) *proto.GuestReport {
 
 // ---- reading Proxmox VE ----
 
-// pveResource: one entry of `pvesh get /cluster/resources --type vm`.
 type pveResource struct {
 	VMID     int     `json:"vmid"`
 	Name     string  `json:"name"`
@@ -199,8 +190,6 @@ func readGuests(ctx context.Context, w *guestWatch, force bool) *proto.GuestRepo
 	return r
 }
 
-// pausedVM: cluster/resources says "running" for a paused VM too; qm status
-// tells them apart. Only asked for running VMs.
 func pausedVM(ctx context.Context, id int) bool {
 	out, err := pveRun(ctx, ipTimeout, "qm", "status", fmt.Sprint(id), "--verbose")
 	return err == nil && strings.Contains(string(out), "qmpstatus: paused")
@@ -212,9 +201,6 @@ var (
 	agentRe  = regexp.MustCompile(`^agent:\s*(1|enabled=1)\b`)
 )
 
-// parseGuestConf: the MAC addresses of a guest and, for a container, its
-// static addresses; for a VM whether the QEMU guest agent is enabled.
-// Snapshot sections ([name]) are skipped.
 func parseGuestConf(conf, typ string) (macs, ips []string, agentOn bool) {
 	for _, line := range strings.Split(conf, "\n") {
 		line = strings.TrimSpace(line)
@@ -246,8 +232,6 @@ func parseGuestConf(conf, typ string) (macs, ips []string, agentOn bool) {
 	return
 }
 
-// liveIPs: the addresses of a running guest as Proxmox sees them now (a
-// container's interfaces, or the QEMU guest agent of a VM), kept 15 minutes.
 func (w *guestWatch) liveIPs(ctx context.Context, node string, g proto.Guest, force bool, now time.Time) []string {
 	w.mu.Lock()
 	c, ok := w.ips[g.ID]
@@ -281,10 +265,6 @@ func usableIP(s string) string {
 	return ip.String()
 }
 
-// ownCard: whether an interface seen inside a guest is one of its own
-// network cards from the Proxmox config. Interfaces made inside the guest
-// (Docker and other bridges) have other MAC addresses and are left out.
-// Without known MACs every interface counts.
 func ownCard(hw string, macs []string) bool {
 	if len(macs) == 0 {
 		return true
@@ -298,8 +278,6 @@ func ownCard(hw string, macs []string) bool {
 	return false
 }
 
-// lxcIPs: from `pvesh get /nodes/N/lxc/ID/interfaces`, only on the
-// container's own network cards (macs).
 func lxcIPs(out []byte, macs []string) []string {
 	var ifs []struct {
 		Name   string `json:"name"`
@@ -325,8 +303,6 @@ func lxcIPs(out []byte, macs []string) []string {
 	return ips
 }
 
-// agentIPs: from `qm guest cmd ID network-get-interfaces`, only on the
-// VM's own network cards (macs).
 func agentIPs(out []byte, macs []string) []string {
 	var ifs []struct {
 		Name   string `json:"name"`
@@ -378,8 +354,6 @@ func clipText(s string, n int) string {
 	return s
 }
 
-// fakeGuests: a made-up node for development (COREMON_FAKE with
-// COREMON_FAKE_PVE set); nil otherwise.
 func fakeGuests() *proto.GuestReport {
 	if os.Getenv("COREMON_FAKE") != "1" || os.Getenv("COREMON_FAKE_PVE") == "" {
 		return nil

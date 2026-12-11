@@ -31,8 +31,7 @@ type NetScanSettings struct {
 	IntervalMin int         `json:"interval_min"`
 	KeepMin     int         `json:"keep_min"` // see netKeepOK
 	Subnets     []NetSubnet `json:"subnets"`
-	// ForgetDays: a MAC address not seen this long leaves Network → MAC Addresses.
-	ForgetDays int `json:"forget_days"`
+	ForgetDays  int         `json:"forget_days"`
 }
 
 const (
@@ -40,8 +39,6 @@ const (
 	maxNetForget     = 31
 )
 
-// netMAC: one MAC address seen by the scan (Network → MAC Addresses): where
-// it was last, and whether an admin marked it as known.
 type netMAC struct {
 	MAC     string `json:"mac"`
 	IP      string `json:"ip"`
@@ -53,23 +50,18 @@ type netMAC struct {
 	KnownAt int64  `json:"known_at,omitempty"`
 }
 
-// privateMAC: a locally administered address, as phones and computers use
-// for privacy instead of their card's own address.
 func privateMAC(mac string) bool {
 	m, err := net.ParseMAC(mac)
 	return err == nil && len(m) > 0 && m[0]&0x02 != 0
 }
 
 type NetSubnet struct {
-	CIDR string `json:"cidr"`
-	On   bool   `json:"on"`
-	// The DHCP range inside the subnet (both empty: none).
+	CIDR     string `json:"cidr"`
+	On       bool   `json:"on"`
 	DHCPFrom string `json:"dhcp_from,omitempty"`
 	DHCPTo   string `json:"dhcp_to,omitempty"`
 }
 
-// parseDHCPRange checks a DHCP range of subnet n: both addresses inside it
-// (not its network or broadcast address), from not after to. Empty: none.
 func parseDHCPRange(n *net.IPNet, from, to string) (string, string, error) {
 	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
 	if from == "" && to == "" {
@@ -96,7 +88,6 @@ func parseDHCPRange(n *net.IPNet, from, to string) (string, string, error) {
 	return u32ToIP(v[0]).String(), u32ToIP(v[1]).String(), nil
 }
 
-// inDHCP: ip lies in the DHCP range of one of the subnets.
 func inDHCP(subs []NetSubnet, ip string) bool {
 	x := net.ParseIP(ip).To4()
 	if x == nil {
@@ -128,12 +119,8 @@ const (
 	maxNetNote         = 48
 )
 
-// netMinKeep: the keep time (minutes) never goes below the scan interval,
-// rounded up to a half hour.
 func netMinKeep(intervalMin int) int { return max(30, (intervalMin+29)/30*30) }
 
-// netKeepOK: a keep time the slider offers: half hours up to a day, whole
-// hours above it, from netMinKeep to maxNetKeep.
 func netKeepOK(keep, intervalMin int) bool {
 	step := 30
 	if keep > 24*60 {
@@ -168,8 +155,6 @@ var privateNets = func() []*net.IPNet {
 	return out
 }()
 
-// parseNetSubnet: an IPv4 subnet of /20 to /30 inside RFC 1918, in its
-// network form ("192.168.1.0/24").
 func parseNetSubnet(s string) (*net.IPNet, error) {
 	s = strings.TrimSpace(s)
 	ip, n, err := net.ParseCIDR(s)
@@ -191,7 +176,6 @@ func parseNetSubnet(s string) (*net.IPNet, error) {
 
 func netOverlap(a, b *net.IPNet) bool { return a.Contains(b.IP) || b.Contains(a.IP) }
 
-// netHostIPs: the addresses of a subnet without its network and broadcast address.
 func netHostIPs(n *net.IPNet) []net.IP {
 	base := ipToU32(n.IP.To4())
 	ones, _ := n.Mask.Size()
@@ -212,13 +196,9 @@ func u32ToIP(v uint32) net.IP { return net.IPv4(byte(v>>24), byte(v>>16), byte(v
 // ---- the hosts ----
 
 type netHost struct {
-	IP  string `json:"ip"`
-	MAC string `json:"mac,omitempty"`
-	DNS string `json:"dns,omitempty"`
-	// Local: the name the device announces itself (mDNS or NetBIOS), asked
-	// only when it has no other name: once when it answers, else again once
-	// a day (LocalAt: last asked); LocalTried: the MAC it was asked for ("-"
-	// without one), so a new device at this address is asked at once.
+	IP         string `json:"ip"`
+	MAC        string `json:"mac,omitempty"`
+	DNS        string `json:"dns,omitempty"`
 	Local      string `json:"local,omitempty"`
 	LocalTried string `json:"local_tried,omitempty"`
 	LocalAt    int64  `json:"local_at,omitempty"`
@@ -253,7 +233,6 @@ type netScanState struct {
 	ouiMu    sync.Mutex // one vendor-list download at a time
 }
 
-// neighbours reads the master's ARP table: IP → MAC (replaced in tests).
 var neighbours = readARP
 
 func readARP() map[string]string {
@@ -274,10 +253,8 @@ func readARP() map[string]string {
 	return out
 }
 
-// localName: the name the device at ip announces (mDNS, NetBIOS); replaced in tests.
 var localName = func(ctx context.Context, ip string) string { return probe.LocalName(ctx, ip, time.Second) }
 
-// reverseName: the first reverse-DNS name of ip, without the final dot (replaced in tests).
 var reverseName = func(ctx context.Context, ip string) string {
 	names, err := net.DefaultResolver.LookupAddr(ctx, ip)
 	if err != nil || len(names) == 0 {
@@ -364,9 +341,6 @@ func (s *Server) netScanLoop(stop <-chan struct{}) {
 	}
 }
 
-// netScanRound pings every address of the enabled subnets, then records
-// who answered, their MAC address and reverse-DNS name, and forgets hosts
-// that stayed away longer than the keep time.
 func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 	s.net.mu.Lock()
 	if s.net.scanning {
@@ -467,11 +441,10 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 	match := s.netMatches()
 	s.st.mu.Unlock()
 
-	// Addresses with no name at all ask the device itself, once per MAC.
 	locals := map[string]string{}
 	var ask []string
 	s.net.mu.Lock()
-	named := map[string]bool{} // MACs that have a name at some address (it moves along)
+	named := map[string]bool{}
 	for _, h := range s.net.f.Hosts {
 		if h.MAC != "" && (h.Note != "" || h.DNS != "" || h.Local != "") {
 			named[h.MAC] = true
@@ -548,8 +521,6 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 			}
 		}
 	}
-	// A MAC that answers at a new address: its old address is forgotten at
-	// once if that one did not answer, and its name moves along.
 	movedTo := map[string]bool{}
 	for ip := range answered {
 		h := s.net.f.Hosts[ip]
@@ -604,7 +575,6 @@ type netMatch struct {
 	label map[string]string // device ID → name shown in the network pages
 }
 
-// name: how a matched device is named on the network pages.
 func (m netMatch) name(r devRef) string {
 	if l := m.label[r.ID]; l != "" {
 		return l
@@ -612,8 +582,6 @@ func (m netMatch) name(r devRef) string {
 	return r.Name
 }
 
-// agentNetName: an agent device's Coremon name with the host name it
-// reports, "web-01 (srv-web01)"; once when they are the same.
 func agentNetName(a *Agent) string {
 	h := strings.TrimSpace(a.Facts.Hostname)
 	if h == "" || strings.EqualFold(h, a.Name) {
@@ -622,7 +590,6 @@ func agentNetName(a *Agent) string {
 	return a.Name + " (" + h + ")"
 }
 
-// netMatches: the devices by address and MAC. Caller holds s.st.mu.
 func (s *Server) netMatches() netMatch {
 	m := netMatch{byIP: map[string]devRef{}, byMAC: map[string]devRef{}, label: map[string]string{}}
 	for _, a := range s.st.st.Agents {
@@ -682,7 +649,7 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	for c, l := range s.net.f.Log {
 		netLog[c] = append([]netEvent(nil), l...)
 	}
-	macName := map[string]string{} // names given when marking a MAC as known
+	macName := map[string]string{}
 	for mac, x := range s.net.f.MACs {
 		if x.Name != "" {
 			macName[mac] = x.Name
@@ -724,13 +691,10 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 		out = append(out, v)
 	}
 
-	// Log lines show the device's current name while its MAC still matches.
 	nameOf := map[string]string{}
 	for mac, ref := range m.byMAC {
 		nameOf[mac] = m.name(ref)
 	}
-	// One MAC at several addresses: the one online, then the one seen last,
-	// then the lowest address.
 	best := map[string]netHostView{}
 	for _, v := range out {
 		if v.MAC == "" || v.Name == "" || v.NameFrom == "vendor" {
@@ -756,8 +720,6 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Per subnet with a DHCP range: how many of its addresses answered the
-	// last scan.
 	dhcpUse := map[string]map[string]int{}
 	if last, _ := status["last_scan"].(int64); last > 0 {
 		for _, sn := range cfg.Subnets {
@@ -848,7 +810,6 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 	s.st.markDirty()
 	s.st.mu.Unlock()
 
-	// Addresses outside every listed subnet (paused ones included) are forgotten at once.
 	forgot := 0
 	s.net.mu.Lock()
 	for ip := range s.net.f.Hosts {
@@ -871,7 +832,6 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 			forgot++
 		}
 	}
-	// A removed subnet loses its change log; a paused one keeps it.
 	logGone := false
 	for c := range s.net.f.Log {
 		if !slices.ContainsFunc(subs, func(x NetSubnet) bool { return x.CIDR == c }) {

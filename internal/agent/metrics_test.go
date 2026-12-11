@@ -55,7 +55,6 @@ server:/export /mnt/nfs nfs4 rw 0 0
 	}
 }
 
-// Readings wait until a poll delivers them, and come back when it fails.
 func TestMeterQueue(t *testing.T) {
 	n := 0
 	m := &meter{read: func() ([]proto.DiskInfo, *proto.MetricSample) {

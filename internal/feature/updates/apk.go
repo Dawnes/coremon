@@ -51,8 +51,6 @@ func (apkBackend) UpgradeAll(c *feature.Ctx) error {
 	return err
 }
 
-// SplitApk: "curl-8.11.0-r2" → "curl", "8.11.0-r2" (the version is the
-// last two parts: version and -rN).
 func SplitApk(s string) (string, string, bool) {
 	r := strings.LastIndexByte(s, '-')
 	if r <= 0 || !strings.HasPrefix(s[r+1:], "r") {
@@ -65,7 +63,6 @@ func SplitApk(s string) (string, string, bool) {
 	return s[:v], s[v+1:], true
 }
 
-// parseApk reads "apk version -l '<'": "curl-8.11.0-r2   < 8.11.1-r0".
 func parseApk(out string) *Snapshot {
 	s := &Snapshot{}
 	seen := map[string]bool{}
@@ -85,8 +82,6 @@ func parseApk(out string) *Snapshot {
 	return s
 }
 
-// apkOrigins reads apk's database: package (P:) → its origin, the source
-// package (o:).
 func apkOrigins(db string) map[string]string {
 	src := map[string]string{}
 	name := ""
@@ -103,8 +98,6 @@ func apkOrigins(db string) map[string]string {
 	return src
 }
 
-// apkReboot: Alpine's kernel files carry no version (vmlinuz-lts), so a
-// replaced kernel shows as the running kernel's modules being gone.
 func apkReboot() (bool, []string) {
 	if inContainer() {
 		return false, nil
@@ -122,9 +115,6 @@ func apkReboot() (bool, []string) {
 	return false, nil
 }
 
-// ApkVerCmp compares Alpine package versions (as apk does): -1, 0 or 1.
-// Format: digits separated by dots, an optional letter, suffixes such as
-// _alpha2, _rc1, _p3, _git…, then -rN.
 func ApkVerCmp(a, b string) int {
 	ra, rb := "", ""
 	if i := strings.LastIndex(a, "-r"); i >= 0 {
@@ -146,14 +136,11 @@ func numOr0(s string) string {
 	return s
 }
 
-// apkSuffix: the order of the _suffixes; those before the release (alpha …
-// rc) are older than none, those after (cvs … p) newer.
 var apkSuffix = map[string]int{"alpha": -4, "beta": -3, "pre": -2, "rc": -1, "": 0, "cvs": 1, "svn": 2, "git": 3, "hg": 4, "p": 5}
 
 func apkMain(a, b string) int {
 	va, sa, _ := strings.Cut(a, "_")
 	vb, sb, _ := strings.Cut(b, "_")
-	// Numbers, then the letter.
 	na, la := apkLetter(va)
 	nb, lb := apkLetter(vb)
 	pa, pb := strings.Split(na, "."), strings.Split(nb, ".")
@@ -174,7 +161,6 @@ func apkMain(a, b string) int {
 		}
 		return 1
 	}
-	// Suffixes one by one: _rc1_p2 …
 	xa, xb := strings.Split(sa, "_"), strings.Split(sb, "_")
 	if sa == "" {
 		xa = nil

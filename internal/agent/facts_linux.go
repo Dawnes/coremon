@@ -78,7 +78,7 @@ func detectVirt() string {
 		if s := strings.TrimSpace(string(out)); s != "" {
 			v = s
 		}
-	} else { // no systemd (Alpine): the usual signs
+	} else {
 		read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
 		v = guessVirt(read("/proc/1/environ"), read("/sys/class/dmi/id/sys_vendor"), read("/sys/class/dmi/id/product_name"), read("/proc/cpuinfo"))
 	}
@@ -86,8 +86,6 @@ func detectVirt() string {
 	return v
 }
 
-// guessVirt: what systemd-detect-virt would say, from PID 1's environment
-// (containers), the DMI vendor and the CPU's hypervisor flag.
 func guessVirt(environ, vendor, product, cpuinfo string) string {
 	for _, kv := range strings.Split(environ, "\x00") {
 		if c, ok := strings.CutPrefix(kv, "container="); ok && strings.TrimSpace(c) != "" {

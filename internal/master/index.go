@@ -45,13 +45,11 @@ type indexStatus struct {
 }
 
 type indexSync struct {
-	mu   sync.Mutex
-	st   indexStatus
-	run  sync.Mutex
-	hc   *http.Client
-	kick chan struct{}
-	// offer: the newer master for this system, downloaded only when the
-	// user starts the update (masterupdate.go).
+	mu    sync.Mutex
+	st    indexStatus
+	run   sync.Mutex
+	hc    *http.Client
+	kick  chan struct{}
 	offer *masterOffer
 }
 
@@ -308,7 +306,7 @@ func (s *Server) releasesView() map[string]any {
 			"version": s.cfg.Version,
 			"latest":  ml,
 			"size":    size,
-			"test":    test, // the offered version is a test build
+			"test":    test,
 			"update":  ml != "" && versionLess(s.cfg.Version, ml),
 		},
 		"master_update": s.mupd.view(),

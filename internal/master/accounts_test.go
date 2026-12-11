@@ -22,8 +22,6 @@ func TestStateFileObfuscated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Plain gzip would start with 1f 8b right after the header; the same two
-	// bytes can turn up anywhere else in scrambled data by chance.
 	body := bytes.TrimPrefix(b, stateMagic)
 	if bytes.Contains(b, []byte("secret-web-01")) || bytes.Contains(b, []byte("192.168.77.12")) || bytes.Contains(b, []byte("admin")) || bytes.HasPrefix(body, []byte("\x1f\x8b")) {
 		t.Fatal("state file is readable or plain gzip")
@@ -33,7 +31,6 @@ func TestStateFileObfuscated(t *testing.T) {
 	if err != nil || !bytes.Contains(out, []byte(`"name": "secret-web-01"`)) {
 		t.Fatalf("show-state: %v %s", err, out)
 	}
-	// Damaged files are refused, not misread.
 	b[len(b)-5] ^= 0xff
 	if _, err := decodeState(b); err == nil {
 		t.Fatal("damaged state accepted")
@@ -51,13 +48,12 @@ func TestForcedChangeAndPermanentAdmin(t *testing.T) {
 	if !s.st.userByName("admin").MustChange && s.st.st.InitialUser == "" {
 		t.Fatal("no initial user")
 	}
-	s.st.userByName("admin").MustChange = true // as after installation (testServer clears it)
+	s.st.userByName("admin").MustChange = true
 	s.st.mu.Unlock()
 	c := newUIClient(t, srv.URL)
 	if code, _ := c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+pw+`"}`); code != 200 {
 		t.Fatal("login")
 	}
-	// Generated password: everything but the password change is refused.
 	if _, body := c.do("GET", "/api/ui/session", ""); !strings.Contains(body, `"must_change":true`) {
 		t.Fatalf("session: %s", body)
 	}
@@ -74,7 +70,6 @@ func TestForcedChangeAndPermanentAdmin(t *testing.T) {
 		t.Fatal("overview after the change")
 	}
 
-	// The admin account is permanent.
 	c.do("POST", "/api/ui/users", `{"name":"boss","role":"admin","password":"abcde"}`)
 	c2 := newUIClient(t, srv.URL)
 	c2.do("POST", "/api/ui/login", `{"username":"boss","password":"abcde"}`)
@@ -89,7 +84,6 @@ func TestForcedChangeAndPermanentAdmin(t *testing.T) {
 		t.Error("admin account demoted")
 	}
 
-	// coremon-reset: existing users only; the new password must be changed.
 	s.st.mu.Lock()
 	s.st.writeNow()
 	s.st.mu.Unlock()
@@ -109,7 +103,6 @@ func TestForcedChangeAndPermanentAdmin(t *testing.T) {
 		t.Fatalf("reset audit: %+v", e)
 	}
 
-	// A missing admin account is restored at start-up, with a forced change.
 	st.mu.Lock()
 	st.st.Users = []*User{st.userByName("boss")}
 	st.writeNow()

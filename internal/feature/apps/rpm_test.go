@@ -59,7 +59,6 @@ func TestRPMScan(t *testing.T) {
 	if a := got["Nginx"]; a.Installed || a.Name != "Nginx" {
 		t.Errorf("Nginx: %+v", a)
 	}
-	// Every family lists every application (no names: not packaged there).
 	for fam, fd := range familyDefs {
 		for _, d := range defs {
 			if _, ok := fd[d.name]; !ok {
@@ -134,7 +133,6 @@ func TestApkScan(t *testing.T) {
 	if a := got["PHP 8.3"]; a.Running != "running" {
 		t.Errorf("PHP: %+v", a)
 	}
-	// OpenRC's status lists.
 	act := map[string]bool{}
 	parseRCStatus(" sshd                                         [  started  ]\n nginx                                        [  stopped  ]\n crond                                        [  started 00:10:05 (0) ]\n", act)
 	if !act["sshd.service"] || act["nginx.service"] || !act["crond.service"] {

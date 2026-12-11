@@ -15,7 +15,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// rawGet sends a request with an arbitrary Host header, as an attacker could.
 func rawGet(t *testing.T, srvURL, path, host string) (int, string) {
 	t.Helper()
 	conn, err := tls.Dial("tcp", strings.TrimPrefix(srvURL, "https://"), &tls.Config{InsecureSkipVerify: true})
@@ -53,7 +52,6 @@ func TestInstallScriptHostInjection(t *testing.T) {
 		t.Fatalf("DNS name: %d", code)
 	}
 
-	// The install command shown in the website is refused the same way.
 	req := httptest.NewRequest("POST", "https://x/api/ui/tokens", strings.NewReader(`{}`))
 	req.Host = "x$(reboot)"
 	w := httptest.NewRecorder()
@@ -95,7 +93,6 @@ func TestClientIPBehindLocalProxy(t *testing.T) {
 	if got != "10.0.0.8" {
 		t.Errorf("forged first entry must be ignored: %q", got)
 	}
-	// On the HTTPS listeners X-Forwarded-For is never trusted.
 	h.ServeHTTP(httptest.NewRecorder(), req("192.168.5.20:5000", "10.0.0.7"))
 	if got != "192.168.5.20" {
 		t.Errorf("direct request: %q, want the real address", got)
@@ -130,7 +127,6 @@ func TestAgentReportLimits(t *testing.T) {
 		t.Errorf("features not limited: %d / %d", len(feats), len(feats[0].Actions))
 	}
 
-	// A request larger than the limit is refused outright.
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.2.7")
 	big := `{"agent":"` + strings.Repeat("x", maxSealedBody) + `"}`

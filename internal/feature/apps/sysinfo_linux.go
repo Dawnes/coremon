@@ -29,7 +29,6 @@ func packageOrigins(pkgs []string) map[string]string {
 	return parseOrigins(run("apt-cache", args...), sources)
 }
 
-// rpmQuery: the installed RPM packages (rpmFormat), false without rpm.
 func rpmQuery() (string, bool) {
 	if _, err := exec.LookPath("rpm"); err != nil {
 		return "", false
@@ -37,7 +36,6 @@ func rpmQuery() (string, bool) {
 	return run("rpm", "-qa", "--qf", rpmFormat), true
 }
 
-// OpenRC: the system runs OpenRC instead of systemd (Alpine).
 func OpenRC() bool {
 	if _, err := os.Stat("/run/systemd/system"); err == nil {
 		return false

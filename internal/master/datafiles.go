@@ -32,7 +32,6 @@ const (
 	bootJitter     = 60 // seconds the computed boot time may move without counting as a reboot
 )
 
-// agentRun: what one agent reported, as kept in agents.dat.
 type agentRun struct {
 	LastSeen    int64                      `json:"last_seen,omitempty"`
 	BootAt      int64                      `json:"boot_at,omitempty"`
@@ -63,13 +62,11 @@ type jobsData struct {
 	Jobs []Job `json:"jobs"`
 }
 
-// run: the agent's reported data. core leaves out what changes without
-// news: the last-seen times and when the health was collected.
 func (a *Agent) run(core bool) *agentRun {
 	r := &agentRun{LastSeen: a.LastSeen, BootAt: a.BootAt, CoreVersion: a.CoreVersion, Protocol: a.Protocol, ReportOnly: a.ReportOnly, ReportLock: a.ReportLock,
 		Pins: a.Pins, PinsAt: a.PinsAt, Facts: a.Facts, Features: a.Features, DesiredCore: a.DesiredCore, Removing: a.Removing,
 		State: a.State, StateAt: a.StateAt, ProbeCap: a.ProbeCap, ProbeVer: a.ProbeVer, ProbeAt: a.ProbeAt, Guests: a.Guests}
-	r.Facts.UptimeSec = 0 // BootAt instead
+	r.Facts.UptimeSec = 0
 	if core {
 		r.LastSeen, r.PinsAt = 0, 0
 		if h := r.Facts.Health; h != nil {
@@ -88,14 +85,10 @@ func (a *Agent) setRun(r *agentRun) {
 	a.ProbeCap, a.ProbeVer, a.ProbeAt = r.ProbeCap, r.ProbeVer, r.ProbeAt
 	a.Guests = r.Guests
 	if a.LastSeen > 0 && a.BootAt > 0 && a.LastSeen >= a.BootAt {
-		a.Facts.UptimeSec = a.LastSeen - a.BootAt // the uptime at the last contact
+		a.Facts.UptimeSec = a.LastSeen - a.BootAt
 	}
 }
 
-// setBoot keeps the boot time unless it really moved (a reboot): the
-// uptime is reported in whole seconds, so now-uptime wobbles a little.
-// setBoot records the boot time from the reported uptime; rebooted: it
-// moved on, so the device was restarted since the last contact.
 func (a *Agent) setBoot(now int64) (rebooted bool) {
 	if a.Facts.UptimeSec <= 0 {
 		return false
@@ -119,8 +112,6 @@ func (s *store) agentsJSON(core bool) ([]byte, error) {
 	return json.Marshal(&ad)
 }
 
-// jobsJSON: the jobs without their log size, which is read from the log
-// file (live output would otherwise rewrite jobs.dat all the time).
 func (s *store) jobsJSON() ([]byte, error) {
 	jd := jobsData{Jobs: make([]Job, len(s.st.Jobs))}
 	for i, j := range s.st.Jobs {
@@ -130,8 +121,6 @@ func (s *store) jobsJSON() ([]byte, error) {
 	return json.Marshal(&jd)
 }
 
-// readData reads one of the data files; ok is false when it is missing
-// or cannot be read (logged).
 func (s *store) readData(name string, v any) bool {
 	b, err := os.ReadFile(filepath.Join(s.dir, name))
 	if os.IsNotExist(err) {
@@ -182,7 +171,6 @@ func (s *store) loadJobs() {
 	}
 }
 
-// put writes one file if its content differs from what was last written.
 func (s *store) put(name string, js []byte) error {
 	sum := sha256.Sum256(js)
 	if sum == s.sums[name] {
@@ -198,8 +186,6 @@ func (s *store) put(name string, js []byte) error {
 	return err
 }
 
-// flush writes what changed. force: everything now (start, shutdown,
-// tests); otherwise agents.dat keeps to its rhythm. Caller holds s.mu.
 func (s *store) flush(now time.Time, force bool) error {
 	if s.frozen {
 		return nil

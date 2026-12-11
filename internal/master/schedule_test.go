@@ -9,9 +9,9 @@ import (
 func TestPurgeAfterChange(t *testing.T) {
 	at := func(s string) time.Time { v, _ := time.Parse("15:04:05", s); return v }
 	cases := map[string]string{
-		"13:10:00": "14:00:00", // plenty of time: next full hour
-		"13:56:59": "14:00:00", // 3m01s left: still this hour
-		"13:57:01": "15:00:00", // under 3 minutes: the hour after
+		"13:10:00": "14:00:00",
+		"13:56:59": "14:00:00",
+		"13:57:01": "15:00:00",
 		"13:59:59": "15:00:00",
 	}
 	for now, want := range cases {

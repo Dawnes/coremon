@@ -12,8 +12,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// Proxmox CVEs come from NVD by product: only those whose version range
-// covers the installed version count, with the range end as the fix.
 func TestProxmoxNVD(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -68,7 +66,6 @@ func TestProxmoxNVD(t *testing.T) {
 	if c := av.CVEs[1]; c.ID != "CVE-2024-0003" || c.Fixed != "" {
 		t.Errorf("second: %+v", c)
 	}
-	// Kept when the OSV data is pruned.
 	s.vul.mu.Lock()
 	s.pruneLocked(map[string]bool{}, map[string]bool{})
 	_, kept := s.vul.d.CVEs["CVE-2024-0001"]

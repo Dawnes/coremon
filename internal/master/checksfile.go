@@ -22,7 +22,6 @@ const (
 	checksEvery    = time.Minute
 )
 
-// runFields: the result side of one check.
 type runFields struct {
 	Checked   bool            `json:"checked,omitempty"`
 	Up        bool            `json:"up,omitempty"`
@@ -74,10 +73,8 @@ func (sv *Service) setRun(r runFields) {
 
 func (s *Server) checksPath() string { return filepath.Join(s.cfg.DataDir, checksFileName) }
 
-// markChecks: a check result changed. Caller holds s.st.mu.
 func (s *Server) markChecks() { s.checksDirty = true }
 
-// checksJSON: the current results. Caller holds s.st.mu.
 func (s *Server) checksJSON() ([]byte, error) {
 	cd := checksData{Saved: time.Now().Unix(), Devices: map[string]*devRun{}}
 	for _, d := range s.checkDevs() {
@@ -90,8 +87,6 @@ func (s *Server) checksJSON() ([]byte, error) {
 	return json.Marshal(&cd)
 }
 
-// loadChecks puts the stored results back on the devices. Called once at
-// start; a missing or damaged file only means no results yet.
 func (s *Server) loadChecks() {
 	b, err := os.ReadFile(s.checksPath())
 	if os.IsNotExist(err) {
@@ -124,7 +119,6 @@ func (s *Server) loadChecks() {
 	}
 }
 
-// saveChecks writes the results if they changed (temporary file, then rename).
 func (s *Server) saveChecks() {
 	s.checksMu.Lock()
 	defer s.checksMu.Unlock()

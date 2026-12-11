@@ -44,14 +44,12 @@ func TestServices(t *testing.T) {
 	id := dv.ID
 	base := "/api/ui/locals/" + id
 
-	// The ping cannot be paused or removed while nothing else would be checked.
 	for _, st := range []string{"paused", "removed"} {
 		if code, _ := c.do("POST", base+"/pingstate", `{"state":"`+st+`"}`); code != 409 {
 			t.Errorf("ping %s without services", st)
 		}
 	}
 
-	// A default service keeps its own port and greeting; a custom one needs a port.
 	for body, want := range map[string]int{
 		`{"preset":"ssh","port":2222,"greeting":false}`:                 200,
 		`{"preset":"","name":"web-alt","port":8080,"reverse":true}`:     200,
@@ -87,7 +85,6 @@ func TestServices(t *testing.T) {
 		t.Fatalf("default service: %+v", ssh)
 	}
 
-	// SSH up with its greeting; port 8080 closed but reversed: up; telnet closed and reversed: up.
 	for _, sv := range []*Service{ssh, web, tel} {
 		s.checkService(id, sv.ID)
 	}
@@ -95,7 +92,6 @@ func TestServices(t *testing.T) {
 		t.Errorf("first checks: ssh %+v web %+v tel %+v", ssh, web, tel)
 	}
 
-	// Down only after the retries; the retries come 30 s apart.
 	open[22] = false
 	for i := 1; i <= 4; i++ {
 		s.checkService(id, ssh.ID)
@@ -108,7 +104,7 @@ func TestServices(t *testing.T) {
 	}
 	open[22], open[8080] = true, true
 	s.checkService(id, ssh.ID)
-	s.checkService(id, web.ID) // reachable while reversed: counts as a failure
+	s.checkService(id, web.ID)
 	if !ssh.Up || ssh.Fails != 0 || web.Fails != 1 || !strings.Contains(web.LastError, "reverse") {
 		t.Errorf("recovery and reverse: ssh %+v web %+v", ssh, web)
 	}
@@ -116,7 +112,6 @@ func TestServices(t *testing.T) {
 		t.Error("an up service waits for its heartbeat interval")
 	}
 
-	// The device view counts services that are down.
 	web.Checked, web.Up = true, false
 	_, body = c.do("GET", "/api/ui/agents/"+id, "")
 	var full struct {
@@ -128,7 +123,6 @@ func TestServices(t *testing.T) {
 		t.Errorf("view: %+v", L)
 	}
 
-	// Ping paused: the status comes from the services (reversed ones only count when there are no others).
 	if code, b := c.do("POST", base+"/pingstate", `{"state":"paused"}`); code != 200 || !strings.Contains(b, `"ping_mode":"paused"`) {
 		t.Fatalf("ping paused: %d %s", code, b)
 	}
@@ -145,7 +139,6 @@ func TestServices(t *testing.T) {
 		t.Errorf("ping off, ssh down: still online: %s", body)
 	}
 
-	// Editing the port starts the check over; deleting the last service with ping off is refused.
 	if code, _ := c.do("POST", base+"/services/"+web.ID, `{"port":8081}`); code != 200 || web.Port != 8081 || web.Checked {
 		t.Error("edit did not start over")
 	}
@@ -158,7 +151,6 @@ func TestServices(t *testing.T) {
 		t.Error("last running check paused")
 	}
 
-	// Removed and added again: the ping starts over. A paused service is not checked and does not count.
 	c.do("POST", base+"/pingstate", `{"state":"on"}`)
 	if code, _ := c.do("POST", base+"/pingstate", `{"state":"removed"}`); code != 200 {
 		t.Errorf("removing the ping while SSH runs: %d", code)
@@ -211,7 +203,7 @@ func TestHTTPSService(t *testing.T) {
 	base := "/api/ui/locals/" + dv.ID
 
 	for body, want := range map[string]int{
-		`{"preset":"https"}`: 400, // no hostname
+		`{"preset":"https"}`: 400,
 		`{"preset":"https","host":"www.example.com","codes":"abc"}`:                          400,
 		`{"preset":"https","host":"www.example.com","path":"no-slash"}`:                      400,
 		`{"preset":"https","host":"bad host"}`:                                               400,
@@ -241,7 +233,6 @@ func TestHTTPSService(t *testing.T) {
 		t.Errorf("custom https: %+v", alt)
 	}
 
-	// A failed sub-probe is stored, kept in the hour slot and shown.
 	s.checkService(dv.ID, h.ID)
 	if h.Failed != probe.StepCertDays || h.LastError != "certificate expires in 9 days (needs 14)" || len(h.Hist) != 1 || h.Hist[0].F != probe.StepCertDays {
 		t.Errorf("failed sub-probe: %+v", h)
@@ -251,7 +242,6 @@ func TestHTTPSService(t *testing.T) {
 		t.Errorf("view: %s", body)
 	}
 
-	// Without the days check it passes; back to TCP clears the HTTPS settings.
 	if code, b := c.do("POST", base+"/services/"+h.ID, `{"cert_days":0}`); code != 200 || h.Checked {
 		t.Fatalf("days off: %d %s", code, b)
 	}
@@ -263,7 +253,6 @@ func TestHTTPSService(t *testing.T) {
 		t.Errorf("back to tcp: %d %s %+v", code, b, h)
 	}
 
-	// The remote probe list carries the HTTPS settings.
 	s.st.mu.Lock()
 	d.Probe = "a_x"
 	l := s.probeList("a_x")
@@ -279,7 +268,6 @@ func TestHTTPSService(t *testing.T) {
 	}
 }
 
-// The real check, against listeners on this machine.
 func TestTCPCheck(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

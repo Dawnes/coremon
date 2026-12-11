@@ -21,7 +21,6 @@ func (dnfBackend) Refresh(c *feature.Ctx) error {
 	return err
 }
 
-// dnfQF: one line per package; dnf 5 needs the \n, dnf 4 adds its own.
 const dnfQF = `%{name}|%{arch}|%{evr}|%{repoid}\n`
 
 func (dnfBackend) List(c *feature.Ctx) (*Snapshot, error) {
@@ -36,8 +35,6 @@ func (dnfBackend) List(c *feature.Ctx) (*Snapshot, error) {
 			return nil, err
 		}
 	}
-	// Security advisories for the waiting updates; none when the
-	// repositories publish no advisories.
 	adv, _ := c.Output(dnfEnv, "dnf", "-q", "--cacheonly", "updateinfo", "list", "--security")
 	s := parseDnf(inst, up, adv)
 	s.Backend = "dnf"
@@ -62,7 +59,6 @@ func (dnfBackend) UpgradeAll(c *feature.Ctx) error {
 	return err
 }
 
-// stripEpoch0: "0:1.2-3" → "1.2-3", as dnf writes versions.
 func stripEpoch0(v string) string { return strings.TrimPrefix(v, "0:") }
 
 func qfLines(out string) [][]string {
@@ -77,7 +73,7 @@ func qfLines(out string) [][]string {
 }
 
 func parseDnf(inst, up, adv string) *Snapshot {
-	cur := map[string]string{} // name.arch → newest installed version
+	cur := map[string]string{}
 	for _, f := range qfLines(inst) {
 		k, v := f[0]+"."+f[1], stripEpoch0(f[2])
 		if old, ok := cur[k]; !ok || RPMVerCmp(v, old) > 0 {
@@ -112,8 +108,6 @@ func parseDnf(inst, up, adv string) *Snapshot {
 	return s
 }
 
-// advisoryFor: a security advisory names a newer version of the package
-// than the one installed (written name-[epoch:]version-release.arch).
 func advisoryFor(tokens []string, p Package) bool {
 	pre, suf := p.Name+"-", "."+p.Arch
 	for _, t := range tokens {
@@ -131,8 +125,6 @@ func advisoryFor(tokens []string, p Package) bool {
 	return false
 }
 
-// dnfReboot reads "dnf needs-restarting -r": the updated core packages
-// that want a reboot.
 func dnfReboot(out string) (bool, []string) {
 	if !strings.Contains(out, "Reboot is required") {
 		return false, nil
@@ -148,7 +140,6 @@ func dnfReboot(out string) (bool, []string) {
 	return true, pkgs
 }
 
-// dnfRefreshed: when the package lists were last fetched.
 func dnfRefreshed() int64 {
 	var newest int64
 	for _, g := range []string{"/var/cache/dnf/*/repodata/repomd.xml", "/var/cache/libdnf5/*/repodata/repomd.xml"} {

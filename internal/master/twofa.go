@@ -77,7 +77,6 @@ func (t *twoFAState) dropTicket(tok string) {
 	t.mu.Unlock()
 }
 
-// blocked: too many wrong codes for this account lately.
 func (t *twoFAState) blocked(user string, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -92,7 +91,6 @@ func (t *twoFAState) blocked(user string, now time.Time) bool {
 	return len(keep) >= tfaFails
 }
 
-// failed records a wrong code; true when this made the account blocked.
 func (t *twoFAState) failed(user string, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -110,8 +108,6 @@ func (t *twoFAState) clearFails(user string) {
 	t.mu.Unlock()
 }
 
-// checkCode verifies a code for a user, with the per-account limit. Caller
-// must not hold s.st.mu. secret "" uses the user's active secret.
 func (s *Server) checkCode(w http.ResponseWriter, r *http.Request, uid, secret, code string) bool {
 	now := time.Now()
 	if s.tfa.blocked(uid, now) {
@@ -150,7 +146,6 @@ func (s *Server) checkCode(w http.ResponseWriter, r *http.Request, uid, secret, 
 	return true
 }
 
-// handleLoginCode is the second sign-in step.
 func (s *Server) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Coremon") != "1" {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -197,8 +192,6 @@ func (s *Server) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-// handle2FAStart makes a new key for the signed-in user and returns it with
-// its QR code. Nothing changes until a code from the app confirms it.
 func (s *Server) handle2FAStart(w http.ResponseWriter, r *http.Request) {
 	me := userFrom(r)
 	if me.TOTPSecret != "" {
@@ -256,8 +249,6 @@ func (s *Server) handle2FAEnable(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-// adminTurnOff2FA: an administrator turns 2FA off for another account (for
-// your own account My Account asks for a code).
 func (s *Server) adminTurnOff2FA(w http.ResponseWriter, r *http.Request, on bool) {
 	if on {
 		http.Error(w, "2FA can only be turned on by the user, in My Account", http.StatusBadRequest)

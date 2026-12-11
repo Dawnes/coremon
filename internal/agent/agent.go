@@ -295,8 +295,6 @@ func immediate(t string) bool {
 		t == proto.CmdConsoleStop
 }
 
-// slowImmediate: answered right away, but in its own goroutine since it may
-// take seconds (reading Proxmox, a console line).
 func slowImmediate(t string) bool {
 	return t == proto.CmdGuests || t == proto.CmdUnitLog || t == proto.CmdConsole
 }

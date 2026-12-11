@@ -17,7 +17,7 @@ func TestPickIP(t *testing.T) {
 		want string
 		err  string
 	}{
-		{[]net.IPAddr{v6, v4}, yes, "192.0.2.7", ""}, // IPv4 first, also when listed later
+		{[]net.IPAddr{v6, v4}, yes, "192.0.2.7", ""},
 		{[]net.IPAddr{v6}, yes, "2001:db8::7", ""},
 		{[]net.IPAddr{v6}, no, "", "no IPv4 address"},
 		{nil, yes, "", "no address"},

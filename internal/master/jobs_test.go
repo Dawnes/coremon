@@ -19,7 +19,6 @@ func TestTokenValidityAndJobFilters(t *testing.T) {
 	c := newUIClient(t, srv.URL)
 	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
 
-	// Install commands: 1 hour by default, 3 at most.
 	_, body := c.do("POST", "/api/ui/tokens", `{}`)
 	var tok struct{ Expires int64 }
 	json.Unmarshal([]byte(body), &tok)
@@ -33,7 +32,6 @@ func TestTokenValidityAndJobFilters(t *testing.T) {
 		t.Errorf("24 hours must be refused: %d %s", code, body)
 	}
 
-	// Jobs: filters by user and system are applied before the limit.
 	now := time.Now().Unix()
 	s.st.mu.Lock()
 	s.st.st.Agents["a_1"] = &Agent{ID: "a_1", Name: "web-01"}

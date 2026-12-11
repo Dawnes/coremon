@@ -63,8 +63,6 @@ const icon = (n) => raw(`<svg viewBox="0 0 24 24" fill="none" stroke="currentCol
 
 const now = () => Date.now() / 1000;
 const p2 = (n) => String(n).padStart(2, '0');
-// Every time is shown in the installation's time zone (Settings → General),
-// for every user, whatever zone their browser is in.
 const tzFmt = {};
 function zfmt(key, opts) {
   const tz = session.time_zone || '';
@@ -74,7 +72,6 @@ function zfmt(key, opts) {
   }
   return tzFmt[k];
 }
-// zparts: year, month, day, hour, minute, second of a Date, as 2-digit strings.
 function zparts(d) {
   const o = {};
   for (const p of zfmt('p', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(d)) o[p.type] = p.value;
@@ -89,7 +86,6 @@ function fmtDate(ts, seconds = false) {
   const o = zparts(d);
   return `${o.day}-${o.month}-${o.year} ${o.hour}:${o.minute}${seconds ? ':' + o.second : ''}`;
 }
-// The clock at the bottom of the menu.
 setInterval(() => {
   const el = document.getElementById('clock');
   if (!el) return;
@@ -222,7 +218,6 @@ function swipeToast(t) {
   t.el.addEventListener('pointercancel', end);
 }
 
-// toast shows a message; sticky ones stay until closed. Lines split on \n.
 function toast(msg, kind = '', sticky = false) {
   const box = $('#toasts');
   if (!toastState.wired) wireToasts(box);
@@ -244,7 +239,6 @@ function toast(msg, kind = '', sticky = false) {
   if (!toastState.open && !document.hidden) toastTimer(t, true);
 }
 const fail = (e) => toast(e.message || String(e), 'err');
-// Copy buttons anywhere: data-copy holds the text (Passive Push addresses).
 document.addEventListener('click', async (e) => {
   const b = e.target.closest?.('[data-copy]');
   if (!b || !b.dataset.copy) return;
@@ -276,8 +270,6 @@ function dropModal() {
   m.el.remove();
   m.onClose && m.onClose();
 }
-// Closing a dialog with changed, unsaved fields asks first (Cancel, Esc or a
-// click next to it). Saving marks its form unchanged before the dialog closes.
 function closeModal() {
   if (modal && dirtyIn(modal.el)) {
     const top = modal;
@@ -291,9 +283,6 @@ function closeAllModals() {
   while (modals.length) dropModal();
 }
 
-// Unsaved changes: a form with data-submit counts as changed after any input
-// in it, until it is submitted without an error. Pages: a changed form in the
-// page makes leaving it (a link, Back, a reload) ask first.
 const dirtyForms = new WeakSet();
 const changedForm = (e) => {
   const t = e.target;
@@ -312,8 +301,6 @@ function cleanIn(root) {
 const pageDirty = () => dirtyIn($('#view'));
 window.addEventListener('beforeunload', (e) => { if (pageDirty() || dirtyIn($('#modal-root'))) { e.preventDefault(); e.returnValue = ''; } });
 
-// A small menu under its button, outside the page so a refresh of the page
-// does not close it. items: [[act, icon, label, { danger, off, title }]].
 let menuEl = null, menuOwner = null;
 function closeMenu() { menuEl?.remove(); menuEl = menuOwner = null; }
 function openMenu(btn, items) {
@@ -349,10 +336,6 @@ document.addEventListener('keydown', (e) => {
   if (menuEl) closeMenu(); else closeModal();
 });
 
-// Searchable dropdown: a button with a hidden input (the form value); it
-// opens a list with a search field on top that filters on name and IP,
-// in any case. Arrow keys move, Enter picks, Esc closes.
-// items: [{ v, label, sub, note, off, find }]; change: a data-change action.
 function pick(name, items, cur, { sm = false, change = '', ph = 'Search name or IP…', style = '' } = {}) {
   const sel = items.find((x) => x.v === cur) || items[0];
   return html`<div class="pick ${sm ? 'sm' : ''}" data-pick ${style ? raw(`style="${esc(style)}"`) : ''}>
@@ -542,8 +525,6 @@ document.addEventListener('submit', (e) => {
   const inModal = modal && modal.el.contains(f);
   const h = (inModal && modal.acts[name]) || view?.acts?.[name];
   if (!h) return;
-  // Saved: no longer changed, also when the handler closes its dialog. An
-  // error leaves it changed.
   const was = dirtyForms.has(f);
   dirtyForms.delete(f);
   Promise.resolve(h(f, e)).catch((err) => { if (was && f.isConnected) dirtyForms.add(f); fail(err); });
@@ -555,12 +536,9 @@ const pwRange = () => `${pwMin()}–${pwMax()} characters`;
 const canChange = () => !!session.can_change;
 const ifChange = (x) => (canChange() ? x : '');
 let refreshTimer = null;
-// pauseRefresh: the page stops refreshing while the master restarts after an
-// update, so the update dialog can finish before the sign-in page shows.
 let pauseRefresh = false;
 let pendingCount = 0;
 
-// Back to the sign-in page: a full reload, which also clears the application code from memory.
 function showLogin() {
   clearInterval(refreshTimer);
   view = null;
@@ -581,7 +559,6 @@ const SUBNAV = {
   activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
   settings: () => [['general', 'General'], ['upstream', 'Upstream'], ...(canChange() ? [['network', 'Network scan'], ['notifications', 'Notifications']] : []), ...(canChange() ? [['users', 'Users']] : []), ['identity', 'Identity'], ...(canChange() ? [['backups', 'Backups']] : []), ['updates', 'Updates']],
 };
-// The breadcrumb on a device page: back to the Devices page it was opened from.
 const crumbs = (name) => html`<div class="crumbs"><a href="#/devices/${backSub()}">${icon('back')}${SUBNAV.devices().find(([k]) => k === backSub())[1]}</a><span class="sep">›</span><span class="cur">${name}</span></div>`;
 function currentRoute() {
   const p = location.hash.replace(/^#\/?/, '').split('/');
@@ -666,8 +643,6 @@ function route() {
     refreshTimer = setInterval(() => { if (!document.hidden && !pauseRefresh) view.refresh().catch(() => {}); }, view.interval || 5000);
   }
 }
-// Leaving a page with changed, unsaved fields asks first. A link is held
-// back before it navigates; Back and Forward are put back, then asked.
 let routedHash = '', leaving = false;
 async function confirmLeave() {
   if (!pageDirty() || leaving) return true;
@@ -723,7 +698,6 @@ function showMustChange() {
       </form>
       <div class="hint"><a href="#" data-act="logout">Sign out</a></div>
     </div><div class="globewrap"><canvas class="globe" aria-hidden="true"></canvas></div></div>`);
-  // The same backdrop as the sign-in page.
   import('/radar.js').then((R) => {
     const el = $('#app .login');
     if (!el) return;
@@ -750,12 +724,8 @@ function showMustChange() {
 }
 
 const isLocal = (a) => a.monitor === 'local';
-// Down: an agent device that stopped reporting, or a local device that stopped answering.
-// Unreachable (a.unreach): down, but cut off behind a device above it that
-// is down or in maintenance; not a failure of its own.
 const isDown = (a) => !isVirtual(a) && !a.maint && !a.unreach && (isLocal(a) ? a.local.checked && !a.local.up : !a.online && a.status !== 'pending');
 const unrText = (a) => `unreachable · behind ${a.unreach.name}`;
-// The address a device is known by: an agentless device's own, or an agent's first IPv4 (not loopback).
 const devIP = (a) => {
   if (!a) return '';
   if (isLocal(a)) return a.local.address;
@@ -763,13 +733,9 @@ const devIP = (a) => {
   return ips.find((ip) => ip.includes('.') && !ip.startsWith('127.')) || ips.find((ip) => ip !== '::1') || '';
 };
 const isVirtual = (a) => a?.monitor === 'virtual';
-// The virtual devices as list entries; withUp: also Upstream while it is on.
 const virtualDevs = (d, withUp = false) => (d.virtuals || []).filter((v) => !v.special || (withUp && d.upstream?.enabled))
   .map((v) => ({ ...v, facts: {}, status: 'active', ...(v.special ? { upstream: d.upstream } : {}) }));
-// The last ping round of Upstream (for Devices → List).
 const upLast = (u) => Math.max(0, ...(u?.addrs || []).map((x) => x.at || 0));
-// "Connected via" choices: Upstream first, then every device except itself
-// and the devices below it (no loops).
 function viaItems(ov, self) {
   const all = [...(ov?.agents || []), ...(ov?.virtuals || [])];
   const below = new Set([self]);
@@ -786,7 +752,6 @@ function viaItems(ov, self) {
       sub: isVirtual(a) ? 'virtual device' : `${devIP(a)} · ${isLocal(a) ? 'agentless' : 'agent'}${gw?.id === a.id ? ` · default gateway of ${gw.count} device${gw.count === 1 ? '' : 's'}` : ''}`,
       find: (a.facts?.ips || []).join(' ') }))];
 }
-// "Checked by" choices: the master, and the agents with Remote probe on.
 function probeItems(pa, cur, curName, skip = '') {
   const ag = pa.agents.filter((p) => p.id !== skip);
   const items = [{ v: '', label: 'Master', sub: 'the master itself' },
@@ -795,13 +760,11 @@ function probeItems(pa, cur, curName, skip = '') {
   return items;
 }
 const VIA_HINT = 'The device it sits behind on the network, such as a switch, a router or the host of a VM. When that device is down or in maintenance and this one fails too, it shows as unreachable instead of down.';
-// Disk, memory and CPU load as letters D M C: green ok, red down, grey unknown.
 function statLetters(a) {
   const S = !isLocal(a) && a.status !== 'pending' && a.checks?.stats;
   if (!S || !S.length) return '';
   return html`<span class="stl">${S.map((x) => html`<span class="${a.maint ? 'unk' : x.s}">${x.k.toUpperCase()}</span>`)}</span>`;
 }
-// "Connected via core › switch-2" (top down) on a device page.
 function viaLine(a) {
   const ch = [...(a.via_chain || [])].reverse();
   return html`<div class="sub">Connected via ${ch.length ? ch.map((x, i) => html`${i ? ' › ' : ''}<a href="#/device/${x.id}">${x.name}</a>`) : html`<span class="dim">none</span>`}</div>`;
@@ -813,20 +776,13 @@ function unrNotice(a) {
 const hhmm = (ts) => { const o = zparts(new Date(ts * 1000)); return `${o.hour}:${o.minute}`; };
 const maintUntil = (m) => (m.until ? `until ${hhmm(m.until)}` : 'until ended');
 const maintText = (m) => `in maintenance since ${hhmm(m.since)} by ${m.by}, ${maintUntil(m)}`;
-// During maintenance agent actions need a connected agent (not queued).
 const maintBlocked = (a) => !!a.maint && !a.online;
 const MAINT_OFF = 'In maintenance and the agent is not connected';
 const pctText = (x) => (x >= 1 ? '100%' : x >= 0.999 ? '99.9%' : (Math.floor(x * 1000) / 10).toFixed(1) + '%');
 const rttText = (us) => (us < 1000 ? '<1 ms' : us < 10000 ? (us / 1000).toFixed(1) + ' ms' : Math.round(us / 1000) + ' ms');
-// The remote probe of an agentless device, when it delivers no results
-// (offline, cleared, …): the device is then unknown, not down.
 const probeOut = (a) => (isLocal(a) && a.local.probe && a.local.probe.state !== 'ok' ? a.local.probe : null);
 const unknownText = (p) => `unknown – ${p.note}`;
-// The checks of a device (ping and services): an agentless device's own, or
-// those on an agent device's Services tab (null while it has none).
 const chk = (a) => (isLocal(a) ? a.local : a.checks || null);
-// An agent device's own checks that are down (not in maintenance, with
-// results coming in), or null. Its status itself still comes from its agent.
 function agentChecksDown(a) {
   const L = a.checks;
   if (isLocal(a) || !L || a.maint || (L.probe && L.probe.state !== 'ok')) return null;
@@ -834,8 +790,6 @@ function agentChecksDown(a) {
   const n = L.svc_down + (ping ? 1 : 0);
   return n ? { n, total: L.svc_total + (L.ping ? 1 : 0), L, ping } : null;
 }
-// Failed systemd services: n (counted), active (names), ignored (failed now
-// but ignored), quiet (ignored, not failing now).
 function failedUnits(a) {
   const h = a.facts?.health, ign = new Set(a.ignored_units || []), names = h?.failed || [];
   const active = names.filter((x) => !ign.has(x)), ignored = names.filter((x) => ign.has(x));
@@ -844,8 +798,6 @@ function failedUnits(a) {
 }
 const STATE = { ok: ['OK', 'zero', 'a-ok'], att: ['Attention', 'some', 'a-upd'], prob: ['Problem', 'sec', 'a-sec'], down: ['Down', 'sec', 'a-off'] };
 const STATE_RANK = { ok: 0, att: 1, prob: 2, down: 3 };
-// The state of a device: OK, Attention, Problem or Down, with the reasons
-// (worst first); null when a state of its own is shown instead.
 function devState(a) {
   if (isVirtual(a)) return virtualState(a);
   if (a.maint || a.unreach || a.status === 'pending' || a.below_min) return null;
@@ -878,8 +830,6 @@ function devState(a) {
   const reasons = [...red.map((t) => ({ t, c: 'c-red' })), ...amber.map((t) => ({ t, c: 'c-amber' }))];
   return { s: down ? 'down' : red.length ? 'prob' : amber.length ? 'att' : 'ok', reasons };
 }
-// A virtual device with Passive Pushes: Problem while one is down, OK once all
-// that have reported are on time (null: none, or all still waiting).
 function virtualState(a) {
   const L = a.checks;
   if (!L?.svc_total) return null;
@@ -889,18 +839,15 @@ function virtualState(a) {
   }
   return L.svc_ok ? { s: 'ok', reasons: [] } : null;
 }
-// The reasons under the state: at most three, then "+N more".
 function stateReasons(st, max = 3) {
   if (!st?.reasons.length) return '';
   const shown = st.reasons.slice(0, max), more = st.reasons.length - shown.length;
   return html`<div class="reasons">${shown.map((x) => html`<div class="${x.c}" title="${x.t}">${x.t}</div>`)}${more ? html`<div class="dim" title="${st.reasons.slice(max).map((x) => x.t).join('\n')}">+${more} more</div>` : ''}</div>`;
 }
-// The middle of a card: the state in big letters and its reasons.
 const stateMid = (st, badges = '') => html`<div class="mid st"><div class="strow"><div class="big ${STATE[st.s][1]}">${STATE[st.s][0]}</div><div class="badges">${badges}</div></div>${stateReasons(st)}</div>`;
 const stateBadge = (st) => (st ? html`<span class="badge ${{ ok: 'ok', att: 'upd', prob: 'sec', down: 'sec' }[st.s]} xs" title="${st.reasons.map((x) => x.t).join('\n')}">${STATE[st.s][0]}</span>` : html`<span class="dim">—</span>`);
 const checksDownText = (x) => `${x.n} of ${x.total} ${x.L.ping ? 'check' : 'service'}${x.total === 1 ? '' : 's'} down`;
 const checksDownShort = (x) => `${x.n} ${x.L.ping ? 'check' : 'service'}${x.n === 1 ? '' : 's'} down`;
-// What failed: the first service that is down and its step, or the ping.
 const checksFailText = (x) => (x.L.svc_fail ? `${x.L.svc_fail.name}${x.L.svc_fail.step && x.L.svc_fail.step !== 'connect' ? `: ${stepLabel(x.L.svc_fail.step).toLowerCase()}` : ''}` : x.ping ? 'ping: no answer' : '');
 function agentDot(a) {
   if (a.special && a.upstream) {
@@ -921,7 +868,6 @@ function agentDot(a) {
   return html`<span class="dot ${a.online ? 'on' : 'off'}" title="${a.online ? 'online' : 'offline since ' + fmtDate(a.last_seen)}"></span>`;
 }
 function osLabel(f) { return f.os_name || [f.os_id, f.os_version].filter(Boolean).join(' ') || 'unknown OS'; }
-// Platform: what the device is besides its OS, e.g. "Proxmox VE 9.0.11".
 function platformLabel(f) { return f?.platform ? [f.platform.name, f.platform.version].filter(Boolean).join(' ') : '—'; }
 const hasUpdates = (a) => !a.below_min && !isLocal(a);
 const ymd = (s) => (s ? s.split('-').reverse().join('-') : '');
@@ -939,12 +885,10 @@ function osSupportText(o, osID) {
     default: return 'supported, no end date yet';
   }
 }
-// Rocky Linux, AlmaLinux, RHEL: dnf instead of apt.
 const isEL = (f) => ['rocky', 'almalinux', 'rhel'].includes(f?.os_id);
 const autoTool = (f) => (isEL(f) ? 'dnf-automatic' : 'unattended-upgrades');
 const distName = (f) => ({ ubuntu: 'Ubuntu', rocky: 'Rocky Linux', almalinux: 'AlmaLinux', rhel: 'Red Hat', sles: 'SUSE', 'opensuse-leap': 'openSUSE', 'opensuse-tumbleweed': 'openSUSE', alpine: 'Alpine' })[f?.os_id] || 'Debian';
 const PKG_MGR = { apt: 'apt (Debian, Ubuntu)', dnf: 'dnf (Rocky Linux, AlmaLinux, RHEL)', zypper: 'zypper (SUSE, openSUSE)', apk: 'apk (Alpine)' };
-// No CVE lookup for this OS yet (a note on the Applications tab).
 function noCVEsNote(f) {
   if (f.os_id === 'rhel') return 'CVEs are not looked up for RHEL yet.';
   if (f.os_id === 'sles' && /^15/.test(f.os_version || '')) return "CVEs are not looked up for SLES 15 yet: SUSE's data for it is split per module, not per system.";
@@ -957,8 +901,6 @@ function upgradedBy(by) {
   if (by?.startsWith('user:')) return `${by.slice(5)} via apt`;
   return 'apt';
 }
-// Card badges besides the state: automatic updates (failed systemd services
-// and the OS support end are reasons of the state).
 function healthBadges(a) {
   const h = a.facts?.health, out = [];
   if (h?.auto_updates === 'on') out.push(html`<span class="badge info xs" title="Automatic updates (${autoTool(a.facts)}) are on">auto</span>`);
@@ -979,7 +921,6 @@ function verPill(a) {
   const tip = a.core_latest ? (latest ? 'latest agent version' : `latest is ${a.core_latest}`) : 'no agent files on the master yet';
   return html`<span class="verpill ${latest ? 'ok' : 'old'}" title="${tip}">agent ${a.core_version}</span>${a.desired_core ? html`<span class="verpill busy" title="change requested"><span class="spin" style="width:9px;height:9px"></span> → ${a.desired_core}</span>` : ''}`;
 }
-// The report-only badge; "report locked" when the device itself locked it.
 const roBadge = (a) => (a.report_locked
   ? html`<span class="badge info" title="Report only, locked on the device itself.">${icon('lock')} report locked</span>`
   : html`<span class="badge info" title="Only reports: no checks, installs or reboots">${icon('pause')} report only</span>`);
@@ -1005,8 +946,6 @@ function sevBadge(c) {
   const from = { osv: 'CVSS score from the OSV record', nvd: 'CVSS score from NVD', distro: "the distribution's own rating (no CVSS score yet)" }[c.src] || 'no rating yet';
   return html`<span class="badge ${cls} xs" title="${from}">${SEV[c.level] || 'unknown'}${c.scored ? ' ' + c.score.toFixed(1) : ''}</span>`;
 }
-// reload: fetches the device again and returns this application's
-// vulnerabilities, after accepting or undoing.
 function openCves(appName, v, reload) {
   const pct = (x) => (x >= 0.1 ? Math.round(x * 100) + '%' : x >= 0.001 ? (x * 100).toFixed(1) + '%' : '<0.1%');
   const sum = [v.fixable ? `${v.fixable} fixed by an update` : '', v.open ? `${v.open} without a fix yet` : '', v.minor ? `${v.minor} minor` : '', v.accepted ? `${v.accepted} accepted` : '']
@@ -1126,14 +1065,10 @@ async function saveLayout(groupsOrder, lists) {
 
 const FILTER_CHIPS = [['all', 'No filter'], ['problem', 'Problem'], ['attention', 'Attention'], ['down', 'Down'], ['reboot', 'Reboot']];
 const TYPE_TABS = [['all', 'All'], ['agent', 'Agents'], ['local', 'Agentless'], ['virtual', 'Virtual']];
-// Filter, type, search (and on List the sort) of Devices → Cards and List
-// pages, kept while the website is open so going back to a list finds it as left.
 const listMem = { overview: {}, devices: {} };
-// The device type switch next to the filter chips.
 const typeTabs = (cur) => TYPE_TABS.map(([k, l]) => html`<button class="${cur === k ? 'on' : ''}" data-act="type" data-t="${k}">${l}</button>`);
 function agentMatches(a, f, q, groups, type) {
   const u = a.updates || {};
-  // Virtual devices: only under All and Virtual, and never in a filter chip.
   if (isVirtual(a) ? (type !== 'all' && type !== 'virtual') || (f !== 'all' && !a.checks?.svc_total) : type === 'virtual') return false;
   if (type === 'agent' && (isLocal(a) || isVirtual(a))) return false;
   if (type === 'local' && !isLocal(a)) return false;
@@ -1152,22 +1087,13 @@ function filterChips(agents, cur, test) {
   return FILTER_CHIPS.map(([k, l]) => html`<button class="chip ${cur === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}<span class="n">${agents.filter((a) => test(a, k)).length}</span></button>`);
 }
 let lastDashSub = '';
-// The page the Devices menu opens on (Settings → General → History & display),
-// and the one a device page goes back to before any Devices page was open.
 const devicesHome = () => (session.devices_home === 'list' ? 'list' : 'cards');
 const backSub = () => lastDashSub || devicesHome();
 
-// The summary tiles at the top of Devices → Cards and Devices → List, from
-// GET overview. They count every device, whatever filter the page shows.
 function statTiles(d) {
   const A = d.agents;
-  // Virtual devices count once they have Passive Pushes.
   const active = [...A.filter((a) => a.status !== 'pending'), ...virtualDevs(d).filter((v) => v.checks?.svc_total)];
-  // Devices OK: every device (not pending) by its state;
-  // maintenance, unreachable, unknown and not yet checked are counted
-  // but are not OK.
   const cnt = { ok: 0, att: 0, prob: 0, down: 0, other: 0 };
-  // Unreachable devices, per device they are cut off behind: the cause, once.
   const behind = new Map();
   for (const a of active) {
     const ds = devState(a);
@@ -1222,8 +1148,6 @@ function statTiles(d) {
 
 function Dashboard() {
   lastDashSub = 'cards';
-  // arrange: the layout is unlocked (admins only). Never stored: every
-  // page load starts locked.
   const st = { filter: 'all', type: 'all', q: '', sel: new Set(), data: null, folded: new Set(), drag: null, arrange: false, ...listMem.overview };
   const remember = () => { listMem.overview = { filter: st.filter, type: st.type, q: st.q, folded: st.folded }; };
   const arranging = () => canChange() && st.arrange;
@@ -1249,9 +1173,6 @@ function Dashboard() {
         <div class="foot"><span>${L.last_check ? html`${when(L.last_check, 'Services checked ')}.` : 'waiting'}</span></div>
       </div>`;
   }
-  // Footer of an online agent tile: when its updates and its services were
-  // last checked. Services: the agent's last contact (it is a service itself
-  // and brings the disk, memory and CPU readings), or a later outside check.
   function checkedLine(a) {
     const parts = [];
     if (a.updates?.checked_at) parts.push(when(a.updates.checked_at, 'Updates checked '));
@@ -1259,8 +1180,6 @@ function Dashboard() {
     if (svc) parts.push(when(svc, 'Services checked '));
     return parts.length ? html`${parts.map((p, i) => html`${i ? '. ' : ''}${p}`)}.` : 'online';
   }
-  // A virtual device: dashed and neutral, a dash in the middle; only its
-  // unreachable state is shown (it is not checked itself).
   function virtualCard(a) {
     const ds = devState(a);
     if (ds) {
@@ -1349,10 +1268,8 @@ function Dashboard() {
     const d = st.data;
     if (!d || st.drag) return;
     remember();
-    // A newer master found but not running yet (administrators only).
     const mu = $('#d-mupd'), M = d.master_update;
     if (mu) mu.textContent = M ? `Update available: ${M.version}${M.test ? ' (test build)' : ''}` : '';
-    // Layout lock: locked by default; unlocked, cards and groups can be dragged.
     const ab = $('#d-arrange');
     if (ab) setHTML(ab, st.arrange
       ? html`<button class="btn primary" data-act="arrange" title="Lock the layout again">${icon('unlock')} Lock layout</button>`
@@ -1364,7 +1281,6 @@ function Dashboard() {
     setHTML($('#d-pend'), pending && canChange() ? html`<div class="notice row"><span><b>${pending} device${pending === 1 ? ' is' : 's are'} waiting for approval.</b> ${pending === 1 ? 'It receives' : 'They receive'} no commands until approved.</span><span class="spacer"></span>
       <button class="btn primary sm" data-act="review">${icon('check')} Review</button></div>` : '');
     setHTML($('#d-stats'), statTiles(d));
-    // The tiles below also show the virtual devices; the counts above do not.
     const D = [...A, ...d.vdev].sort((x, y) => (x.order ?? 0) - (y.order ?? 0));
     setHTML($('#d-chips'), filterChips(D, st.filter, (a, f) => agentMatches(a, f, st.q, d.groups, st.type)));
     setHTML($('#d-type'), typeTabs(st.type));
@@ -1504,7 +1420,6 @@ function Dashboard() {
         render();
       },
       approve: (t) => approveModal(st.data.agents.find((a) => a.id === t.dataset.id), st.data.groups),
-      // One waiting device: approve it here; more: Devices → List lists them.
       review: () => {
         const pend = st.data.agents.filter((a) => a.status === 'pending');
         if (pend.length === 1) approveModal(pend[0], st.data.groups);
@@ -1545,8 +1460,6 @@ function lastReboot(a) {
 const clipText = (s, n) => (s && s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
 const osShort = (f) => (f.os_id && f.os_version ? f.os_id.charAt(0).toUpperCase() + f.os_id.slice(1) + ' ' + f.os_version : osLabel(f));
 
-// Devices → List: every device in a table, plus adding, approving and
-// grouping them. cmd 'add' (#/devices/list/add) opens Add a device.
 function DeviceList([, cmd]) {
   lastDashSub = 'list';
   const st = { filter: 'all', type: 'all', q: '', data: null, sort: 'name', dir: 1, ...listMem.devices, tokens: [], probes: null, addType: 'agent', lastCmd: null, addM: null, grpM: null,
@@ -1593,19 +1506,12 @@ function DeviceList([, cmd]) {
     if (!a.online) return html`<span class="c-red">offline</span><span class="dim">, seen ${when(a.last_seen)}</span>`;
     return a.updates?.checked_at ? when(a.updates.checked_at) : html`<span class="dim">waiting for first check</span>`;
   }
-  // Unfolded devices: their ping and services below them. Not kept: a new
-  // visit starts folded. Virtual devices bring their services in the
-  // overview; others are fetched (agents/{id}) on unfolding and with every
-  // refresh while open.
   const foldable = (a) => {
     if (a.status === 'pending' || a.upstream) return false;
     if (isVirtual(a)) return !!a.checks?.services?.length;
     const L = chk(a);
     return !!L && (!!L.ping_info || L.svc_total + L.svc_paused > 0);
   };
-  // A group's dot: the worst state of all its devices (whatever the filter):
-  // Problem, Attention, unreachable, maintenance, OK. Waiting, unknown and
-  // pending devices and virtual ones without checks do not count.
   const groupDot = (all) => {
     let w = -1;
     for (const a of all) {
@@ -1616,7 +1522,6 @@ function DeviceList([, cmd]) {
     }
     return ['on', 'maint', 'unr', 'att', 'off'][w] || '';
   };
-  // Open or close the service lines of a list of devices: closes when all are open.
   async function foldList(list) {
     if (list.length && list.every((a) => st.open.has(a.id))) { for (const a of list) st.open.delete(a.id); return render(); }
     for (const a of list) st.open.add(a.id);
@@ -1670,7 +1575,6 @@ function DeviceList([, cmd]) {
     const groups = [...d.groups].sort((x, y) => byText(x.name, y.name));
     const known = new Set(groups.map((g) => g.id));
     const inSec = (key) => (a) => (key === '' ? !known.has(a.group_id) : a.group_id === key);
-    // Hidden groups (st.hid): only their title row. Not kept between visits.
     const hidden = (key) => groups.length > 0 && st.hid.has(key);
     const secs = [...groups.map((g) => [g.name, g.id]), ['Ungrouped', '']]
       .map(([name, key]) => [name, shown.filter(inSec(key)), key, A.filter(inSec(key))])
@@ -1685,8 +1589,6 @@ function DeviceList([, cmd]) {
     }
     if (!A.length) return setHTML($('#l-table'), html`<div class="panel empty"><div class="big">🛰️</div><div>No devices yet.</div>${ifChange(html`<div style="margin-top:14px"><button class="btn primary" data-act="add">${icon('plus')} Add your first device</button></div>`)}</div>`);
     if (!shown.length) return setHTML($('#l-table'), html`<div class="panel empty">No devices match this filter.</div>`);
-    // The group row: hide/show its devices, its name and count, its state
-    // dot in the State column, and a button for its devices' services.
     const grpHead = (name, list, key, all) => {
       const fl = st.grpShown.get(key), open = fl.length && fl.every((a) => st.open.has(a.id)), dot = groupDot(all), hid = hidden(key);
       return html`<tr class="grow"><td colspan="2"><button type="button" class="grpbtn ${hid ? '' : 'open'}" data-act="grp-hide" data-g="${key}" title="${hid ? 'Show' : 'Hide'} the devices in ${name}">${icon('chev')}</button>${name} <span class="dim small">${list.length}</span></td>
@@ -1750,20 +1652,12 @@ function DeviceList([, cmd]) {
   };
 }
 
-// Devices → Map: Network ("Connected via" tree), Monitoring (who checks
-// what) and Full map (both). Colours refresh in place; the drawing is only
-// rebuilt when the tree changes.
 function MapPage() {
   lastDashSub = 'map';
   const W = 176, H = 40, ROW = 52, GAP = 112, PAD = 8;
-  // view: zoom k and offset x/y of the drawing (fitted to the screen on every
-  // visit and view change, never stored); size: the drawing's own size.
   const st = { key: '', data: null, mode: 'network', nodes: new Map(), view: null, size: null, hh: 0 };
   const byText = (x, y) => String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' });
   const VIEWS = [['network', 'Network'], ['monitor', 'Monitoring'], ['full', 'Full map']];
-  // Monitoring colour: ok (green), bad (red), unr (unreachable) or unk
-  // (grey), with a short status; a third value marks a device that is down
-  // itself (its dot flashes).
   function health(a) {
     if (!a) return ['ok', 'the master'];
     if (isVirtual(a)) {
@@ -1789,12 +1683,7 @@ function MapPage() {
     if (x) return ['bad', `online · ${checksDownText(x)}${checksFailText(x) ? ` · ${checksFailText(x)}` : ''}`];
     return ['ok', a.status === 'report_only' ? (a.report_locked ? 'online (report locked)' : 'online (report only)') : 'online'];
   }
-  // The remote probe that checks a device (agentless, or an agent device's services), or null.
   const checker = (a) => (a ? (isLocal(a) ? a.local.probe : a.checks?.probe) || null : null);
-  // The tree of a view. Each node: { id, a, depth, kids, remote }.
-  // The network views also show the virtual devices and, with Upstream on,
-  // start at the cloud: the master hangs under its own "Connected via" (or
-  // the cloud), the devices without one under the master.
   function tree(d, mode) {
     const net = mode !== 'monitor';
     const cloud = net && d.upstream?.enabled ? (d.virtuals || []).find((v) => v.special === 'upstream') || null : null;
@@ -1803,7 +1692,6 @@ function MapPage() {
     const rootA = A.find((a) => a.is_master && a.status !== 'pending' && !isLocal(a)) || null;
     const masterID = rootA ? rootA.id : 'root';
     const byID = new Map(A.map((a) => [a.id, a]));
-    // The devices above the master: they hang under the cloud, not under the master.
     const aboveMaster = new Set();
     if (cloud) for (let x = rootA?.via && byID.get(rootA.via.id); x && !aboveMaster.has(x.id); x = x.via && byID.get(x.via.id)) aboveMaster.add(x.id);
     const kids = new Map();
@@ -1831,10 +1719,8 @@ function MapPage() {
     for (const a of A) if (a !== rootA && !seen.has(a.id)) root.kids.push(node(a.id, a, false, 1));
     return root;
   }
-  // Positions: leaves take the next free row; a parent is centred on its children.
   function place(root) {
     let row = 0;
-    // The cloud reaches above and below its row.
     const top = isVirtual(root.a) ? 20 : 0, bottom = isVirtual(root.a) ? 22 : 0;
     const all = [];
     (function walk(n, parent) {
@@ -1848,16 +1734,11 @@ function MapPage() {
     if (top && root.y < PAD + top) { const dy = PAD + top - root.y; all.forEach((n) => { n.y += dy; }); row += dy / ROW; }
     return { all, w: PAD * 2 + (depth + 1) * W + depth * GAP, h: PAD * 2 + top + bottom + Math.max(1, row) * ROW - (ROW - H) };
   }
-  // The state of the tree line to device k (under n): live (both ends answer:
-  // a slow pulse runs toward the master; a service down does not stop it),
-  // bad (k itself is down: red, still) or neither (unknown, maintenance, cut).
   function lineState(n, k, mode) {
     const cut = mode !== 'monitor' && !!k.a?.unreach;
     const kh = health(k.a), nh = health(n.a), alive = (h) => ['ok', 'bad', 'part', 'virt'].includes(h[0]) && !h[2];
     return { cut, live: !cut && alive(kh) && alive(nh), bad: !cut && !!kh[2] };
   }
-  // Tree lines: an S-curve from parent to child, dashed to an unreachable
-  // device with a ✕ where the break starts; a pulse runs toward the master.
   function lines(all, mode) {
     const out = [];
     for (const n of all) {
@@ -1875,7 +1756,6 @@ function MapPage() {
     }
     return out;
   }
-  // Full map: a dotted line from each remote probe to the devices it checks.
   function checkLines(all) {
     const at = new Map(all.map((n) => [n.id, n]));
     const out = [];
@@ -1891,9 +1771,6 @@ function MapPage() {
     const a = n.a, p = checker(a);
     return `${a ? a.name : 'Master'}: ${health(a)[1]}${p ? ` · checked by ${p.name}` : ''}${a?.via ? ` · connected via ${a.via.name}` : ''}`;
   }
-  // Upstream: a layered cloud in its state colour that breathes, with a
-  // highlight drifting across and an edge that lights up as the pulses of
-  // its lines arrive (every 2.5 s, in step with them).
   const CLOUD = 'M30 58 A20 20 0 0 1 26 18 A26 26 0 0 1 72 -2 A32 32 0 0 1 128 6 A22 22 0 0 1 156 30 A16 16 0 0 1 150 58 Z';
   function cloudSub(u) {
     if (!u || u.state === 'wait') return 'waiting';
@@ -1931,8 +1808,6 @@ function MapPage() {
         : html`<text x="30" y="${H / 2 + 4.5}">${clipText(name, 20)}</text>`}
       ${p ? html`<text class="tag" x="${W - 8}" y="${H / 2 + 11}" text-anchor="end">by ${clipText(p.name, 12)}</text>` : ''}</g>`;
   }
-  // Hover on the full map: the device, the devices above it (and their
-  // lines) and its checker (and that line) stay; the rest fades.
   function focus(id) {
     const svg = $('#map svg');
     if (!svg) return;
@@ -1945,7 +1820,6 @@ function MapPage() {
     for (let x = n; x.parent; x = x.parent) keep.push(`#map-${CSS.escape(x.parent.id)}`, `[data-k="t:${x.parent.id}:${x.id}"]`);
     const p = checker(n.a);
     if (p) keep.push(`#map-${CSS.escape(p.id)}`, `[data-k="c:${p.id}:${id}"]`);
-    // A probe: also the devices it checks.
     for (const m of st.nodes.values()) if (checker(m.a)?.id === id) keep.push(`#map-${CSS.escape(m.id)}`, `[data-k="c:${id}:${m.id}"]`);
     svg.querySelectorAll(keep.join(',')).forEach((e) => e.classList.add('hl'));
   }
@@ -1959,7 +1833,6 @@ function MapPage() {
     st.nodes = new Map(all.map((n) => [n.id, n]));
     const key = mode + '|' + all.map((n) => `${n.id}@${n.x},${n.y}${n.remote ? 'r' : ''}${n.a?.unreach ? 'u' : ''}/${checker(n.a)?.id || ''}`).join('|') + '|' + all.map((n) => (n.a ? n.a.name + '/' + devIP(n.a) : '')).join(',');
     if (key === st.key) {
-      // Same tree: only colours, pulses, ping times and status texts change.
       for (const n of all) {
         const g = document.getElementById('map-' + n.id);
         if (!g) continue;
@@ -2005,12 +1878,10 @@ function MapPage() {
     panZoom(svg);
     if (keep) { st.view = keep; apply(); } else fit();
   }
-  // Zoom and pan: the drawing sits in one group that is moved and scaled.
   function apply() {
     const v = st.view, g = $('#map-vp');
     if (v && g) g.setAttribute('transform', `translate(${v.x.toFixed(1)} ${v.y.toFixed(1)}) scale(${v.k.toFixed(4)})`);
   }
-  // Fit: the whole map on one screen (never larger than its own size).
   function fit() {
     const svg = $('#map svg');
     if (!svg || !st.size) return;
@@ -2173,7 +2044,6 @@ async function pingModal(a) {
   { acts: { close: () => closeModal(), job: () => openJob(p.job_id) } });
 }
 
-// Maintenance button and notice, on both device pages.
 function maintButton(a) {
   return ifChange(a.maint
     ? html`<button class="btn primary sm" data-act="maint-end" title="Restore all checks now">${icon('play')} End Maintenance</button>`
@@ -2217,8 +2087,6 @@ function AgentPage([id, tab]) {
   const st = { tab: ['updates', 'jobs', 'system', 'apps', 'services', 'proxmox'].includes(tab) ? tab : 'system', sel: new Set(), data: null, appsAll: false, pinging: false, checking: new Set() };
   st.hr = histState(id, () => render());
   const upd = () => st.data?.agent?.state?.updates || null;
-  // A security update: as the package manager marks it, or (apk, Tumbleweed)
-  // when it fixes a known CVE of the device.
   const secPkg = (s, p) => (s?.security_from_cve ? !!st.data?.agent?.vulns?.update_fixes?.[p.name]?.length : p.security);
   function header(a, groups) {
     const f = a.facts, cdown = agentChecksDown(a);
@@ -2255,7 +2123,6 @@ function AgentPage([id, tab]) {
       ${a.removing ? html`<div class="notice red">Uninstall requested — the agent will remove itself.</div>` : ''}
       ${conflictNotice(a)}`;
   }
-  // The More menu: the actions that change how Coremon handles the device.
   function agentMenu(a) {
     if (!canChange() || a.removing) return [];
     if (a.status === 'pending') return [['reject', 'trash', 'Reject', { danger: true }]];
@@ -2419,9 +2286,6 @@ function AgentPage([id, tab]) {
     ];
     return html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>${unitsPanel(a)}${networkPanel(f)}${(() => { const ch = checkHistory(a.checks, st.hr, false, a); return html`${ch}${metricGraphs(a, st.hr, !ch)}`; })()}${agentPanel(a)}${probePanel(a)}`;
   }
-  // Failed systemd services: each with Details (status and log on request)
-  // and, for admins, Ignore / Watch again. Ignored ones do not make the
-  // device a Problem; they stay ignored until Watch again.
   function unitsPanel(a) {
     const fu = failedUnits(a);
     if (!fu.known || (!fu.active.length && !fu.ignored.length && !fu.quiet.length)) return '';
@@ -2438,9 +2302,6 @@ function AgentPage([id, tab]) {
       <table class="tbl"><tbody>${fu.active.map((u) => row(u, 'failed'))}${fu.ignored.map((u) => row(u, 'ignored'))}${fu.quiet.map((u) => row(u, 'quiet'))}</tbody></table>
       ${more > 0 ? html`<div class="dim small" style="margin-top:6px">and ${more} more not listed by the agent.</div>` : ''}</div>`;
   }
-  // The remote console (Settings → General → Remote commands): one line at a
-  // time runs on the device, the output shows as it comes. "exit" ends the
-  // session; a line the agent refuses answers "Not allowed".
   async function consoleModal(a) {
     let ses;
     try { ses = (await POST(`agents/${id}/console/open`)).session; } catch (e) { return fail(e); }
@@ -2519,8 +2380,6 @@ function AgentPage([id, tab]) {
     m.el.querySelector('.console').addEventListener('mouseup', () => { if (!getSelection().toString()) inp.focus(); });
     inp.focus();
   }
-  // The Details popup of a failed service: its status and last log lines,
-  // fetched from the device only when an admin asks; nothing is kept.
   function unitModal(u) {
     const a = st.data.agent, ign = (a.ignored_units || []).includes(u);
     openModal(html`<h3>${u}</h3>
@@ -2546,7 +2405,6 @@ function AgentPage([id, tab]) {
       },
     });
   }
-  // Network: the main card, every address and how it was set, gateway and DNS.
   function networkPanel(f) {
     const n = f.nic;
     const card = n ? html`<span class="mono">${n.iface}</span>${n.phys ? html` on <span class="mono">${n.phys}</span>` : ''}${n.virtual ? html` <span class="dim small">(virtual card)</span>` : ''}` : null;
@@ -2562,7 +2420,6 @@ function AgentPage([id, tab]) {
     ];
     return html`<div class="panel panel-pad" style="margin-bottom:16px"><h2 style="margin:0 0 12px">Network</h2><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>`;
   }
-  // Proxmox VE host: its containers and VMs, as its agent last reported them.
   function proxmoxTab(a) {
     const G = a.guests, list = G?.guests || [];
     const gb = (n) => (n >= 1 << 30 ? (n / (1 << 30)).toFixed(1).replace(/\.0$/, '') + ' GB' : Math.round(n / (1 << 20)) + ' MB');
@@ -2585,7 +2442,6 @@ function AgentPage([id, tab]) {
     const known = (g) => (g.known
       ? html`<a class="gknown yes" href="#/device/${g.known.id}" title="Same ${g.by === 'mac' ? 'MAC address as its network card' : 'IP address'}">${icon('check')} ${g.known.name}</a>`
       : html`<span class="gknown no">no</span>`);
-    // Watched as a service on this device's Services tab: up while it runs.
     const monitor = (g) => {
       if (!canChange()) return g.svc ? html`<span class="badge info xs" title="Watched on the Services tab">monitored</span>` : '';
       if (g.svc) return html`<button class="btn ghost sm" data-act="guest-unmonitor" data-sid="${g.svc}" data-gid="${g.id}" title="Stop watching it on the Services tab">${icon('trash')} Remove</button>`;
@@ -2609,7 +2465,6 @@ function AgentPage([id, tab]) {
         <div class="dim small" style="margin-top:10px">Known: also a device in Coremon, with the same MAC address as its network card or else the same IP address. Only this node's guests are listed. Monitor adds a service to this device's Services tab: up while the guest runs, down when it is stopped, paused or gone from this node.</div>`
       : G.error ? '' : html`<div class="empty" style="padding:24px 0">No containers or VMs on this node.</div>`}</div>`;
   }
-  // Remote probe: the agentless devices this agent checks for the master.
   function probePanel(a) {
     const p = a.probe;
     if (!p) return '';
@@ -2632,7 +2487,6 @@ function AgentPage([id, tab]) {
       ${busy ? html`<div class="dim small" style="margin-top:10px"><span class="spin" style="width:10px;height:10px"></span> ${busy.type === 'probe.clear' ? 'Clear sent, not yet confirmed' : 'Check list sent, not yet confirmed'}…</div>` : ''}
     </div>`;
   }
-  // Services checked from outside, like those of an agentless device.
   function servicesTab(a) {
     const L = a.checks, out = L?.probe && L.probe.state !== 'ok' ? L.probe : null;
     const head = html`<div class="row" style="margin-bottom:12px"><span class="muted small">${L && L.address
@@ -2825,7 +2679,6 @@ async function localEditModal(a, groups, done) {
     },
   });
 }
-// Edit an agent device: display name, Connected via and group (ov: the overview).
 function agentEditModal(ov, ag, done) {
   openModal(html`<h3>Edit ${ag.name}</h3><form class="form" data-submit="save">
     <label class="field">Display name<input type="text" name="name" value="${ag.name}" maxlength="64" autofocus required></label>
@@ -2853,7 +2706,6 @@ function virtualEditModal(ov, v, done) {
     },
   });
 }
-// Upstream state in words: "Online · 3 of 3 answering · 14 ms".
 const upWord = { ok: 'Online', partial: 'Partly online', down: 'Offline', wait: 'Waiting for the first ping', off: 'Not set up' };
 const upClass = { ok: 'c-green', partial: 'c-amber', down: 'c-red', wait: 'dim', off: 'dim' };
 function upText(u) {
@@ -2861,7 +2713,6 @@ function upText(u) {
   const ms = u.rtt_us ? ` · ${fmtMs(u.rtt_us)}` : '';
   return html`<span class="${upClass[u.state] || 'dim'}">${upWord[u.state] || u.state}</span>${u.state === 'ok' || u.state === 'partial' || u.state === 'down' ? html`<span class="dim"> · ${u.answering} of ${u.total} answering${ms}</span>` : ''}`;
 }
-// The Upstream summary tile on Devices → Cards and List (Settings → Upstream).
 function upTile(u) {
   if (!u || !u.show_tile) return '';
   if (!u.enabled) {
@@ -2887,18 +2738,14 @@ async function localDelete(a, done) {
 }
 // ---- check history: bars, graphs, range picker and zoom ----
 
-// A window of history cells: from (start of the first cell), to (end), bw
-// (cell width in seconds). Without a picked window: the last 24 hours.
 const lastDay = (slot) => { const end = Math.floor(now() / slot) * slot; return { from: end - (86400 / slot - 1) * slot, to: end + slot, bw: slot }; };
 const cellsOf = (w) => Math.max(1, Math.round((w.to - w.from) / w.bw));
-// The time span of one cell; with the date when the window is longer than a day.
 function cellRange(t, w) {
   const [ad, at] = fmtDate(t).split(' '), [bd, bt] = fmtDate(t + w.bw).split(' ');
   if (w.to - w.from <= 86400 + w.bw) return `${at}–${bt}`;
   const dm = (d) => d.slice(0, 5);
   return ad === bd || bt === '00:00' ? `${dm(ad)} ${at}–${bt}` : `${dm(ad)} ${at} – ${dm(bd)} ${bt}`;
 }
-// Time labels along a window: at most about 12, on whole local hours or days.
 const tickCache = new Map();
 function timeTicks(from, to) {
   const k = `${from}|${to}|${session.time_zone || ''}`;
@@ -2917,20 +2764,15 @@ function timeTicks(from, to) {
   tickCache.set(k, out);
   return out;
 }
-// The width of a bucket in words: "5-minute", "2.5-hour", "1-day".
 const bwText = (bw) => (bw < 3600 ? `${bw / 60}-minute` : bw < 86400 ? `${+(bw / 3600).toFixed(1)}-hour` : `${+(bw / 86400).toFixed(1)}-day`);
-// The same as "5 minutes", "2.5 hours", "1 day".
 const bwPer = (bw) => { const [v, u] = bwText(bw).split('-'); return `${v} ${u}${v === '1' ? '' : 's'}`; };
 
-// Up/down history as a bar of cells (quarters of an hour or more); word:
-// 'ping', 'check' or 'reading'. zoom: the bar zooms (System tab).
 const plural = (w) => (w === 'push' ? 'pushes' : `${w}s`);
 function uptimeBar(hist, { word = 'ping', compact = false, zoom = false } = {}, w = lastDay(900)) {
   const by = new Map((hist || []).map((h) => [h.t, h])), n = cellsOf(w);
   const cells = [];
   for (let i = 0; i < n; i++) {
     const t = w.from + i * w.bw, h = by.get(t);
-    // Unreachable: every failure of the slot happened while a device above it was down.
     const unr = h && h.ok < h.n && (h.u || 0) >= h.n - h.ok;
     const cls = !h ? 'none' : h.ok === h.n ? 'ok' : unr ? 'unr' : h.ok === 0 ? 'bad' : 'part';
     const why = (h && h.f && h.ok < h.n ? `, failed: ${stepLabel(h.f)}` : '') + (h?.u ? `, ${h.u} while unreachable behind a device that was down or in maintenance` : '');
@@ -2943,8 +2785,6 @@ function uptimeBar(hist, { word = 'ping', compact = false, zoom = false } = {}, 
   const ticks = timeTicks(w.from, w.to);
   return html`${zb}<div class="upx">${ticks.map((k) => html`<span style="left:${((k.t - w.from) / (w.to - w.from)) * 100}%">${k.label}</span>`)}</div>`;
 }
-// A line graph over a window of buckets: the average as a line (gaps where
-// there is none), red bands where o.bad, the lowest and highest on hover.
 function lineGraph(w, pts, o) {
   const n = cellsOf(w), by = new Map((pts || []).map((r) => [r.t, r]));
   const slots = [];
@@ -2982,7 +2822,6 @@ function lineGraph(w, pts, o) {
       <div class="rttg-x">${xl.map((k) => html`<span style="left:${((k.t - w.from) / (w.to - w.from)) * 100}%">${k.label}</span>`)}</div></div>
     <div class="rttg-unit">${o.unit}</div></div>`;
 }
-// Round-trip times: the average per bucket, red where no ping was answered.
 function rttGraph(rtt, w = lastDay(300), zoom = false) {
   return lineGraph(w, rtt, {
     zoom, unit: 'ms', empty: zoom ? 'No round-trip times in this period.' : 'No round-trip times yet: the graph fills as pings are answered.',
@@ -2992,13 +2831,10 @@ function rttGraph(rtt, w = lastDay(300), zoom = false) {
   });
 }
 
-// The history of a device page: the picked range, the part zoomed into
-// (drag or click to zoom in, right-click to zoom out) and the buckets.
 const MIN_ZOOM = 3600;
 function histState(id, rerender) {
   const h = { range: 86400, zoom: null, data: null, key: '', at: 0, days: 7, drag: false, ac: null };
   h.win = () => (h.zoom ? { ...h.zoom } : { from: now() - h.range, to: now() });
-  // Fetch when the window or the graph width changed, or each minute while it ends now.
   h.load = async (force = false) => {
     const w0 = (sel) => [...document.querySelectorAll(`#a-body ${sel}`)].map((e) => e.clientWidth).filter((x) => x > 50);
     const g = w0('.hplot'), b = w0('.hbar');
@@ -3021,9 +2857,7 @@ function histState(id, rerender) {
     return h.apply({ from: Math.round(a), to: Math.round(b) });
   };
   h.zoomAt = (t, f) => { const w = h.win(), span = (w.to - w.from) * f; return h.zoomTo(t - span / 2, t + span / 2); };
-  // The title of the window: "last 7 days", or the zoomed-in part.
   h.label = () => (h.zoom ? `${fmtDate(h.zoom.from)} – ${fmtDate(h.zoom.to)}` : h.range === 86400 ? 'last 24 hours' : `last ${h.range / 86400} days`);
-  // The mouse on the graphs and bars ([data-zf]: start, [data-zt]: end of what they show).
   h.bind = (root) => {
     h.ac?.abort();
     h.ac = new AbortController();
@@ -3065,7 +2899,6 @@ function histState(id, rerender) {
   h.unbind = () => h.ac?.abort();
   return h;
 }
-// The range picker above the history of a device page.
 function histTools(h) {
   const opts = [1, 7, 30, 90].filter((d) => d <= h.days);
   if (!opts.includes(h.days)) opts.push(h.days);
@@ -3081,27 +2914,18 @@ const histActs = (h) => ({
   'hist-range': (t) => h.pick(+t.dataset.d),
   'hist-reset': () => h.reset(),
 });
-// An agentless device's address, in the Add and Edit forms.
 const ADDR_HINT = 'IPv4 or IPv6, or a name: the system that checks the device (Checked by) looks it up in DNS before every check, IPv4 first; IPv6 only when the name has no IPv4 address and that system has IPv6 connectivity. An IP address can belong to one device only, per checking system; several devices may use the same name.';
-// The address as shown: a name with the address its last check went to.
 const addrText = (L) => html`<span class="mono">${L.address}</span>${L.resolved ? html` <span class="dim small mono" title="The address the last check went to">→ ${L.resolved}</span>` : ''}`;
-// Sub-probes of a service check (the master's probe.Steps), in order.
 const STEP_LABEL = { lookup: 'Name lookup', connect: 'Connect', greeting: 'Greeting', tls: 'TLS handshake', cert: 'Certificate valid', cert_time: 'Valid in time', cert_days: 'Certificate days', http: 'HTTP status',
   query: 'Query', rcode: 'Server status', records: 'Records', expect: 'Expected value', time: 'Response time' };
 const stepLabel = (k) => STEP_LABEL[k] || k;
 const svcProto = (s) => (s.method === 'os_support' ? 'OS SUPPORT' : s.method === 'push' ? 'PASSIVE PUSH' : s.method === 'pve_guest' ? `PROXMOX GUEST ${s.guest}` : s.metric ? { disk: `DISK ${s.mount}`, memory: 'MEMORY', load: 'CPU' }[s.method] || '' : `${(s.method || 'tcp').toUpperCase()} ${s.port}`);
-// Disk, memory and load: the limit as text ("> 90% used", "< 10 GB free", "> 1.5 per core").
 const metricLimit = (s) => (s.method === 'disk' && s.limit_kind === 'free' ? `< ${s.limit} GB free` : s.method === 'load' ? `> ${s.limit} per core` : `> ${s.limit}% used`);
-// The disk size or total memory of the last reading: the master's text ends
-// with "… of 100 GB" for disk and memory.
 const metricTotal = (s) => (s.method === 'load' ? '' : (/ of (\S+ [KMGT]?B)$/.exec(s.banner || '') || [])[1] || '');
 const metricVal = (s, v) => (s.method === 'load' ? v.toFixed(2) : s.limit_kind === 'free' ? `${v.toFixed(1)} GB` : `${Math.round(v)}%`);
-// What a service checks beyond its port: the HTTPS host and path, or the DNS question.
 const svcTarget = (s) => (s.method === 'https' ? ` · ${s.host}${s.path !== '/' ? s.path : ''}` : s.method === 'dns' ? ` · ${s.rtype} ${s.host}`
   : s.method === 'cert' ? ` · ${s.host}` : '');
-// A certificate check's web address as typed: name, and the port when not 443.
 const certAddr = (s) => (s.port && s.port !== 443 ? `${s.host.includes(':') ? `[${s.host}]` : s.host}:${s.port}` : s.host || '');
-// How the last check went per sub-probe: ✓ passed, ✗ failed, – not reached.
 function svcSteps(s) {
   if (!s.steps || s.steps.length < 2 || !s.last_check || s.paused || s.reverse) return '';
   const at = s.last_error ? s.steps.indexOf(s.failed) : -1;
@@ -3115,10 +2939,8 @@ function svcSteps(s) {
 function svcState(s) {
   if (s.paused) return html`<span class="badge mute xs">paused</span>`;
   if (s.stale) return html`<span class="badge mute xs" title="The agent is offline.">unknown</span>`;
-  // Measured: readings in a row past the limit, instead of retries.
   const tries = s.metric ? (n) => `${n} of ${s.readings} past the limit` : s.method === 'pve_guest' ? (n) => `${n} of ${s.readings} not running` : (n) => `retry ${n} of ${s.retries}`;
   if (!s.checked) return s.fails ? html`<span class="badge upd xs" title="${s.last_error || ''}">${tries(s.fails)}</span>` : html`<span class="badge mute xs">waiting</span>`;
-  // Disk, memory and CPU load are not "up" but within their limit: "ok".
   const up = s.metric ? 'ok' : 'up';
   if (s.up) return s.fails ? html`<span class="badge upd xs" title="${s.last_error || ''}">${up} · ${tries(s.fails)}</span>` : html`<span class="badge ok xs">${up}</span>`;
   return html`<span class="badge sec xs" title="${s.last_error || ''}">down</span>`;
@@ -3129,9 +2951,6 @@ function pingState(P) {
   if (P.up) return P.fails ? html`<span class="badge upd xs" title="${P.last_error || ''}">up · no answer ${P.fails} of ${P.down_after}</span>` : html`<span class="badge ok xs">up</span>`;
   return html`<span class="badge sec xs" title="${P.last_error || ''}">down</span>`;
 }
-// The settings of one check method, built from the method table the
-// master sends (svc_methods). vals: the service's current values, or null
-// for the method's defaults; fixed: settings a default service decides.
 function methodFields(m, vals, fixed = {}) {
   const v = (fd) => (fixed[fd.key] !== undefined ? fixed[fd.key] : vals && vals[fd.key] !== undefined && vals[fd.key] !== '' ? vals[fd.key] : fd.default ?? (fd.type === 'bool' ? false : ''));
   const hint = (fd) => (fd.hint ? html`<div class="dim small">${fd.hint}</div>` : '');
@@ -3164,10 +2983,8 @@ function methodValues(m, f) {
 }
 function serviceModal(dev, svc, presets0, lim, methods, done) {
   const isNew = !svc;
-  // Disk, memory and load need an agent on the device.
   const presets = presets0.filter((p) => !p.agent || !isLocal(dev));
   const canPing = isNew && (chk(dev)?.ping_mode ?? 'removed') === 'removed';
-  // Agentless devices start with the ping; on an agent device it is optional.
   const pingFirst = canPing && isLocal(dev);
   const p0 = presets[0];
   const s = svc || (pingFirst ?{ preset: 'ping', name: 'Ping', port: '', method: 'tcp', greeting: false, interval: lim.interval, retries: lim.retries, timeout: lim.timeout, reverse: false }
@@ -3175,19 +2992,14 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
   const groups = [...new Set(presets.map((p) => p.group))];
   const method = (k) => methods.find((m) => m.key === (k || 'tcp')) || methods[0];
   let lastPresetName = s.preset === 'ping' ? '' : (presets.find((p) => p.key === s.preset) || {}).name || '';
-  // Draws the method's settings: the service's own values while it keeps
-  // its method, otherwise the defaults (a default service may bring some).
   const drawFields = (f, keep) => {
     const m = method(f.method.value), p = presets.find((x) => x.key === f.preset.value);
     let vals = keep ? s : null;
-    // A certificate check shows its web address with the port in it.
     if (vals && m.key === 'cert') vals = { ...vals, host: certAddr(vals) };
-    // A default service brings its own certificate choice (Proxmox: self-signed).
     if (!vals && p && m.key === 'https') vals = { cert_valid: !!p.cert_valid, cert_days: 14 };
     const fixed = p && m.key === 'tcp' ? { greeting: p.greeting } : {};
     setHTML($('#svc-fields'), html`${methodFields(m, vals, fixed)}`);
   };
-  // Disk, memory and load: only the name, the filesystem (disk), the limit and the readings in a row.
   const metricDef = { disk: [90, 3], memory: [90, 5], load: [1.5, 5] };
   const drawMetric = (f, p) => {
     const keep = svc && svc.preset === p.key, m = p.method;
@@ -3215,7 +3027,6 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
   };
   let lastPreset = s.preset || ''; // the service the Check list was last built for
   const fill = (f) => {
-    // A Passive Push has a form of its own.
     if (f.preset.value === 'push') { closeModal(); pushModal(dev, null, done); return; }
     const ping = f.preset.value === 'ping';
     const p = presets.find((x) => x.key === f.preset.value), met = !!p?.agent;
@@ -3225,7 +3036,6 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
     $('#svc-metric').style.display = met ? '' : 'none';
     const cert = p?.method === 'cert';
     $('#svc-title').textContent = isNew ? `Add a service to ${dev.name}${addr && !met && !ping && !cert ? ` on ${addr}` : ''}` : `Edit ${s.name}`;
-    // A certificate check: the port is part of its web address; it runs once an hour by default.
     $('#svc-port').style.display = cert ? 'none' : '';
     if (isNew && cert && +f.interval.value === lim.interval) f.interval.value = 3600;
     if (isNew && !cert && +f.interval.value === 3600) f.interval.value = lim.interval;
@@ -3237,8 +3047,6 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
       return drawMetric(f, p);
     }
     f.port.disabled = !!p;
-    // Only the check methods that suit the service (a custom port: all of
-    // them); another service starts with its own method.
     const allowed = p ? methods.filter((m) => (p.methods || ['tcp']).includes(m.key)) : methods.filter((m) => m.key !== 'cert');
     let cur = f.method.value;
     if (f.preset.value !== lastPreset) cur = p ? (p.methods || ['tcp'])[0] : 'tcp';
@@ -3253,13 +3061,11 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
       if (!f.name.value || f.name.value === lastPresetName || f.name.value === 'Ping') f.name.value = p.name;
       lastPresetName = p.name;
     } else if (lastPresetName || f.name.value === 'Ping') {
-      // From a default service to Custom: the admin fills in everything.
       if (f.name.value === lastPresetName || f.name.value === 'Ping') f.name.value = '';
       f.port.value = ''; lastPresetName = '';
     }
     drawFields(f, f.preset.value === (s.preset || '') && f.method.value === (s.method || 'tcp'));
   };
-  // The address the service is checked on (an agent device without checks yet: its first one).
   const addr = chk(dev)?.address || (dev.check_addrs || [])[0] || '';
   openModal(html`<h3 id="svc-title">${isNew ? `Add a service to ${dev.name}` : `Edit ${s.name}`}</h3>
     <form class="form" data-submit="save">
@@ -3321,8 +3127,6 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
   });
   fill($('.modal form'));
 }
-// Certificate Validity "Show": the certificate the last check saw (also when
-// it failed), with its chain, every name it is valid for and the connection.
 function certModal(s) {
   const c = s?.cert;
   if (!c) return;
@@ -3358,12 +3162,10 @@ function certModal(s) {
     acts: { close: () => closeModal() },
   });
 }
-// Where an agent device's services are checked: the address and who checks them.
 async function checksModal(a, done) {
   let pa = { agents: [], max: 200 };
   try { pa = await GET('probe-agents'); } catch { /* only Master can be chosen */ }
   const addrs = a.check_addrs || [];
-  // No checks yet: the defaults, stored on Save for the services to come.
   const L = a.checks || { address: addrs[0] || '', probe: null }, cur = L.probe?.id || '';
   const other = !addrs.includes(L.address);
   openModal(html`<h3>Checks of ${a.name}</h3>
@@ -3390,12 +3192,8 @@ async function checksModal(a, done) {
     },
   });
 }
-// A virtual device: its place in the network, its Passive Pushes and the
-// devices connected via it. Not checked itself, so no tabs, history or
-// maintenance.
 function VirtualPage([id]) {
   const st = { d: null };
-  // The Services-tab actions work on the device's own view (sst.data.agent).
   const sst = { data: { agent: null }, checking: new Set(), pinging: false };
   function pushes(v) {
     sst.data.agent = v;
@@ -3429,7 +3227,6 @@ function VirtualPage([id]) {
   }
   const refresh = () => view?.refresh?.();
   const vmenu = () => (canChange() ? [['edit', 'edit', 'Edit', { title: 'Name, Connected via and group' }], ['delete', 'trash', 'Delete…', { danger: true }]] : []);
-  // After a change the answer is the device's own view: shown again with a fresh overview.
   const sacts = serviceActs(sst, id, refresh);
   return {
     interval: 5000,
@@ -3453,8 +3250,6 @@ function VirtualPage([id]) {
   };
 }
 
-// The Ping and Services history of a device's System tab. L: its checks;
-// dev: the agent device, for the OS support timeline.
 function checkHistory(L, h, agentless, dev) {
   if (!L) return '';
   const P = L.ping_info, on = L.ping, svcs = L.services || [];
@@ -3578,7 +3373,6 @@ function LocalPage([id, tab]) {
 function pauseBtn(paused, act, extra) {
   return html`<button class="btn ghost sm iconbtn" data-act="${act}" ${raw(extra)} title="${paused ? 'Resume: check it again' : 'Pause: stop checking it for now'}">${icon(paused ? 'play' : 'pause')}</button>`;
 }
-// st: the page state (pinging, checking); L: the device's checks (may be null).
 function servicesTable(st, L) {
   const svcs = L?.services || [], P = L?.ping_info;
   if (!svcs.length && !P) return html`<div class="panel empty">No services</div>`;
@@ -3609,8 +3403,6 @@ function servicesTable(st, L) {
           ${ifChange(html`${pauseBtn(s.paused, 'svc-pause', `data-sid="${esc(s.id)}"`)}<button class="btn ghost sm iconbtn" data-act="svc-edit" data-sid="${s.id}" title="Edit">${icon('edit')}</button><button class="btn danger sm iconbtn" data-act="svc-delete" data-sid="${s.id}" title="Delete">${icon('trash')}</button>`)}</div></td>
       </tr>`))}</tbody></table></div>`;
 }
-// OS support as a timeline from the release date (or the day Coremon first
-// saw the device) to the end of support; the warning days shaded amber.
 function supportLine(o, s, since) {
   if (!o) return html`<span class="dim small">no support dates known</span>`;
   if (!o.end) return html`<span class="small c-green">Supported, no end date announced</span>`;
@@ -3656,8 +3448,6 @@ function osSupportModal(dev, s, done) {
     },
   });
 }
-// A Proxmox container or VM: up while it runs, decided from the guest list
-// the host's agent sends (no Check now: Refresh on the Proxmox tab).
 function guestRow(st, s) {
   return html`<tr class="${s.paused ? 'dimrow' : ''}">
     <td class="nowrap">${svcState(s)}${s.checked && !s.paused && !s.stale ? html`<div class="dim small">${dur(now() - s.since)}</div>` : ''}</td>
@@ -3696,7 +3486,6 @@ function pushAddr(devId, sid, redraw) {
   }
   return pushAddrs.get(k) || '';
 }
-// 5 minutes, 1 hour, 1 hour 30 minutes, 2 days.
 function durWords(sec) {
   const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
   const u = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -3705,7 +3494,6 @@ function durWords(sec) {
 }
 const graceSec = (iv, pct) => Math.max(60, Math.floor((iv * pct) / 100));
 const graceText = (iv, pct) => (pct ? `${pct}% (${durWords(graceSec(iv, pct))})` : '1 minute');
-// One address with a copy button.
 const copyRow = (label, url) => html`<div class="pushaddr"><span class="dim small">${label}</span><code class="mono small">${url || '…'}</code>
   <button type="button" class="btn ghost sm iconbtn" data-copy="${url}" title="Copy" ${url ? '' : 'disabled'}>${icon('copy')}</button></div>`;
 function pushRow(st, s, devId, redraw) {
@@ -3724,13 +3512,10 @@ function pushRow(st, s, devId, redraw) {
       ${ifChange(html`${pauseBtn(s.paused, 'svc-pause', `data-sid="${esc(s.id)}"`)}<button class="btn ghost sm iconbtn" data-act="svc-edit" data-sid="${s.id}" title="Edit">${icon('edit')}</button><button class="btn danger sm iconbtn" data-act="svc-delete" data-sid="${s.id}" title="Delete">${icon('trash')}</button>`)}</div></td>
   </tr>`;
 }
-// Add or edit a Passive Push. dev: the device (agent, agentless or virtual);
-// done gets the device's new view.
 function pushModal(dev, s, done) {
   const isNew = !s, P = s?.push || { grace_pct: 10, only_ip: false, ips: [] };
   const iv0 = s?.interval || 3600, u0 = iv0 % 86400 === 0 ? 86400 : iv0 % 3600 === 0 ? 3600 : 60;
   const L = chk(dev);
-  // No IP address of its own to compare calls with: a virtual device, or an agentless one known by a name.
   const named = isLocal(dev) && !/^[\d.]+$|:/.test(L?.address || '');
   const needIPs = isVirtual(dev) || named;
   const own = isLocal(dev) ? [L.address] : isVirtual(dev) ? [] : dev.check_addrs || [];
@@ -3786,7 +3571,6 @@ function pushModal(dev, s, done) {
         closeModal();
         done?.(res);
         if (!isNew) return toast('Saved', 'ok');
-        // A new Passive Push: show it again with its addresses, ready to copy.
         const list = (chk(res) || {}).services || [];
         const n = list.filter((x) => x.method === 'push').pop();
         toast(`${body.name} added — call its address to start`, 'ok');
@@ -3799,7 +3583,6 @@ function pushModal(dev, s, done) {
   drawIP(f);
   if (!isNew && canChange()) GET(`locals/${dev.id}/services/${s.id}/push`).then(fillAddrs).catch((e) => setHTML($('#hb-addrs'), html`<span class="c-red small">${e.message}</span>`));
 }
-// Disk, memory or load: measured by the device's own agent every minute (no Check now).
 function metricRow(st, s) {
   return html`<tr class="${s.paused ? 'dimrow' : ''}">
     <td class="nowrap">${svcState(s)}${s.checked && !s.paused ? html`<div class="dim small">${dur(now() - s.since)}</div>` : ''}</td>
@@ -3814,11 +3597,8 @@ function metricRow(st, s) {
       ${ifChange(html`${pauseBtn(s.paused, 'svc-pause', `data-sid="${esc(s.id)}"`)}<button class="btn ghost sm iconbtn" data-act="svc-edit" data-sid="${s.id}" title="Edit">${icon('edit')}</button><button class="btn danger sm iconbtn" data-act="svc-delete" data-sid="${s.id}" title="Delete">${icon('trash')}</button>`)}</div></td>
   </tr>`;
 }
-// The 24-hour graph of a disk, memory or load service: five-minute
-// averages (lowest and highest on hover), with the limit as a dashed line.
 function valGraph(s, vals = s.vals, w = lastDay(300), zoom = false) {
   const pct = s.method !== 'load' && s.limit_kind !== 'free';
-  // Past the limit: above it, or for free space below it.
   const past = (v) => (s.limit_kind === 'free' ? v < s.limit : v > s.limit);
   return lineGraph(w, vals, {
     zoom, pct, pad: 1.05, limit: s.limit, unit: s.method === 'load' ? 'per core' : pct ? '%' : 'GB',
@@ -3827,9 +3607,6 @@ function valGraph(s, vals = s.vals, w = lastDay(300), zoom = false) {
     tip: (r) => (!r ? 'no readings' : `average ${metricVal(s, r.avg)}, lowest ${metricVal(s, r.min)}, highest ${metricVal(s, r.max)} · ${r.n} reading${r.n === 1 ? '' : 's'}`),
   });
 }
-// The graphs of an agent device's active disk, memory and load services
-// (System tab), over the page's history window; tools: with the range
-// picker (when no Ping or Services history above has it).
 function metricGraphs(a, h, tools) {
   const list = (a.checks?.services || []).filter((s) => s.metric && !s.paused);
   if (!list.length) return '';
@@ -3840,8 +3617,6 @@ function metricGraphs(a, h, tools) {
     ${valGraph(s, H ? H.services?.[s.id]?.vals : s.vals, w, true)}
     <div class="dim small" style="margin-top:4px">${h.label()[0].toUpperCase() + h.label().slice(1)}, ${bwText(w.bw)} averages; the dashed line is the limit (down ${metricLimit(s)} for ${s.readings} reading${s.readings === 1 ? '' : 's'} in a row).</div></div>`)}</div>`;
 }
-// The actions of the Services tab, on both device pages. The answers are
-// the device's own view; its checks are chk(device).
 function serviceActs(st, id, render) {
   const L = () => chk(st.data.agent) || {};
   const svc = (sid) => (L().services || []).find((s) => s.id === sid);
@@ -3905,9 +3680,6 @@ function versionLess(a, b) {
   return pa.length < pb.length;
 }
 
-// The managing part of Devices → List: the devices waiting for approval,
-// the Add a device dialog and the Groups dialog. st: the page state (data,
-// tokens, probes, addType, lastCmd; addM and grpM while a dialog is open).
 function deviceAdmin(st) {
   function render() {
     const d = st.data;
@@ -3969,8 +3741,6 @@ function deviceAdmin(st) {
       <tbody>${st.tokens.map((t) => html`<tr><td class="mono">${t.prefix}…</td><td class="muted">${t.note || '—'}</td><td class="muted">${fmtDate(t.expires)}</td><td class="w1"><button class="btn ghost sm" data-act="revoke" data-hash="${t.hash}">Revoke</button></td></tr>`)}</tbody></table>` : '');
   }
   const groupName = (gid) => st.data.groups.find((g) => g.id === gid)?.name || '';
-  // Add a device: the type tabs and their form; the agent tab keeps the
-  // install command and the open tokens until the dialog is closed.
   async function openAdd() {
     [st.tokens, st.probes] = await Promise.all([GET('tokens'), GET('probe-agents').catch(() => null)]);
     st.lastCmd = null;
@@ -3995,7 +3765,6 @@ function deviceAdmin(st) {
       <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Close</button></div>`, { acts, onClose: () => { st.grpM = null; } });
     render();
   }
-  // While the Add dialog is open, its open tokens follow the page refresh.
   async function refreshTokens() { if (st.addM) { st.tokens = await GET('tokens'); renderTokens(); } }
   const acts = {
       cancel: () => closeModal(),
@@ -4058,9 +3827,6 @@ function deviceAdmin(st) {
   return { render, openAdd, openGroups, refreshTokens, acts };
 }
 
-// Remove an agent device: uninstall the agent (online only), or only forget
-// it here, after which its agent is refused. done: after forgetting it; an
-// uninstall shows its job, and the device stays listed until the agent is gone.
 function agentRemove(ag, done) {
   openModal(html`<h3>Remove ${ag.name}?</h3>
     <div class="muted" style="margin-top:8px">Choose how to remove this device from Coremon.</div>
@@ -4095,7 +3861,6 @@ function vulnBadges(v, missing) {
   }
   return html`${v.fixable ? html`<span class="badge ${v.red ? 'sec' : 'upd'} xs">${v.fixable} fixable</span> ` : ''}${v.open ? html`<span class="badge ${v.kev && !v.fixable ? 'sec' : 'mute'} xs">${v.open} without fix</span>` : ''}${!v.fixable && !v.open && v.kev ? html`<span class="badge sec xs">${v.kev} exploited</span>` : ''}`;
 }
-// The worst of several systems running the same version.
 function worstVulns(systems) {
   const found = systems.map((s) => s.vulns).filter((v) => v && v.status === 'found');
   if (found.length) {
@@ -4232,7 +3997,6 @@ function endlessList({ load, keyOf, size = 50 }) {
   return p;
 }
 
-// "in 42 s", "in 5 min", "in 2h 14m", "in 3d 4h"; "now" when due.
 function inText(ts) {
   const s = Math.floor(ts - now());
   if (s <= 0) return 'now';
@@ -4348,8 +4112,6 @@ function Jobs() {
   };
 }
 
-// Activity > Remote Probes: what the master is waiting for from agents on
-// other systems; answered requests disappear, ones that gave up stay 10 min.
 function RemoteProbes() {
   const st = { d: null };
   const secs = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : dur(s));
@@ -4394,9 +4156,6 @@ function RemoteProbes() {
 }
 
 const outdatedIn = (list) => list.filter((a) => a.status === 'active' && !a.core_is_latest);
-// The master update: Download, Verify, Install, started by the user. The
-// master runs the steps; this dialog polls them, then waits for the master
-// to come back after the restart.
 function masterUpdateDialog(m) {
   const STEPS = [
     ['Download', m.test ? 'Take the test build that is already on this system.' : 'Download the new version from GitHub.'],
@@ -4444,12 +4203,10 @@ function masterUpdateDialog(m) {
       if (j.end) { ui.phase = 'end'; pauseRefresh = false; draw(); return; }
       draw();
     } catch (e) {
-      // No answer once the install was handed over: the master is restarting.
       if (ui.j?.step === 2) return installing();
     }
     ui.timer = setTimeout(poll, 300);
   }
-  // After the restart the master answers again; sessions do not survive it.
   async function waitBack() {
     try {
       const res = await fetch('/api/ui/session', { headers: { 'X-Coremon': '1' }, cache: 'no-store' });
@@ -4473,7 +4230,6 @@ function masterUpdateDialog(m) {
       stop: async () => { stop(); ui.j = await POST('master/update/cancel'); ui.phase = 'end'; pauseRefresh = false; draw(); },
       reload: () => location.reload(),
     },
-    // Leaving the dialog while downloading or verifying stops the update.
     onClose: () => { if (ui.phase === 'running') POST('master/update/cancel').catch(() => {}); stop(); pauseRefresh = false; },
   });
 }
@@ -4577,7 +4333,6 @@ function SettingsUpdates() {
         const groups = st.data.groups || [];
         const known = new Set(groups.map((g) => g.id));
         const name = groups.find((g) => g.id === gid)?.name || 'Ungrouped';
-        // Same devices as the table: no agentless or pending ones.
         const list = outdatedIn(st.data.agents.filter((a) => a.status !== 'pending' && !isLocal(a) &&
           (gid ? a.group_id === gid : !known.has(a.group_id)))).sort(byName);
         if (!list.length) return;
@@ -4649,11 +4404,7 @@ function settingsHead(sub, title, desc) {
     ${session.initial_password && sub !== 'account' ? html`<div class="notice">You are still using the generated initial password — <a href="#/account">change it under My Account</a>.</div>` : ''}`;
 }
 
-// Settings → Upstream: the internet connection as a virtual device, pinged
-// by the master every minute.
-// ---- Network: the master's sweep of private subnets (netscan.go) ----
 const NET_IV = { 5: '5 minutes', 15: '15 minutes', 30: '30 minutes', 60: '1 hour', 120: '2 hours', 180: '3 hours', 360: '6 hours', 540: '9 hours', 720: '12 hours', 1440: '24 hours' };
-// The keep times the slider offers (minutes): half hours up to a day, then whole hours to 7 days.
 const KEEP_STEPS = [...Array.from({ length: 48 }, (_, i) => (i + 1) * 30), ...Array.from({ length: 144 }, (_, i) => 1440 + (i + 1) * 60)];
 const keepText = (m) => {
   const part = (n, w) => (n ? `${n} ${w}${n === 1 ? '' : 's'}` : '');
@@ -4662,7 +4413,6 @@ const keepText = (m) => {
 const ipNum = (s) => s.split('.').reduce((n, x) => n * 256 + +x, 0);
 const numIP = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
 const NAME_FROM = { device: 'Coremon device', master: 'this master', known: 'known MAC address', note: 'named here', dns: 'reverse DNS', local: 'mDNS / NetBIOS', vendor: 'MAC address vendor' };
-// "34% in use" of a subnet's DHCP range ('' before the first scan).
 const dhcpPct = (d, cidr) => { const u = d.dhcp_use?.[cidr]; return u && u.size ? `${Math.round((u.up * 100) / u.size)}% in use` : ''; };
 let addPrefill = null; // Network → List "Add as device": the Add dialog opens with these
 function netStatusLine(d) {
@@ -4672,11 +4422,8 @@ function netStatusLine(d) {
     ${s.next_scan && !s.scanning ? html` · next ${inText(s.next_scan)}` : ''}${s.error ? html`<div class="c-red small">${s.error}</div>` : ''}`;
 }
 
-// Settings → Network scan (admins): the master switch, how often, the subnets and how
-// long a recently offline device stays listed.
 function NetScanPage() {
   const st = { d: null, built: false };
-  // The slider moves over KEEP_STEPS; its lowest step follows the scan interval.
   const keepShow = (f) => {
     const min = KEEP_STEPS.findIndex((m) => m >= +f.iv.value);
     f.keep.min = min;
@@ -4724,7 +4471,6 @@ function NetScanPage() {
     const forgetShow = () => { $('#ns-forgetv').textContent = `${f.forget.value} day${f.forget.value === '1' ? '' : 's'}`; };
     f.forget.addEventListener('input', forgetShow);
     forgetShow();
-    // An empty row cannot be switched on; typing a subnet unlocks it at On.
     for (let i = 0; i < L.subnets_max; i++) {
       const t = f[`sub${i}`], sw = f[`son${i}`];
       t.addEventListener('input', () => {
@@ -4772,8 +4518,6 @@ function NetScanPage() {
   };
 }
 
-// Network → List: every address that answered, green while it answers, red
-// once it is recently offline (until it is forgotten). pick: an address to highlight.
 function NetListPage([, pick]) {
   const st = { d: null, q: '', pick: pick || '', closed: new Set() };
   function row(h) {
@@ -4794,7 +4538,6 @@ function NetListPage([, pick]) {
     setHTML($('#nl-status'), netStatusLine(d));
     const q = st.q.toLowerCase();
     const match = (h) => !q || [h.ip, h.name, h.mac, h.vendor, h.dns, h.local].some((x) => (x || '').toLowerCase().includes(q));
-    // One group per subnet that is On, in the Scan page's order; paused subnets are left out.
     const groups = d.settings.subnets.filter((s) => s.on).map((s) => {
       const [ip, p] = s.cidr.split('/'), from = ipNum(ip), size = 2 ** (32 - +p);
       const hosts = d.hosts.filter((h) => { const n = ipNum(h.ip); return n > from && n < from + size - 1; });
@@ -4852,14 +4595,9 @@ function NetListPage([, pick]) {
   };
 }
 
-// Network → MAC Addresses: every MAC address the scan saw on the master's own
-// subnets; Coremon devices, ones an admin marked as known, and unknown ones.
-// Private (randomised) addresses are hidden unless switched on. netmacs.go.
 const MAC_STATUS = { device: ['ok', 'Coremon device'], known: ['info', 'Known'], unknown: ['upd', 'Unknown'] };
 function NetMacPage() {
   const st = { d: null, q: '', f: 'all', on: 'all', priv: false, sel: new Set(), sort: 'ip', dir: 1 };
-  // Sort keys: IP by number, last seen by time (online = now), status
-  // unknown → known → Coremon device, the rest alphabetically.
   const SORTS = {
     status: (m) => ['unknown', 'known', 'device'].indexOf(m.status),
     mac: (m) => m.mac,
@@ -4954,20 +4692,14 @@ function NetMacPage() {
   };
 }
 
-// Network → Matrix: per /24 of each scanned subnet a 16×16 grid of addresses:
-// green answers, red recently offline, a ring for Coremon devices. Beside it the
-// subnet's last changes (netlog.go).
 function NetMapPage() {
   const st = { d: null, seen: {} }; // seen: per subnet the last log line shown
-  // The time a line starts with; lines from before today also show the day.
   const stamp = (ts) => {
     const d = fmtDate(ts).slice(0, 10);
     const pre = d === fmtDate(now()).slice(0, 10) ? '' : d === fmtDate(now() - 86400).slice(0, 10) ? 'yesterday ' : `${d.slice(0, 5)} `;
     return pre + hhmm(ts);
   };
-  // Names in the log: at most 20 characters, cut off with "…".
   const logName = (n) => ([...n].length > 20 ? [...n].slice(0, 19).join('') + '…' : n);
-  // Without a name, the vendor of its network card, dimmed.
   function logText(e) {
     const nm = e.name ? ` (${logName(e.name)})` : e.vendor ? html` <span class="dim">(${logName(e.vendor)})</span>` : '';
     switch (e.kind) {
@@ -4979,7 +4711,6 @@ function NetMapPage() {
       default: return html`Forgotten ${e.ip}${nm}`;
     }
   }
-  // The log of one subnet; lines added since the last render slide in.
   function logBox(cidr) {
     const l = st.d.log?.[cidr] || [], key = (e) => `${e.at}|${e.kind}|${e.ip || ''}`;
     let fresh = 0;
@@ -4998,8 +4729,6 @@ function NetMapPage() {
     if (size >= 256) return Array.from({ length: size / 256 }, (_, i) => ({ base: base + i * 256, from: base + i * 256, to: base + i * 256 + 255 }));
     return [{ base: base - (base % 256), from: base, to: base + size - 1 }];
   }
-  // Recently offline: from the usual red right after the first missed scan
-  // to very dark red just before the device is forgotten.
   const offColor = (h) => {
     const span = h.remove_at - h.last, f = span > 0 ? Math.min(1, Math.max(0, (now() - h.last) / span)) : 1;
     const mix = (a, b) => Math.round(a + (b - a) * f);
@@ -5106,9 +4835,6 @@ function SettingsUpstream() {
   };
 }
 
-// Settings → Notifications (admins): where messages go and what sends one.
-// Each notifier (ntfy, Pushover) has its own panel with an On/Off switch at
-// the top; events and options are shared by all of them.
 const NOTIFY_PRIO = [[1, 'Min'], [2, 'Low'], [3, 'Default'], [4, 'High'], [5, 'Urgent']];
 const NOTIFY_EVENT = { device: 'Device', service: 'Service', upstream: 'Upstream', pending: 'New device', summary: 'Daily summary', outage: 'Delay note' };
 const NOTIFIER = { ntfy: 'ntfy', pushover: 'Pushover' };
@@ -5143,8 +4869,6 @@ function SettingsNotify() {
     if (!on && !parts.length) parts.push(html`<span class="dim small">Off: nothing is sent and nothing is kept for later.</span>`);
     setHTML(box, html`${parts}`);
   }
-  // The dot on a tab: grey off, green on, red/yellow flashing on a problem
-  // (not reachable, messages waiting, or the last test failed).
   function dot(id) {
     const t = target(id), el = $(`#nt-tabs [data-id="${id}"] .nt-dot`);
     if (!el) return;
@@ -5284,7 +5008,6 @@ function SettingsNotify() {
   };
 }
 
-// Activity → Notifications: what was sent, held back or failed.
 function NotifyLog() {
   const st = { d: null };
   const STATUS = { sent: ['ok', 'sent'], delayed: ['upd', 'sent late'], failed: ['sec', 'failed'], dropped: ['sec', 'given up'], quiet: ['mute', 'quiet hours'], held: ['mute', 'held back'] };
@@ -5308,8 +5031,6 @@ function NotifyLog() {
   };
 }
 
-// The official time zones the browser knows (IANA names), with their offset
-// and, where it has one, summer time.
 function zoneItems(cur) {
   let zones = [];
   try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = []; }
@@ -5321,7 +5042,6 @@ function zoneItems(cur) {
       const part = (o, lang = 'en-GB') => new Intl.DateTimeFormat(lang, { timeZone: z, timeZoneName: o }).formatToParts(d).find((p) => p.type === 'timeZoneName')?.value || '';
       const off = part('longOffset').replace('GMT', 'UTC') || 'UTC';
       const m = off.match(/([+-])(\d\d):(\d\d)/);
-      // Short names (CET, EST, AEST) as each region writes them.
       const ab = ['en-GB', 'en-US', 'en-AU', 'en-NZ'].map((l) => part('short', l)).find((x) => x && !/^(GMT|UTC)[+-]/.test(x)) || '';
       return { off: off === 'UTC' ? 'UTC+00:00' : off, mins: m ? (m[1] === '-' ? -1 : 1) * (+m[2] * 60 + +m[3]) : 0, ab: ab === 'UTC' ? '' : ab };
     } catch { return { off: '', mins: 0, ab: '' }; }
@@ -5337,7 +5057,6 @@ function zoneItems(cur) {
 
 function SettingsGeneral() {
   const st = { saved: null, next: 0, timer: null };
-  // One block: heading, description and a form with its own Save.
   const block = (name, title, sub, body) => html`<div class="panel panel-pad">
     <h2 style="margin:0">${title}</h2><div class="muted small" style="margin:4px 0 4px">${sub}</div>
     <form class="form" data-submit="save-${name}"><fieldset class="plain" ${canChange() ? '' : 'disabled'}>${body}
@@ -5357,7 +5076,6 @@ function SettingsGeneral() {
       ? html`<div class="notice" style="margin:0">After saving, the first cleanup with ${days} day${days === 1 ? '' : 's'} runs at <b>${fmtDate(p.at)}</b> and removes ${what}.</div>`
       : html`Cleanup runs every full hour. Next cleanup: <b>${fmtDate(p.at)}</b>, removing ${what}.`);
   }
-  // Check history: what is stored, and what a new setting would remove.
   async function chPreview(f) {
     const days = +f.chist.value, info = $('#chist-info');
     if (!info) return;
@@ -5431,7 +5149,6 @@ function SettingsGeneral() {
     async mount(el) {
       const [d, lp] = await Promise.all([GET('settings'), GET('local')]);
       const s = d.settings, L = d.limits;
-      // The ping of every pinged device (agentless, and agent devices with a ping on their Services tab).
       const ps = lp.settings, PL = lp.limits, pg = lp.ping || {};
       st.saved = s.retention_days;
       st.savedCh = s.check_history_days;
@@ -5576,7 +5293,6 @@ function SettingsGeneral() {
       },
       'url-change': () => { st.editing = true; urlBox(); },
       'url-auto': () => { st.url = ''; st.editing = false; urlBox(); toast('Automatic address — press Save to apply'); },
-      // Each block saves only its own settings.
       'save-agents': async (f) => {
         await POST('settings/agents', { heartbeat_sec: +f.hb.value, check_interval_hours: +f.interval.value, min_agent_version: f.minagent?.value || '' });
         toast('Agents settings saved', 'ok');
@@ -5854,7 +5570,6 @@ function SettingsBackups() {
   };
 }
 
-// A QR code from the master (rows of '1' and '0') as SVG, with a quiet zone.
 function qrSVG(rows) {
   const n = rows.length, q = 4;
   let d = '';

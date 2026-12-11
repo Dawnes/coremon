@@ -38,11 +38,9 @@ func TestNotifyDiff(t *testing.T) {
 	now := time.Unix(100000, 0)
 	n := newNotifyState(now)
 
-	// The first snapshot is the starting point: nothing is sent.
 	if evs, _ := n.diff(snapWith(map[string]*ntfDev{"a1": dev("web", true)}), cfg, now); len(evs) != 0 {
 		t.Fatalf("baseline sent %v", evs)
 	}
-	// Up again without a notified failure: silent.
 	if evs, _ := n.diff(snapWith(map[string]*ntfDev{"a1": dev("web", false)}), cfg, now); len(evs) != 0 {
 		t.Fatalf("recovery without failure sent %v", evs)
 	}
@@ -55,7 +53,6 @@ func TestNotifyDiff(t *testing.T) {
 		t.Fatalf("up: %+v", evs)
 	}
 
-	// Unreachable behind a device that is down: silent unless AlsoHidden.
 	behind := dev("vm", true)
 	behind.Behind = "host"
 	if evs, _ := n.diff(snapWith(map[string]*ntfDev{"a1": dev("web", false), "a2": dev("vm", false)}), cfg, now); len(evs) != 0 {
@@ -65,7 +62,6 @@ func TestNotifyDiff(t *testing.T) {
 		t.Fatalf("unreachable sent %v", evs)
 	}
 
-	// A service: down and back; not while the device itself is down.
 	up := dev("web", false)
 	up.Svcs["s1"] = ntfSvc{Name: "HTTPS", Since: 99000}
 	n.diff(snapWith(map[string]*ntfDev{"a1": up}), cfg, now)
@@ -82,7 +78,6 @@ func TestNotifyDiff(t *testing.T) {
 		t.Fatalf("service up: %+v", evs)
 	}
 
-	// Upstream and a new device waiting for approval.
 	s1 := snapWith(map[string]*ntfDev{})
 	s1.upName, s1.upState, s1.upTot = "Internet", "ok", 3
 	n.diff(s1, cfg, now)
@@ -95,7 +90,7 @@ func TestNotifyDiff(t *testing.T) {
 	}
 	s3 := snapWith(map[string]*ntfDev{})
 	s3.upName, s3.upState, s3.upTot, s3.pending = "Internet", "wait", 3, s2.pending
-	if evs, _ = n.diff(s3, cfg, now); len(evs) != 0 { // waiting changes nothing
+	if evs, _ = n.diff(s3, cfg, now); len(evs) != 0 {
 		t.Fatalf("wait: %+v", evs)
 	}
 	s4 := snapWith(map[string]*ntfDev{})
@@ -109,7 +104,7 @@ func TestNotifyGrace(t *testing.T) {
 	cfg := notifyCfg()
 	now := time.Unix(100000, 0)
 	n := newNotifyState(now)
-	n.started = now // just started: agents may not have reported yet
+	n.started = now
 	n.diff(snapWith(map[string]*ntfDev{"a1": dev("web", false)}), cfg, now)
 	if evs, _ := n.diff(snapWith(map[string]*ntfDev{"a1": dev("web", true)}), cfg, now.Add(time.Minute)); len(evs) != 0 {
 		t.Fatalf("sent during the grace period: %v", evs)
@@ -138,7 +133,6 @@ func TestNotifyThrottleQuiet(t *testing.T) {
 		t.Fatalf("release: %+v", n.f.Queue)
 	}
 
-	// Quiet hours over midnight: only Urgent.
 	cfg.Quiet, cfg.QuietFrom, cfg.QuietTo = true, "22:00", "07:00"
 	night := time.Date(2026, 11, 27, 23, 30, 0, 0, time.UTC)
 	if !cfg.inQuiet(night) || cfg.inQuiet(night.Add(8*time.Hour)) || !cfg.inQuiet(night.Add(7*time.Hour)) {
@@ -176,7 +170,7 @@ func TestNotifySummary(t *testing.T) {
 	for _, it := range items {
 		n.addSummary(it)
 	}
-	n.summary(cfg, day(7, 30)) // first run: sets the slot, sends nothing
+	n.summary(cfg, day(7, 30))
 	if len(n.f.Queue) != 0 {
 		t.Fatal("summary before its time")
 	}
@@ -192,7 +186,6 @@ func TestNotifySummary(t *testing.T) {
 	if len(n.f.Queue) != 1 {
 		t.Fatal("two summaries on one day")
 	}
-	// An item that is no longer true is left out; nothing left: no message.
 	_, items = n.diff(full(7), cfg, day(10, 0))
 	for _, it := range items {
 		n.addSummary(it)
@@ -202,7 +195,6 @@ func TestNotifySummary(t *testing.T) {
 	if len(n.f.Queue) != 1 {
 		t.Fatalf("summary of things already solved: %+v", n.f.Queue)
 	}
-	// In quiet hours the summary waits until they end.
 	cfg.Quiet, cfg.QuietFrom, cfg.QuietTo, cfg.SummaryAt = true, "22:00", "07:00", "23:00"
 	n.f.Summary["release:master"] = &sumItem{Kind: "release", Name: "master", Text: "0.3.90"}
 	cfg.Events["release"] = NotifyEvent{On: true, Prio: 1}
@@ -239,17 +231,16 @@ func TestNotifyDeliverOutage(t *testing.T) {
 	if len(s.ntf.f.Queue) != 2 || s.ntf.f.Outage["ntfy"] == nil {
 		t.Fatalf("kept: %+v", s.ntf.f)
 	}
-	s.deliver(cfg, now.Add(10*time.Second)) // waits a minute before retrying
+	s.deliver(cfg, now.Add(10*time.Second))
 	fail = false
 	s.deliver(cfg, now.Add(2*time.Minute))
-	s.deliver(cfg, now.Add(3*time.Minute)) // the note goes out with the next round
+	s.deliver(cfg, now.Add(3*time.Minute))
 	if len(got) != 3 || got[0].Title != "web is down" || got[1].Title != "db is down" || got[2].Title != "Notifications were delayed" || !strings.Contains(got[2].Body, "2 messages arrived late") {
 		t.Fatalf("delivered: %+v", got)
 	}
 	if s.ntf.f.Outage["ntfy"] != nil || len(s.ntf.f.Queue) != 0 {
 		t.Fatalf("after outage: %+v", s.ntf.f)
 	}
-	// Given up after 24 hours.
 	fail = true
 	s.ntf.mu.Lock()
 	s.ntf.queue(cfg, "device", "old", "", 4, nil, "", now.Add(-25*time.Hour))
@@ -258,7 +249,6 @@ func TestNotifyDeliverOutage(t *testing.T) {
 	if len(s.ntf.f.Queue) != 0 || s.ntf.f.Log[len(s.ntf.f.Log)-1].Status != "dropped" {
 		t.Fatalf("expire: %+v", s.ntf.f.Queue)
 	}
-	// Switched off: nothing is kept.
 	s.ntf.mu.Lock()
 	s.ntf.queue(cfg, "device", "x", "", 4, nil, "", now)
 	s.ntf.mu.Unlock()
@@ -415,14 +405,12 @@ func TestNotifyAPI(t *testing.T) {
 	if n.Targets[0].Token != "tk_secret" || !n.Events["pending"].On || n.SummaryAt != "08:30" || !n.Quiet {
 		t.Fatalf("stored: %+v %+v", n, n.Targets[0])
 	}
-	// The token is kept when left empty.
 	save(`{"targets":[{"id":"ntfy","on":true,"server":"https://ntfy.example.org","topic":"coremon-x1","auth":"token","token":""}],` + base + `}`)
 	s.st.mu.Lock()
 	if s.st.st.Notify.Targets[0].Token != "tk_secret" {
 		t.Error("token lost")
 	}
 	s.st.mu.Unlock()
-	// The test message uses the form's values.
 	var sent *NotifyTarget
 	s.ntf.send = func(tg *NotifyTarget, m notifyMsg) (bool, error) { sent = tg; return false, nil }
 	code, body = c.do("POST", "/api/ui/notify/test", `{"id":"ntfy","on":false,"server":"https://ntfy.sh","topic":"coremon-test2","auth":"token","token":""}`)
@@ -436,7 +424,6 @@ func TestNotifyAPI(t *testing.T) {
 		t.Error("log")
 	}
 
-	// Pushover: the keys are checked with Pushover on save.
 	old := pushoverCheck
 	defer func() { pushoverCheck = old }()
 	tok, key := strings.Repeat("a", 30), strings.Repeat("k", 30)
@@ -458,7 +445,7 @@ func TestNotifyAPI(t *testing.T) {
 	}
 	checked := 0
 	pushoverCheck = func(*NotifyTarget) (bool, error) { checked++; return true, nil }
-	save(`{"targets":[` + ntfy + `,{"id":"pushover","on":true,"devices":"phone,tablet","no_link":true}],` + base + `}`) // keys kept, unchanged
+	save(`{"targets":[` + ntfy + `,{"id":"pushover","on":true,"devices":"phone,tablet","no_link":true}],` + base + `}`)
 	if checked != 0 {
 		t.Error("unchanged keys checked again")
 	}

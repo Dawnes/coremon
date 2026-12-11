@@ -7,8 +7,6 @@ import "strings"
 
 const rpmFormat = `%{NAME}\t%{EPOCHNUM}\t%{VERSION}-%{RELEASE}\t%{SOURCERPM}\t%{VENDOR}\n`
 
-// parseRPM: the packages and, per package, where it comes from. The source
-// version carries the epoch, as the distributions' advisories write it.
 func parseRPM(out string) (map[string]pkgInfo, map[string]string) {
 	info, origin := map[string]pkgInfo{}, map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
@@ -16,7 +14,7 @@ func parseRPM(out string) (map[string]pkgInfo, map[string]string) {
 		if len(f) < 5 || f[0] == "" || f[0] == "gpg-pubkey" {
 			continue
 		}
-		if _, dup := info[f[0]]; dup { // several architectures: the first
+		if _, dup := info[f[0]]; dup {
 			continue
 		}
 		name, epoch, vr := f[0], strings.TrimSpace(f[1]), f[2]
@@ -37,7 +35,6 @@ func parseRPM(out string) (map[string]pkgInfo, map[string]string) {
 	return info, origin
 }
 
-// splitSRPM: "openssh-9.9p1-7.el10_3.src.rpm" → "openssh", "9.9p1-7.el10_3".
 func splitSRPM(s string) (string, string, bool) {
 	s = strings.TrimSuffix(strings.TrimSuffix(s, ".rpm"), ".src")
 	s = strings.TrimSuffix(s, ".nosrc")
@@ -52,8 +49,6 @@ func splitSRPM(s string) (string, string, bool) {
 	return s[:v], s[v+1:], true
 }
 
-// vendorOrigin: the distribution's name for its own packages (as the master
-// compares it), otherwise the vendor as given.
 func vendorOrigin(v string) string {
 	v = strings.TrimSpace(v)
 	switch {

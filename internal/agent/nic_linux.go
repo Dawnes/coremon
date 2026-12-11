@@ -13,7 +13,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// Linux address attributes and flags (linux/if_addr.h).
 const (
 	ifaAddress   = 1
 	ifaLocal     = 2
@@ -24,11 +23,6 @@ const (
 	ifaFPermanent = 0x80 // no lifetime: set by hand or by a client that gives none
 )
 
-// netAddrs: every global address of the device with how it was set. Read
-// from the kernel (netlink): an address with a lifetime came from DHCP (or,
-// for IPv6, from router advertisements); one without is static unless the
-// interface's configuration asks for DHCP (dhclient adds addresses without
-// a lifetime).
 func netAddrs(read func(string) string) []proto.AddrInfo {
 	rib, err := syscall.NetlinkRIB(syscall.RTM_GETADDR, syscall.AF_UNSPEC)
 	if err != nil {
@@ -96,7 +90,6 @@ func netAddrs(read func(string) string) []proto.AddrInfo {
 	return out
 }
 
-// addrOrigin: how an address was set. permanent: it has no lifetime.
 func addrOrigin(v6 bool, prefix int, permanent, dhcpConf bool) string {
 	switch {
 	case v6 && permanent:
@@ -123,8 +116,6 @@ func skipIface(name string) bool {
 	return false
 }
 
-// dhcpIfaces: interfaces that ifupdown configures with DHCP
-// ("iface eth0 inet dhcp" in /etc/network/interfaces or interfaces.d).
 func dhcpIfaces(read func(string) string) map[string]bool {
 	out := map[string]bool{}
 	files := []string{"/etc/network/interfaces"}
@@ -146,11 +137,8 @@ func parseIfupdown(conf string, out map[string]bool) {
 	}
 }
 
-// mainNIC: the card the default route goes through, followed through
-// bridges, bonds and VLANs to the physical card below it.
 func mainNIC(iface, virt string, addrs []proto.AddrInfo) *proto.NIC {
 	if iface == "" {
-		// No IPv4 default route: the first interface with an address.
 		for _, a := range addrs {
 			iface = a.Iface
 			break

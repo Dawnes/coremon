@@ -15,7 +15,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// Website inputs, sent straight to the master (no website in between).
 func TestInputHardening(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -51,7 +50,6 @@ func TestInputHardening(t *testing.T) {
 			t.Errorf("%s too long accepted: %d %s", field, code, body)
 		}
 	}
-	// Normal names, also with accents and at the limit (in characters).
 	if code, body := c.do("POST", "/api/ui/agents/a_1", `{"name":"Büro-server 2 (oud)"}`); code != 200 {
 		t.Errorf("normal name refused: %d %s", code, body)
 	}
@@ -62,7 +60,6 @@ func TestInputHardening(t *testing.T) {
 		t.Error("approve with a bad name accepted")
 	}
 
-	// Passwords: 5-40 characters wherever one is set.
 	for _, n := range []int{4, 41} {
 		pwv := strings.Repeat("p", n)
 		if code, _ := c.do("POST", "/api/ui/users", `{"name":"u`+fmt.Sprint(n)+`","role":"viewer","password":"`+pwv+`"}`); code != 400 {
@@ -86,7 +83,6 @@ func TestInputHardening(t *testing.T) {
 		t.Error("admin reset to 41 characters accepted")
 	}
 
-	// Package names: the master checks them too.
 	s.st.mu.Lock()
 	s.st.st.Agents["a_1"].Status = StatusActive
 	s.st.st.Agents["a_1"].Features = []proto.FeatureInfo{{Name: "updates", Actions: []proto.ActionSpec{{Name: "install", Mutating: true}}}}
@@ -104,7 +100,6 @@ func TestInputHardening(t *testing.T) {
 	}
 }
 
-// A rogue agent: dirty facts, bad results, future times, floods.
 func TestRogueAgent(t *testing.T) {
 	f := sanitizeFacts(proto.Facts{
 		Hostname: "evil\x1b[2J<script>alert(1)</script>\u202e", OSName: "Debian\nGNU", IPs: []string{"10.0.0.1", "<b>", "999.1.1.1"},
@@ -122,7 +117,6 @@ func TestRogueAgent(t *testing.T) {
 		t.Errorf("failed units: %q", f.Health.Failed)
 	}
 
-	// Update results.
 	good := updates.Snapshot{Backend: "apt", CheckedAt: time.Now().Add(48 * time.Hour).Unix(), Total: 99, Security: -1,
 		Packages:   []updates.Package{{Name: "libssl3", Available: "3.0.2\x1b[0m", Origin: "Debian<b>", Security: true}},
 		RebootPkgs: []string{"linux-image-6.1.0-29-amd64", "kernel 6.1.0-29-amd64 (running 6.1.0-28-amd64)\x1b[0m"}}
@@ -139,7 +133,6 @@ func TestRogueAgent(t *testing.T) {
 	if len(got.RebootPkgs) != 2 || got.RebootPkgs[1] != "kernel 6.1.0-29-amd64 (running 6.1.0-28-amd64)[0m" {
 		t.Errorf("reboot reasons: %q", got.RebootPkgs)
 	}
-	// dnf results (Rocky Linux): RPM names and versions.
 	dnf := updates.Snapshot{Backend: "dnf", Packages: []updates.Package{{Name: "NetworkManager", Available: "1:1.52.0-1.el10_0"}}}
 	raw, _ = json.Marshal(dnf)
 	if out, err := checkState("updates", raw); err != nil || !strings.Contains(string(out), `"backend":"dnf"`) {
@@ -159,7 +152,6 @@ func TestRogueAgent(t *testing.T) {
 		t.Error("oversized state accepted")
 	}
 
-	// A refused result fails the job and keeps the previous state.
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	a := &Agent{ID: "a_1", Name: "web-01", Status: StatusActive, State: map[string]json.RawMessage{"updates": json.RawMessage(`{"total":1}`)}, StateAt: map[string]int64{}}
@@ -174,7 +166,6 @@ func TestRogueAgent(t *testing.T) {
 		t.Errorf("refused result: %s %q %s", j.Status, j.Error, a.State["updates"])
 	}
 
-	// Output: control characters removed.
 	s.st.mu.Lock()
 	j2 := s.enqueue(a, &Job{Type: proto.CmdAction, Feature: "updates", Action: "install"})
 	j2.Status = JobRunning
@@ -185,7 +176,6 @@ func TestRogueAgent(t *testing.T) {
 		t.Errorf("job output: %q", b)
 	}
 
-	// One open heartbeat per agent: a second one ends the first.
 	s.st.st.Settings.HeartbeatSec = 30
 	first := make(chan time.Duration, 1)
 	go func() {
@@ -204,7 +194,6 @@ func TestRogueAgent(t *testing.T) {
 		t.Error("the first heartbeat was not ended by the second")
 	}
 
-	// Request rate: a burst passes, a flood is refused, and it recovers.
 	var l rateLimiter
 	now := time.Now()
 	n := 0

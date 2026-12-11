@@ -11,8 +11,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// Agents only go up: the master refuses a lower agent version, and the
-// scheduler never sends one.
 func TestAgentUpgradeOnly(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")

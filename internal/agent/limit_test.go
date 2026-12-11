@@ -28,7 +28,7 @@ func TestRunningCommandLimit(t *testing.T) {
 		t.Errorf("command %d must be refused, got %v", maxRunning+1, r)
 	}
 	a.mu.Lock()
-	delete(a.running, "c3") // one finishes
+	delete(a.running, "c3")
 	a.mu.Unlock()
 	if r := a.claimLimited("next"); r != claimed {
 		t.Errorf("after one finished a new command must be accepted, got %v", r)

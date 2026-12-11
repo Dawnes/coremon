@@ -80,7 +80,6 @@ func main() {
 			log.Fatal(err)
 		}
 	case "unindex":
-		// Takes a version published by mistake out of the index again.
 		if err := unindex(loadKey(*key), *track, *version, *in, *out); err != nil {
 			log.Fatal(err)
 		}

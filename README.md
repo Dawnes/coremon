@@ -1,18 +1,15 @@
 # Coremon
 
-Self-hosted monitoring for a fleet of Linux devices: VMs, LXC containers or bare metal. 
-A web dashboard shows which devices have updates, security updates, pending reboots and known vulnerabilities in their
-applications.
+Self-hosted monitoring for Linux machines: VMs, LXC containers and bare metal.
+It is intended to be used in homelabs, media centers, local dev environments, and similar.
+One master runs the website. Each machine gets a small agent that connects out
+to it, so you don't need to open any ports. You see at a glance which machines
+need updates or a reboot, which services are down, and which installed
+applications have known vulnerabilities. Routers, switches and printers can be
+added without an agent: the master pings them and checks their ports.
 
-Coremon has two parts: the **master** (the website, one per environment) and
-the **agent** (one per device). Agents connect out to the master, so no open
-ports including SSH are needed on your devices.
-
-Devices without an agent, such as routers, switches and printers, can be added
-as **agentless** devices: the master itself pings them and checks their services
-(TCP ports such as SSH, HTTPS or SMTP) to show whether they are up.
-
-The network the devices are in can be monitored, for example when new unknown devices show up or suddenly go offline.
+It can also scan your network for new or vanished devices, send notifications
+through ntfy or Pushover, back itself up, and more.
 
 ## Install the master
 
@@ -29,12 +26,18 @@ The script prints the website address and an initial password. Open
 `admin` and choose a new password. Running the same command again upgrades
 the master and keeps its data.
 
-The master needs outbound HTTPS to GitHub (releases), Debian and
-endoflife.date (support dates) and OSV.dev, NVD, CISA and FIRST
-(vulnerability data), and to your ntfy server or api.pushover.net when
-those notifications are on. The master itself runs on Debian or Ubuntu; agents also
-run on Rocky Linux, AlmaLinux, RHEL, SLES, openSUSE and Alpine (with OpenRC:
-the agent then runs under supervise-daemon).
+The master needs outbound HTTPS to:
+
+* GitHub (releases)
+* Debian and endoflife.date (support dates)
+* OSV.dev, NVD, CISA and FIRST (vulnerability data)
+* your ntfy server or api.pushover.net, when you use them
+
+The master runs on Debian or Ubuntu. Agents also run on Rocky Linux, AlmaLinux,
+RHEL, SLES, openSUSE and Alpine (OpenRC).
+
+To keep the system requirements low: there is no need for a database installation. All 
+data is kept in files.
 
 ## Add your first device
 
@@ -47,16 +50,13 @@ Groups are made, renamed and ordered with **Groups** on the Devices → List pag
 device's name, group and Connected via are changed with **More → Edit** on its
 own page, where **More** also has Maintenance and Remove.
 
-For a device without an agent choose **Agentless** instead and enter its name and its IP
-address or DNS name. Settings → General → Ping sets how often it is pinged; its services are added
-on the device's Services tab. **Checked by** chooses who checks it: the master, or
-an agent (0.3.9 or later) on another system that can reach it. Only agents an admin
-switched on with **Act as remote probe** (Remote probe section of the agent's device
-page; off by default) are offered; it can be switched off again once no device is
-checked by it. A device whose agent is offline shows as unknown, not down.
+For a device without an agent choose **Agentless** and enter its IP address or
+DNS name; Settings → General → Ping sets how often it is pinged. An agent with
+**Act as remote probe** switched on can check devices the master can't reach.
 
-A device can have services too (its **Services** tab): they are
-checked from outside by the master or by another agent, never by its own agent. 
+Any device can have services (its **Services** tab). They are checked from
+outside, by the master or by another agent. Services is where you will find many 
+useful things.
 
 ### The agent on the device
 
@@ -70,52 +70,40 @@ coremon-agent stop              # stop it; it starts again at the next boot
 coremon-agent version
 ```
 
-Restart and stop go through the service (systemd or OpenRC); stop leaves
-autostart as it is. Only one agent runs at a time: starting a second one stops
-with "coremon-agent is already running".
+Restart and stop go through the service (systemd or OpenRC). Only one agent 
+runs at a time per device.
 
 ### Report only, locked on the device
 
 An admin can set a device to **report only** with **More → Report only**: it
 keeps reporting, but runs no update checks, installs, reboots or remote
-commands until an admin allows changes again. On critical systems, where Coremon should not make any changes: to make sure the master can
-never switch the report-only state off, lock it on the device itself, as root, in either of two ways:
+commands until an admin allows changes again.
 
-* With the agent's command, which also restarts the agent:
+On critical systems you can lock this on the device itself, so the master can
+never switch it off. As root:
 
-  ```sh
-  coremon-agent report-lock on      # lock
-  coremon-agent report-lock off     # remove the lock
-  coremon-agent report-lock status  # show the current state
-  ```
+```sh
+coremon-agent report-lock on      # lock
+coremon-agent report-lock off     # remove the lock
+coremon-agent report-lock status  # show the current state
+```
 
-* By hand: set `"report_only_locked": true` in `/etc/coremon/agent.json`
-  (`false` is the default), then restart the agent with
-  `systemctl restart coremon-agent` (OpenRC: `rc-service coremon-agent restart`).
-  The setting is read when the agent starts.
+Or set `"report_only_locked": true` in `/etc/coremon/agent.json` and restart
+the agent.
 
-A locked device tells the master and the master sets it to
-report only, shows **report locked** on its card, in Devices → List and on its
-page, and offers no **Allow changes**. Agent updates from the master
-still work, as for any report-only device, and a reinstall keeps the lock. The master can't remove the lock. After
-the lock is removed via the commandline on the device, the device stays report only until an admin chooses
+A locked device shows **report locked** in the website. Agent updates still
+work and a reinstall keeps the lock. The master can't remove the lock. After
+you unlock it on the device, it stays report only until an admin clicks
 **More → Allow changes**.
 
 ## Updating
 
 **Settings → Updates** shows the available versions. Updating the master runs
 three steps you can follow on screen once you click Start: download from
-GitHub, verify the release signature, and install (the master restarts; sign
-in again afterwards). Agents are updated per device or per group.
+GitHub, verify the release signature, and install (the master restarts, you can sign
+in again afterwards).
 
-**Test builds**: signed versions placed by hand in
-`/var/lib/coremon-master/testbuilds/<core|master>/<version>/<os>-<arch>/`
-(binary plus `.sig`, signed with the same release key) are offered there too,
-marked "test build". The signature is checked as for any release, they are
-never removed by the version index, and a master test build is installed
-without a download.
-
-## Forgot a password?
+## Forgot your password for the website?
 
 As root on the master:
 
@@ -136,6 +124,10 @@ go test ./...
 ./build.sh master 0.0.1    # signed master package in dist/
 ```
 
+Signed test builds placed in
+`/var/lib/coremon-master/testbuilds/<core|master>/<version>/<os>-<arch>/`
+(binary plus `.sig`) show up in Settings → Updates, marked "test build".
+
 ## License
 
 Coremon is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE):
@@ -146,4 +138,4 @@ Coremon includes the Go standard library and the fonts Poppins, Geist and
 Geist Mono; see [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES). The coastlines on
 the sign-in page come from Natural Earth (public domain).
 
-© 2026 Dawnes, the developer
+© 2026 Dawnes

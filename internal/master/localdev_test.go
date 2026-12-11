@@ -33,7 +33,6 @@ func TestLocalDevices(t *testing.T) {
 		t.Fatal("login")
 	}
 
-	// Each IP address once across both types (names: TestNameAddress).
 	for addr, want := range map[string]int{
 		"bad name": 400, "1.2.3": 400, "localhost": 400, "192.168.5.0/24": 400, "127.0.0.1": 400, "fe80::1": 400, "224.0.0.1": 400, "": 400,
 		"192.168.5.41": 409, "fd00::5": 409, "192.168.5.50": 200,
@@ -60,7 +59,6 @@ func TestLocalDevices(t *testing.T) {
 		t.Fatalf("no local device stored: %v", s.st.st.Locals)
 	}
 
-	// Ping now: up; the overview lists it with the agent devices.
 	if code, body := c.do("POST", "/api/ui/locals/"+id+"/ping", ""); code != 200 || !strings.Contains(body, `"up":true`) {
 		t.Fatalf("ping now: %d %s", code, body)
 	}
@@ -81,12 +79,10 @@ func TestLocalDevices(t *testing.T) {
 		}
 	}
 
-	// Agent actions never apply to a local device.
 	if _, body := c.do("POST", "/api/ui/actions", `{"agent_ids":["`+id+`"],"feature":"updates","action":"check"}`); !strings.Contains(body, "agentless, monitored by the master") {
 		t.Errorf("action on a local device: %s", body)
 	}
 
-	// Down only after the set number of failed pings in a row.
 	answer["192.168.5.50"] = false
 	for i := 1; i <= 3; i++ {
 		s.pingOne(id)
@@ -99,7 +95,6 @@ func TestLocalDevices(t *testing.T) {
 		t.Errorf("history: %+v", d.Hist)
 	}
 
-	// An agent device reporting the same address: both show the conflict.
 	s.st.mu.Lock()
 	s.st.st.Agents["a_1"].Facts.IPs = append(s.st.st.Agents["a_1"].Facts.IPs, "192.168.5.50")
 	s.st.mu.Unlock()
@@ -112,7 +107,6 @@ func TestLocalDevices(t *testing.T) {
 		t.Errorf("conflict on the agent device: %s", body)
 	}
 
-	// Settings: bounds checked; edit and delete work and are audited.
 	if code, _ := c.do("POST", "/api/ui/local", `{"interval_sec":5,"timeout_sec":2,"down_after":3}`); code != 400 {
 		t.Error("interval below the minimum accepted")
 	}

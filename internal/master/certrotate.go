@@ -95,8 +95,6 @@ func (s *Server) tlsNow() *tls.Config {
 	return s.tlsCfg
 }
 
-// trackConn keeps the open website connections, so a new certificate can
-// end them.
 func (s *Server) trackConn(c net.Conn, st http.ConnState) {
 	s.tlsMu.Lock()
 	defer s.tlsMu.Unlock()
@@ -111,15 +109,8 @@ func (s *Server) trackConn(c net.Conn, st http.ConnState) {
 	}
 }
 
-// connDrain: how long open connections may finish (the answer to the request
-// that made the new certificate, for one) before they are closed.
 var connDrain = 1500 * time.Millisecond
 
-// resetTLSSessions makes browsers use the new certificate: new session ticket
-// keys (no resuming into the old one), and every connection open now is
-// closed shortly. Browsers keep HTTP/2 connections open as long as the page
-// polls, so closing only idle ones is not enough; they reconnect by
-// themselves and get the new certificate.
 func (s *Server) resetTLSSessions() {
 	s.tlsMu.Lock()
 	defer s.tlsMu.Unlock()

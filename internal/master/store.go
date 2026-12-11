@@ -15,40 +15,28 @@ import (
 )
 
 type Settings struct {
-	CheckIntervalHours int    `json:"check_interval_hours"`
-	HeartbeatSec       int    `json:"heartbeat_sec"`
-	RetentionDays      int    `json:"retention_days"`
-	UIPort             int    `json:"ui_port"`
-	MasterURL          string `json:"master_url"`
-	GitHubRepo         string `json:"github_repo"`
-	GitHubSeeded       bool   `json:"github_seeded"`
-	OSInfoDays         int    `json:"os_info_days"`
-	MinAgentVersion    string `json:"min_agent_version"`
-	VulnDays           int    `json:"vuln_days"`
-	BackupSchedule     string `json:"backup_schedule"`
-	// CheckHistDays: how long the ping and service history is kept (7-90 days).
-	CheckHistDays int `json:"check_history_days"`
-	// ProbeResultsShown: Remote Probes also lists result deliveries.
-	ProbeResultsShown bool `json:"probe_results_shown,omitempty"`
-	// DevicesHome: the page the Devices menu opens on, "list" or Cards ("").
-	DevicesHome string `json:"devices_home,omitempty"`
-	// TFAMode: "" always ask the 2FA code, "untrusted" not from TFATrusted.
-	TFAMode    string   `json:"tfa_mode,omitempty"`
-	TFATrusted []string `json:"tfa_trusted,omitempty"`
-	// TFANever: never trusted, also inside a trusted network (always wins).
-	TFANever []string `json:"tfa_never,omitempty"`
-	// TimeZone: the time zone of the whole installation (IANA name): the
-	// times on the website, backups and notifications.
-	TimeZone string `json:"time_zone,omitempty"`
-	// CertNames: extra names of the website certificate (Settings → Identity).
-	CertNames []string `json:"cert_names,omitempty"`
-	// Remote commands (console.go): on at all (administrators may then run
-	// anything but the agent's forbidden commands); read-only users may run
-	// the agent's few read-only commands.
-	RemoteCmds bool `json:"remote_commands,omitempty"`
-	RemoteRO   bool `json:"remote_readonly,omitempty"`
-	// OUIOff: no vendor list is downloaded for the network scan (oui.go).
-	OUIOff bool `json:"oui_off,omitempty"`
+	CheckIntervalHours int      `json:"check_interval_hours"`
+	HeartbeatSec       int      `json:"heartbeat_sec"`
+	RetentionDays      int      `json:"retention_days"`
+	UIPort             int      `json:"ui_port"`
+	MasterURL          string   `json:"master_url"`
+	GitHubRepo         string   `json:"github_repo"`
+	GitHubSeeded       bool     `json:"github_seeded"`
+	OSInfoDays         int      `json:"os_info_days"`
+	MinAgentVersion    string   `json:"min_agent_version"`
+	VulnDays           int      `json:"vuln_days"`
+	BackupSchedule     string   `json:"backup_schedule"`
+	CheckHistDays      int      `json:"check_history_days"`
+	ProbeResultsShown  bool     `json:"probe_results_shown,omitempty"`
+	DevicesHome        string   `json:"devices_home,omitempty"`
+	TFAMode            string   `json:"tfa_mode,omitempty"`
+	TFATrusted         []string `json:"tfa_trusted,omitempty"`
+	TFANever           []string `json:"tfa_never,omitempty"`
+	TimeZone           string   `json:"time_zone,omitempty"`
+	CertNames          []string `json:"cert_names,omitempty"`
+	RemoteCmds         bool     `json:"remote_commands,omitempty"`
+	RemoteRO           bool     `json:"remote_readonly,omitempty"`
+	OUIOff             bool     `json:"oui_off,omitempty"`
 }
 
 var osInfoChoices = []int{3, 14, 30, 90}
@@ -140,38 +128,22 @@ const (
 	StatusReportOnly = "report_only"
 )
 
-// Agent: the registration is configuration (state.dat); everything the
-// agent reports and the work in progress is kept in agents.dat.
 type Agent struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	GroupID    string `json:"group_id"`
-	Order      int    `json:"order"`
-	Status     string `json:"status"`
-	AgentKey   string `json:"agent_key,omitempty"`
-	EnrollIP   string `json:"enroll_ip,omitempty"`
-	EnrolledAt int64  `json:"enrolled_at"`
-	// ProbeHold: an admin cleared the agent's check list; no list is sent
-	// until Resend, or until the list (this version) changes.
-	ProbeHold *string `json:"probe_hold,omitempty"`
-	// ProbeOn: an admin allowed the agent to act as a remote probe; only
-	// then is it offered under "Checked by". Off again only without checks.
-	ProbeOn bool `json:"probe_on,omitempty"`
-	// Maint: in maintenance; no automatic jobs, no failures shown.
-	Maint *Maintenance `json:"maint,omitempty"`
-	// Checks: services (and optionally a ping) checked from outside, by the
-	// master or another agent; nil until a service is added or the address
-	// and checker are set.
-	Checks *Checks `json:"checks,omitempty"`
-	// Via: the device it is connected via ("Connected via"); "" = none.
-	Via string `json:"via,omitempty"`
-	// IgnoredUnits: failed systemd services an admin chose to ignore (by
-	// name as shown): they do not make the device a Problem. They stay
-	// ignored, also after they recover, until "Watch again".
-	IgnoredUnits []string `json:"ignored_units,omitempty"`
-	// Disks: the filesystems its agent last reported, for choosing what a
-	// Disk space service watches.
-	Disks []proto.DiskInfo `json:"-"`
+	ID           string           `json:"id"`
+	Name         string           `json:"name"`
+	GroupID      string           `json:"group_id"`
+	Order        int              `json:"order"`
+	Status       string           `json:"status"`
+	AgentKey     string           `json:"agent_key,omitempty"`
+	EnrollIP     string           `json:"enroll_ip,omitempty"`
+	EnrolledAt   int64            `json:"enrolled_at"`
+	ProbeHold    *string          `json:"probe_hold,omitempty"`
+	ProbeOn      bool             `json:"probe_on,omitempty"`
+	Maint        *Maintenance     `json:"maint,omitempty"`
+	Checks       *Checks          `json:"checks,omitempty"`
+	Via          string           `json:"via,omitempty"`
+	IgnoredUnits []string         `json:"ignored_units,omitempty"`
+	Disks        []proto.DiskInfo `json:"-"`
 
 	Guests      *guestState                `json:"-"` // Proxmox VE host: its containers and VMs (latest list)
 	ProbeCap    bool                       `json:"-"` // the agent can probe agentless devices
@@ -326,7 +298,6 @@ type State struct {
 
 	NVDKey string `json:"nvd_key,omitempty"`
 
-	// AcceptedCVEs: vulnerabilities an admin accepted for all devices (by ID).
 	AcceptedCVEs map[string]*AcceptedCVE `json:"accepted_cves,omitempty"`
 
 	CheckRoundAt int64 `json:"-"` // agents.dat
@@ -336,9 +307,6 @@ type State struct {
 
 const maxJobs = 2000
 
-// store: the configuration (state.dat), the agents' reported data
-// (agents.dat) and the jobs (jobs.dat). Each file is only written when its
-// content changed; see datafiles.go.
 type store struct {
 	mu          sync.Mutex
 	path        string
@@ -351,8 +319,7 @@ type store struct {
 	agentsCore  [32]byte            // agents.dat without last-seen times
 	agentsAt    time.Time           // last write of agents.dat
 	agentsLook  time.Time           // last comparison of agents.dat
-	// frozen: a restore wrote the state file; nothing may overwrite it.
-	frozen bool
+	frozen      bool
 }
 
 func openStore(dir string) (*store, error) {
@@ -442,17 +409,12 @@ func (s *store) nextOrder(groupID string) int {
 	return n
 }
 
-// markDirty: something may have changed anywhere. Each file is compared
-// and only written when its content differs.
 func (s *store) markDirty() { s.dirty, s.jobsDirty, s.agentsDirty = true, true, true }
 
-// markJobs: only jobs changed.
 func (s *store) markJobs() { s.jobsDirty = true }
 
-// markAgents: only what agents report changed.
 func (s *store) markAgents() { s.agentsDirty = true }
 
-// writeNow writes every file whose content changed, right away.
 func (s *store) writeNow() error { return s.flush(time.Now(), true) }
 
 func (s *store) flushLoop(stop <-chan struct{}) {

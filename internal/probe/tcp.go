@@ -13,9 +13,6 @@ import (
 	"time"
 )
 
-// TCP connects to addr:port; with greeting it waits for the first line the
-// service sends. It returns the time to connect and that line (trimmed, not
-// otherwise cleaned). Nothing is sent and nothing is logged in to.
 func TCP(ctx context.Context, addr string, port int, greeting bool, timeout time.Duration) (time.Duration, string, error) {
 	d := net.Dialer{Timeout: timeout}
 	start := time.Now()
@@ -44,12 +41,10 @@ func TCP(ctx context.Context, addr string, port int, greeting bool, timeout time
 	return rtt, strings.TrimSpace(string(line)), nil
 }
 
-// greetingError: connected, but the greeting did not come.
 type greetingError struct{ error }
 
 func (e greetingError) Unwrap() error { return e.error }
 
-// dial connects to addr:port with a plain error when that fails.
 func dial(ctx context.Context, addr string, port int, timeout time.Duration) (net.Conn, error) {
 	d := net.Dialer{Timeout: timeout}
 	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(addr, strconv.Itoa(port)))
@@ -63,7 +58,6 @@ func dial(ctx context.Context, addr string, port int, timeout time.Duration) (ne
 	return c, nil
 }
 
-// dialError: a plain reason for a failed connection.
 func dialError(err error) error {
 	switch {
 	case errors.Is(err, syscall.ECONNREFUSED):

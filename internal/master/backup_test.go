@@ -35,8 +35,6 @@ func TestBackupSlots(t *testing.T) {
 	if st.Mode().Perm() != 0o700 && os.PathSeparator == '/' {
 		t.Errorf("folder mode %v", st.Mode().Perm())
 	}
-	// Deleting slot 2 leaves it empty until the next backup; then the slots
-	// fill up in date order again.
 	if _, err := s.deleteBackup(2); err != nil {
 		t.Fatal(err)
 	}
@@ -54,10 +52,10 @@ func TestBackupSlots(t *testing.T) {
 
 func TestBackupSchedule(t *testing.T) {
 	loc := time.FixedZone("CET", 3600)
-	tue := time.Date(2026, 11, 10, 14, 0, 0, 0, loc) // a Tuesday
+	tue := time.Date(2026, 11, 10, 14, 0, 0, 0, loc)
 	cases := map[string]time.Time{
 		"daily":   time.Date(2026, 11, 11, 1, 0, 0, 0, loc),
-		"weekly":  time.Date(2026, 11, 16, 1, 0, 0, 0, loc), // Monday
+		"weekly":  time.Date(2026, 11, 16, 1, 0, 0, 0, loc),
 		"monthly": time.Date(2026, 12, 1, 1, 0, 0, 0, loc),
 	}
 	for sched, want := range cases {
@@ -70,7 +68,6 @@ func TestBackupSchedule(t *testing.T) {
 	if s.backupSchedule() != "weekly" {
 		t.Fatalf("default schedule %q", s.backupSchedule())
 	}
-	// A missed run (master off at 01:00) happens at the next look.
 	s.ensureBackupDir()
 	s.saveBackupIndex(backupIndex{LastAuto: time.Now().Add(-8 * 24 * time.Hour).Unix()})
 	s.backupTick(time.Now())
@@ -106,7 +103,6 @@ func TestBackupDownloadAndRestore(t *testing.T) {
 	admin.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pwb))+`"}`)
 	step := func() int64 { return time.Now().Unix() / 30 }
 
-	// Without 2FA: no download.
 	if code, body := admin.do("POST", "/api/ui/backups/download", `{"code":"123456","password":"secret"}`); code != 403 || !strings.Contains(body, "2FA") {
 		t.Fatalf("download without 2FA: %d %s", code, body)
 	}
@@ -135,7 +131,6 @@ func TestBackupDownloadAndRestore(t *testing.T) {
 		t.Fatal("downloaded file is not encrypted")
 	}
 
-	// Changes after the backup.
 	admin.do("POST", "/api/ui/users", `{"name":"later","role":"viewer","password":"secret1"}`)
 	s.st.mu.Lock()
 	s.st.st.Agents["a_2"] = &Agent{ID: "a_2", Name: "added-later", Status: StatusActive}
@@ -175,7 +170,6 @@ func TestBackupDownloadAndRestore(t *testing.T) {
 	if code != 200 || info.Token == "" || info.Users != 1 || info.Systems != 1 || info.NewerKey != 1 || info.AddedSince != 1 {
 		t.Fatalf("check: %d %s", code, body)
 	}
-	// Checking changes nothing.
 	s.st.mu.Lock()
 	n := len(s.st.st.Users)
 	s.st.mu.Unlock()
@@ -193,8 +187,6 @@ func TestBackupDownloadAndRestore(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("master did not restart")
 	}
-	// After the restart: the backup's data, a before-restore backup, the
-	// merged audit log.
 	st, err := openStore(s.cfg.DataDir)
 	if err != nil {
 		t.Fatal(err)

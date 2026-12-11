@@ -46,7 +46,6 @@ type consoleRun struct {
 	StopSent bool
 }
 
-// consoleMode: what u may run in the console now ("" = no console).
 func consoleMode(u *User, set Settings) string {
 	switch {
 	case u == nil || !set.RemoteCmds:
@@ -59,7 +58,6 @@ func consoleMode(u *User, set Settings) string {
 	return ""
 }
 
-// consoleBlocked: why this device cannot run console lines now ("" = it can).
 func (s *Server) consoleBlocked(a *Agent) string {
 	switch {
 	case a.Status == StatusPending || a.Removing:
@@ -74,7 +72,6 @@ func (s *Server) consoleBlocked(a *Agent) string {
 	return ""
 }
 
-// consoleTidy drops ended sessions and old lines. Caller holds s.st.mu.
 func (s *Server) consoleTidy(now int64) {
 	for id, c := range s.cons {
 		if now-c.Last > consoleIdle {
@@ -88,7 +85,6 @@ func (s *Server) consoleTidy(now int64) {
 	}
 }
 
-// consoleSessionOf: the caller's own session on this device.
 func (s *Server) consoleSessionOf(w http.ResponseWriter, r *http.Request, sid string) *consoleSession {
 	c := s.cons[sid]
 	if c == nil || c.AgentID != r.PathValue("id") || c.UserID != userFrom(r).ID {
@@ -98,7 +94,6 @@ func (s *Server) consoleSessionOf(w http.ResponseWriter, r *http.Request, sid st
 	return c
 }
 
-// handleConsoleOpen: POST /api/ui/agents/{id}/console/open.
 func (s *Server) handleConsoleOpen(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	now := time.Now().Unix()
@@ -131,8 +126,6 @@ func (s *Server) handleConsoleOpen(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"session": c.ID})
 }
 
-// handleConsoleRun: POST /api/ui/agents/{id}/console/run {session, line}:
-// sends one line to the agent; the popup follows it with handleConsoleOut.
 func (s *Server) handleConsoleRun(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Session string `json:"session"`
@@ -179,7 +172,6 @@ func (s *Server) handleConsoleRun(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"run": run.ID})
 }
 
-// consoleSend queues a command for the agent's next poll. Caller holds s.st.mu.
 func (s *Server) consoleSend(agentID string, cmd proto.Command) {
 	if s.conQueue == nil {
 		s.conQueue = map[string][]proto.Command{}
@@ -188,14 +180,13 @@ func (s *Server) consoleSend(agentID string, cmd proto.Command) {
 	s.wake(agentID)
 }
 
-// consoleTake: the console commands waiting for this agent. Caller holds s.st.mu.
 func (s *Server) consoleTake(a *Agent, now int64) []proto.Command {
 	q := s.conQueue[a.ID]
 	if len(q) == 0 {
 		return nil
 	}
 	delete(s.conQueue, a.ID)
-	why := s.consoleBlocked(a) // turned report-only or too old meanwhile
+	why := s.consoleBlocked(a)
 	for _, c := range q {
 		if r := s.conRuns[c.ID]; r != nil {
 			r.Sent = now
@@ -210,7 +201,6 @@ func (s *Server) consoleTake(a *Agent, now int64) []proto.Command {
 	return q
 }
 
-// consoleOutput: output of a line from the agent. Caller holds s.st.mu.
 func (s *Server) consoleOutput(agentID, id, data string) bool {
 	r := s.conRuns[id]
 	if r == nil {
@@ -222,7 +212,6 @@ func (s *Server) consoleOutput(agentID, id, data string) bool {
 	return true
 }
 
-// consoleResult: how a line ended. Caller holds s.st.mu.
 func (s *Server) consoleResult(agentID string, res proto.Result) bool {
 	r := s.conRuns[res.CommandID]
 	if r == nil {
@@ -243,8 +232,6 @@ func (s *Server) consoleResult(agentID string, res proto.Result) bool {
 	return true
 }
 
-// handleConsoleOut: GET /api/ui/agents/{id}/console/run/{run}?from=N: the
-// output from byte N on, and how the line ended once it has.
 func (s *Server) handleConsoleOut(w http.ResponseWriter, r *http.Request) {
 	from, _ := strconv.Atoi(r.URL.Query().Get("from"))
 	now := time.Now().Unix()
@@ -257,7 +244,6 @@ func (s *Server) handleConsoleOut(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	// The agent never took it, or never answered: end it here.
 	if run.Done == 0 && (run.Sent == 0 && now-run.Created > consolePickup || run.Sent > 0 && now-run.Sent > consoleNoAnswer) {
 		run.Done, run.End.Code = now, -1
 		run.Err = "the device did not answer"
@@ -277,8 +263,6 @@ func (s *Server) handleConsoleOut(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, res)
 }
 
-// handleConsoleStop: POST /api/ui/agents/{id}/console/stop {session}: ends
-// the running line early.
 func (s *Server) handleConsoleStop(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Session string `json:"session"`
@@ -303,7 +287,6 @@ func (s *Server) consoleStop(c *consoleSession) {
 	}
 	run.StopSent = true
 	if run.Sent == 0 {
-		// Not picked up yet: take it back.
 		q := s.conQueue[c.AgentID]
 		for i, cmd := range q {
 			if cmd.ID == run.ID {
@@ -318,8 +301,6 @@ func (s *Server) consoleStop(c *consoleSession) {
 	s.consoleSend(c.AgentID, proto.Command{ID: "c_" + randHex(8), Type: proto.CmdConsoleStop, Params: params, Timeout: 10})
 }
 
-// handleConsoleClose: POST /api/ui/agents/{id}/console/close {session}: the
-// popup was closed (or "exit"): a running line is stopped.
 func (s *Server) handleConsoleClose(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Session string `json:"session"`

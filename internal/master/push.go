@@ -34,26 +34,21 @@ const (
 	pushFailText     = "the fail address was called"
 )
 
-// The grace choices: percent of the interval; 0 = 1 minute.
 var pushGraces = []int{0, 10, 20, 30, 40, 50}
 
 func (sv *Service) isPush() bool { return sv.Method == methodPush }
 
-// pushGrace: the grace after the interval, in seconds (at least 1 minute).
 func (sv *Service) pushGrace() int64 {
 	g := int64(sv.Interval) * int64(sv.GracePct) / 100
 	return max(g, minPushGrace)
 }
 
-// newPush makes a new service a Passive Push with its defaults and a secret.
 func (sv *Service) newPush(now time.Time) {
 	sv.Method, sv.Secret = methodPush, randHex(pushSecretBytes)
 	sv.Interval, sv.GracePct, sv.Retries, sv.Timeout = defaultPushEvery, defaultPushGrace, 0, 0
 	sv.Name, sv.PushBase = defaultPushName, now.Unix()
 }
 
-// pushView: a Passive Push's settings for the website. The secret is not in
-// it: administrators get the addresses from handlePushAddrs.
 type pushView struct {
 	GracePct  int      `json:"grace_pct"`
 	Grace     int64    `json:"grace"` // seconds
@@ -71,7 +66,6 @@ func (sv *Service) pushView() *pushView {
 	return &pushView{GracePct: sv.GracePct, Grace: sv.pushGrace(), OnlyIP: sv.OnlyIP, IPs: ips, Refused: sv.Refused, RefusedAt: sv.RefusedAt}
 }
 
-// applyPush: the settings of a Passive Push. It stays one.
 func (req *serviceReq) applyPush(sv *Service) error {
 	if (req.Preset != nil && *req.Preset != "") || (req.Method != nil && *req.Method != methodPush) {
 		return errors.New("a Passive Push cannot be changed into another check")
@@ -112,7 +106,6 @@ func (req *serviceReq) applyPush(sv *Service) error {
 	return nil
 }
 
-// pushIPs: addresses and ranges (CIDR), cleaned; at most maxPushIPs.
 func pushIPs(in []string) ([]string, error) {
 	out := []string{}
 	seen := map[string]bool{}
@@ -146,14 +139,10 @@ func pushIPs(in []string) ([]string, error) {
 	return out, nil
 }
 
-// pushNeedsIPs: the device has no IP address of its own to compare with
-// (a virtual device, or an agentless device known by a name).
 func (d *checkDev) pushNeedsIPs() bool {
 	return d.Virtual != nil || (d.Local != nil && probe.IsName(d.Address))
 }
 
-// pushPlace: what a Passive Push needs on this device. The address list is
-// kept only where the device has no address of its own.
 func pushPlace(d *checkDev, sv *Service) error {
 	if !d.pushNeedsIPs() {
 		sv.IPs = nil
@@ -165,7 +154,6 @@ func pushPlace(d *checkDev, sv *Service) error {
 	return nil
 }
 
-// pushFrom: a call from ip counts for the Passive Push on d. Caller holds s.st.mu.
 func (d *checkDev) pushFrom(sv *Service, ip net.IP) bool {
 	if !sv.OnlyIP {
 		return true
@@ -199,7 +187,6 @@ func (d *checkDev) pushFrom(sv *Service, ip net.IP) bool {
 	return d.Address != "" && same(d.Address)
 }
 
-// activePush: the Passive Pushes that are not paused.
 func (c *Checks) activePush() int {
 	n := 0
 	for _, sv := range c.Services {
@@ -225,7 +212,6 @@ func (sv *Service) describePush() string {
 	return d
 }
 
-// pushDur: 5 minutes, 1 hour, 1 hour 30 minutes, 2 days.
 func pushDur(sec int64) string {
 	unit := func(n int64, w string) string {
 		if n == 1 {
@@ -249,7 +235,6 @@ func pushDur(sec int64) string {
 
 // ---- results ----
 
-// pushBeat: a push came in. Caller holds s.st.mu.
 func (s *Server) pushBeat(sv *Service, now time.Time) {
 	t := now.Unix()
 	sv.LastCheck, sv.LastOK, sv.Fails, sv.LastError = t, t, 0, ""
@@ -260,8 +245,6 @@ func (s *Server) pushBeat(sv *Service, now time.Time) {
 	s.markChecks()
 }
 
-// pushDown: the fail address was called, or a push was missed.
-// Caller holds s.st.mu.
 func (s *Server) pushDown(sv *Service, why string, now time.Time) {
 	t := now.Unix()
 	sv.LastCheck, sv.LastError = t, clip(why, 200)
@@ -273,11 +256,6 @@ func (s *Server) pushDown(sv *Service, why string, now time.Time) {
 	s.markChecks()
 }
 
-// pushMissed: Passive Pushes past their time are down; while one stays away,
-// every further interval counts as another miss (for the history). Not
-// before the first push, not while paused or in maintenance. A master
-// that was not running gives every Passive Push a full interval again.
-// Caller holds s.st.mu.
 func (s *Server) pushMissed(now time.Time) {
 	t := now.Unix()
 	for _, d := range s.checkDevs() {
@@ -293,7 +271,7 @@ func (s *Server) pushMissed(now time.Time) {
 				continue
 			}
 			s.pushDown(sv, "no push since "+time.Unix(sv.LastOK, 0).In(s.zone()).Format("Jan 2 15:04"), now)
-			sv.PushBase = t - sv.pushGrace() // the next miss one interval later
+			sv.PushBase = t - sv.pushGrace()
 		}
 	}
 }
@@ -313,8 +291,6 @@ func (s *Server) pushLoop(stop <-chan struct{}) {
 	}
 }
 
-// pushFresh: after maintenance, every Passive Push of d gets a full interval.
-// Caller holds s.st.mu.
 func pushFresh(d *checkDev, now time.Time) {
 	if d == nil {
 		return
@@ -328,9 +304,6 @@ func pushFresh(d *checkDev, now time.Time) {
 
 // ---- the addresses ----
 
-// pushGuard: addresses that called unknown Passive Push addresses. After
-// pushBadPerMinute of those within a minute, every call from that address
-// is refused for the rest of the minute, without looking.
 type pushGuard struct {
 	mu  sync.Mutex
 	bad map[string]*pushBad
@@ -369,7 +342,6 @@ func (g *pushGuard) note(ip string, now int64) {
 	b.n++
 }
 
-// pushFind: the Passive Push with this secret and its device. Caller holds s.st.mu.
 func (s *Server) pushFind(secret string) (*checkDev, *Service) {
 	if len(secret) != 2*pushSecretBytes {
 		return nil, nil
@@ -386,9 +358,6 @@ func (s *Server) pushFind(secret string) (*checkDev, *Service) {
 	return fd, fs
 }
 
-// handlePush: GET or POST /api/push/{secret} (a push) and
-// /api/push/{secret}/fail (down at once). 200 when it counted (or the
-// Passive Push is paused or its device in maintenance), else 403.
 func (s *Server) handlePush(fail bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
@@ -424,15 +393,10 @@ func (s *Server) handlePush(fail bool) http.HandlerFunc {
 	}
 }
 
-// pushBase: the start of the Passive Push addresses: the agent URL of
-// Settings → General ("" = not set: the website uses its own address).
-// Caller holds s.st.mu.
 func (s *Server) pushBase() string {
 	return strings.TrimRight(s.st.st.Settings.MasterURL, "/")
 }
 
-// handlePushAddrs: GET /api/ui/locals/{id}/services/{sid}/push (admins):
-// the Passive Push's secret part of its addresses.
 func (s *Server) handlePushAddrs(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
@@ -448,8 +412,6 @@ func (s *Server) handlePushAddrs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"base": s.pushBase(), "path": "/api/push/" + sv.Secret})
 }
 
-// handlePushSecret: POST /api/ui/locals/{id}/services/{sid}/secret (admins):
-// a new secret; the old addresses stop working at once.
 func (s *Server) handlePushSecret(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()

@@ -13,7 +13,7 @@ func TestAddrOrigin(t *testing.T) {
 	}{
 		{false, 24, true, false, "static"},
 		{false, 24, false, false, "dhcp"},
-		{false, 24, true, true, "dhcp"}, // dhclient: no lifetime, but configured for DHCP
+		{false, 24, true, true, "dhcp"},
 		{true, 64, true, false, "static"},
 		{true, 64, false, false, "slaac"},
 		{true, 128, false, false, "dhcp"},

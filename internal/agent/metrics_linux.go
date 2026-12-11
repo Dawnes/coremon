@@ -9,8 +9,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// readMetrics: load from /proc/loadavg, memory from /proc/meminfo and the
-// local filesystems from /proc/self/mounts with statfs.
 func readMetrics() ([]proto.DiskInfo, *proto.MetricSample) {
 	s := &proto.MetricSample{CPUs: cpuCount()}
 	ok := false

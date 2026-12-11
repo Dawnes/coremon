@@ -46,7 +46,6 @@ type guestRec struct {
 
 var guestMACRe = regexp.MustCompile(`^([0-9a-f]{2}:){5}[0-9a-f]{2}$`)
 
-// guestIntake keeps the latest list. Caller holds s.st.mu.
 func (s *Server) guestIntake(a *Agent, r *proto.GuestReport, now time.Time) {
 	if r == nil {
 		return
@@ -116,7 +115,6 @@ type guestsView struct {
 	Guests []guestView `json:"guests"`
 }
 
-// guestsViewOf: the guest list with "known" filled in. Caller holds s.st.mu.
 func (s *Server) guestsViewOf(a *Agent) *guestsView {
 	if a.Guests == nil {
 		return nil
@@ -167,9 +165,6 @@ func (s *Server) guestsViewOf(a *Agent) *guestsView {
 	return v
 }
 
-// handleGuestsRefresh: POST /api/ui/agents/{id}/guests asks the agent for
-// its list right away and answers with it (read-only users too: it only
-// reads).
 func (s *Server) handleGuestsRefresh(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Lock()
 	a := s.agentOr404(w, r)
@@ -237,7 +232,6 @@ func (s *Server) handleGuestsRefresh(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.guestsViewOf(a))
 }
 
-// guestsAnswered: the result of a CmdGuests job. Caller holds s.st.mu.
 func (s *Server) guestsAnswered(a *Agent, j *Job, res proto.Result, now time.Time) {
 	if res.OK {
 		var r proto.GuestReport
@@ -253,7 +247,6 @@ func (s *Server) guestsAnswered(a *Agent, j *Job, res proto.Result, now time.Tim
 	}
 }
 
-// openJobOf: a queued or running job of this type for the agent.
 func (s *Server) openJobOf(agentID, typ string) *Job {
 	for _, j := range s.st.st.Jobs {
 		if j.AgentID == agentID && j.Type == typ && !j.done() {

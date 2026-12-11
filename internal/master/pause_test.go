@@ -44,7 +44,6 @@ func TestReportLock(t *testing.T) {
 		t.Fatalf("approve locked: %d %s", code, body)
 	}
 
-	// The lock removed on the device: still report only until an admin allows changes.
 	s.st.mu.Lock()
 	s.lockIntake(a, false)
 	status = a.Status
@@ -110,7 +109,6 @@ func TestReportOnly(t *testing.T) {
 	if status != StatusReportOnly {
 		t.Fatalf("status %q", status)
 	}
-	// The agent is told to switch, and still gets the agent version change.
 	if modeJob == nil || !strings.Contains(string(modeJob.Params), `"report_only":true`) {
 		t.Fatalf("no mode command for the agent: %+v", modeJob)
 	}
@@ -125,14 +123,12 @@ func TestReportOnly(t *testing.T) {
 		t.Errorf("commands sent in report only: %v", types)
 	}
 
-	// Actions are refused by the master while in report only.
 	_, body := c.do("POST", "/api/ui/actions", `{"agent_ids":["a_1"],"feature":"updates","action":"check"}`)
 	var res struct{ Jobs, Errors []string }
 	json.Unmarshal([]byte(body), &res)
 	if len(res.Jobs) != 0 || len(res.Errors) != 1 || !strings.Contains(res.Errors[0], "report only") {
 		t.Errorf("action in report only: %s", body)
 	}
-	// No automatic checks either.
 	s.schedulerTick()
 	s.st.mu.Lock()
 	for _, j := range s.st.st.Jobs {
@@ -140,7 +136,6 @@ func TestReportOnly(t *testing.T) {
 			t.Errorf("scheduler queued %s %s in report only", j.Feature, j.Action)
 		}
 	}
-	// The agent confirmed report only; allow changes sends the reverse.
 	a.ReportOnly = true
 	for _, j := range s.st.st.Jobs {
 		if j.Type == proto.CmdSetMode {

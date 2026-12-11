@@ -9,13 +9,12 @@ import (
 
 func TestAuditPaging(t *testing.T) {
 	a := &auditLog{path: t.TempDir() + "/audit.jsonl"}
-	put := func(e auditEntry) { // with a fixed time (add stamps the current one)
+	put := func(e auditEntry) {
 		b, _ := json.Marshal(e)
 		f, _ := os.OpenFile(a.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		f.Write(append(b, '\n'))
 		f.Close()
 	}
-	// 7 entries, several in the same second.
 	times := []int64{100, 100, 101, 102, 102, 102, 103}
 	for i, ts := range times {
 		put(auditEntry{Time: ts, Actor: "u", Action: fmt.Sprint("a", i)})
@@ -48,13 +47,12 @@ func TestAuditPaging(t *testing.T) {
 	if fmt.Sprint(got) != want {
 		t.Errorf("pages: %v, want %s", got, want)
 	}
-	// A new entry does not shift the next page.
-	page, _ := a.page("", "", 0, 0, 2) // a6 a5
+	page, _ := a.page("", "", 0, 0, 2)
 	put(auditEntry{Time: 104, Actor: "u", Action: "new"})
 	if page[1].Action != "a5" {
 		t.Fatalf("first page: %v", page)
 	}
-	next, _ := a.page("", "", 102, 1, 2) // after a5, the first of three at 102
+	next, _ := a.page("", "", 102, 1, 2)
 	if next[0].Action+" "+next[1].Action != "a4 a3" {
 		t.Errorf("after a new entry: %v", next)
 	}
@@ -84,8 +82,7 @@ func TestJobsPaging(t *testing.T) {
 	if ids(p2) != "j3 j2 j1 " || !more {
 		t.Fatalf("page 2: %s %v", ids(p2), more)
 	}
-	// j1 is cleaned up before the next page: continue by its time.
-	s.st.st.Jobs = s.st.st.Jobs[2:] // j0 and j1 gone
+	s.st.st.Jobs = s.st.st.Jobs[2:]
 	p3, more := s.jobsPage("", "", false, "j1", 101, 3)
 	if ids(p3) != "" || more {
 		t.Fatalf("page 3: %s %v", ids(p3), more)

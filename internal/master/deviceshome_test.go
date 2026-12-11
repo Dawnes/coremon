@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// The page the Devices menu opens on: Cards by default, List when chosen in
-// History & display; the session tells the website.
 func TestDevicesHome(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")

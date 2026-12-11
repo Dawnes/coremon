@@ -21,7 +21,6 @@ var appNameOnce = sync.OnceValue(func() string {
 
 func (s *Server) appName() string { return appNameOnce() }
 
-// signedIn returns a copy of the user of the request's session, or nil.
 func (s *Server) signedIn(r *http.Request) *User {
 	c, err := r.Cookie(cookieName)
 	if err != nil {

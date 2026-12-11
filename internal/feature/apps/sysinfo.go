@@ -37,7 +37,6 @@ var bootStates = map[string]bool{"enabled": true, "enabled-runtime": true, "alia
 // OpenRC (Alpine): a service "sshd" is kept as "sshd.service", so the same
 // unit patterns fit.
 
-// parseRCStatus reads "rc-status --servicelist": " sshd   [  started  ]".
 func parseRCStatus(out string, into map[string]bool) {
 	for _, line := range strings.Split(out, "\n") {
 		name, rest, ok := strings.Cut(strings.TrimSpace(line), " ")
@@ -48,8 +47,6 @@ func parseRCStatus(out string, into map[string]bool) {
 	}
 }
 
-// parseRCUpdate reads "rc-update show -v": " sshd | boot default"; a
-// service without a runlevel does not start at boot.
 func parseRCUpdate(out string) map[string]bool {
 	m := map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {
@@ -142,7 +139,7 @@ func cgroupUnit(content string) string {
 			if strings.HasSuffix(elems[i], ".service") {
 				return elems[i]
 			}
-			if n, ok := strings.CutPrefix(elems[i], "openrc."); ok && n != "" { // OpenRC: openrc.<service>
+			if n, ok := strings.CutPrefix(elems[i], "openrc."); ok && n != "" {
 				return n + ".service"
 			}
 		}

@@ -35,7 +35,6 @@ func TestDNSServers(t *testing.T) {
 	if s, via := dnsServers(read); !reflect.DeepEqual(s, []string{"9.9.9.9"}) || via != "" {
 		t.Fatalf("plain resolv.conf: %v %q", s, via)
 	}
-	// Stub only and no resolved file: keep the stub rather than nothing.
 	files["/etc/resolv.conf"] = "nameserver 127.0.0.53\n"
 	delete(files, "/run/systemd/resolve/resolv.conf")
 	if s, via := dnsServers(read); !reflect.DeepEqual(s, []string{"127.0.0.53"}) || via != "" {

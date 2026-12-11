@@ -8,7 +8,6 @@ import (
 )
 
 func TestTOTP(t *testing.T) {
-	// RFC 6238 test key (SHA-1), last six digits of the 8-digit vectors.
 	secret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("12345678901234567890"))
 	for _, c := range []struct {
 		t    int64
@@ -45,7 +44,6 @@ func TestTOTP(t *testing.T) {
 }
 
 func TestQRParts(t *testing.T) {
-	// Reed-Solomon: "HELLO WORLD", version 1-M (known codewords).
 	data := []byte{32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17}
 	want := []byte{196, 35, 39, 119, 235, 215, 231, 226, 93, 23}
 	got := rsRemainder(data, rsDivisor(10))
@@ -72,7 +70,6 @@ func TestQRParts(t *testing.T) {
 	if err != nil || len(rows) < 21 || len(rows) != len(rows[0]) {
 		t.Fatalf("encode: %v %d", err, len(rows))
 	}
-	// Finder pattern in three corners.
 	n := len(rows)
 	for _, c := range [][2]int{{0, 0}, {n - 7, 0}, {0, n - 7}} {
 		if rows[c[1]][c[0]:c[0]+7] != "1111111" || rows[c[1]+1][c[0]:c[0]+7] != "1000001" || rows[c[1]+3][c[0]:c[0]+7] != "1011101" {
@@ -84,9 +81,6 @@ func TestQRParts(t *testing.T) {
 	}
 }
 
-// TestQRReadBack decodes generated codes as a scanner would: format bits
-// (both copies), unmask, read codewords, check the error correction and
-// recover the text.
 func TestQRReadBack(t *testing.T) {
 	for _, text := range []string{"A", "HELLO WORLD", totpURI("admin", newTOTPSecret()), totpURI(strings.Repeat("u", 32), newTOTPSecret()), strings.Repeat("x", 200)} {
 		rows, err := qrEncode(text)
@@ -96,7 +90,6 @@ func TestQRReadBack(t *testing.T) {
 		n := len(rows)
 		ver := (n - 17) / 4
 		at := func(x, y int) bool { return rows[y][x] == '1' }
-		// Format bits, first copy (around the top-left finder).
 		var f1, f2 int
 		pos1 := [][2]int{{8, 0}, {8, 1}, {8, 2}, {8, 3}, {8, 4}, {8, 5}, {8, 7}, {8, 8}, {7, 8}, {5, 8}, {4, 8}, {3, 8}, {2, 8}, {1, 8}, {0, 8}}
 		for i, p := range pos1 {
@@ -123,7 +116,6 @@ func TestQRReadBack(t *testing.T) {
 		if mask < 0 || f1 != f2 || !at(8, n-8) {
 			t.Fatalf("%q: format bits %015b / %015b", text, f1, f2)
 		}
-		// Unmask and read the codewords in placement order.
 		fn := newQRMatrix(ver).fn
 		var cw []byte
 		var cur byte
@@ -158,7 +150,6 @@ func TestQRReadBack(t *testing.T) {
 		if len(cw) < total {
 			t.Fatalf("%q: %d codewords, want %d", text, len(cw), total)
 		}
-		// De-interleave and check every block's error correction.
 		sizes := []int{}
 		for i := 0; i < v.g1; i++ {
 			sizes = append(sizes, v.g1n)
@@ -191,7 +182,6 @@ func TestQRReadBack(t *testing.T) {
 			}
 			data = append(data, blocks[b]...)
 		}
-		// Byte mode: 0100, length, bytes.
 		bit := func(i int) int { return int(data[i/8]>>uint(7-i%8)) & 1 }
 		read := func(pos, n int) (int, int) {
 			v := 0

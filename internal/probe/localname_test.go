@@ -4,13 +4,13 @@ import "testing"
 
 func TestParseNBStat(t *testing.T) {
 	m := make([]byte, 12)
-	m[7] = 1 // one answer
+	m[7] = 1
 	m = append(m, 32)
 	for i := 0; i < 32; i++ {
 		m = append(m, 'A')
 	}
 	m = append(m, 0, 0, 0x21, 0, 1, 0, 0, 0, 0, 0, 0)
-	m = append(m, 2) // two names
+	m = append(m, 2)
 	entry := func(name string, suffix byte, group bool) []byte {
 		e := []byte(name + "               ")[:15]
 		flags := byte(0)

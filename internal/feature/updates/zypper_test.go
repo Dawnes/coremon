@@ -22,7 +22,6 @@ const testZypperLU = `<?xml version='1.0'?>
 </update-status>
 </stream>`
 
-// Real output of openSUSE Leap 16.0 (shortened).
 const testZypperLP = `<?xml version='1.0'?>
 <stream>
 <message type="info">Loading repository data...</message>
@@ -99,13 +98,12 @@ func TestParseZypper(t *testing.T) {
 	if p := got["curl"]; !p.Security || p.Current != "8.6.0-150600.4.6.1" || p.Available != "8.6.0-150600.4.9.1" || p.Origin != "repo-sle-update" || p.New {
 		t.Errorf("curl: %+v", p)
 	}
-	if p := got["libopenssl3"]; !p.Security || p.Current != "3.1.4-150600.5.15.1" { // no edition-old: from rpm
+	if p := got["libopenssl3"]; !p.Security || p.Current != "3.1.4-150600.5.15.1" {
 		t.Errorf("libopenssl3: %+v", p)
 	}
 	if p := got["vim"]; p.Security || p.Origin != "repo-oss-update" {
 		t.Errorf("vim: %+v", p)
 	}
-	// Tumbleweed: a dry run of dup.
 	d := parseZypper("kernel-default|x86_64|0:6.11.8-1.1\n", testZypperDup, "")
 	if len(d.Packages) != 2 || d.Packages[0].Name != "kernel-default" || d.Packages[0].New || !d.Packages[1].New {
 		t.Errorf("dup: %+v", d.Packages)
@@ -139,8 +137,8 @@ openssh-server-common-9.7_p1-r3         < 9.7_p1-r4
 		want int
 	}{
 		{"9.7_p1-r3", "9.7_p1-r4", -1},
-		{"9.7_p1-r3", "9.7-r3", 1},   // _p after the release
-		{"1.0_rc1-r0", "1.0-r0", -1}, // _rc before
+		{"9.7_p1-r3", "9.7-r3", 1},
+		{"1.0_rc1-r0", "1.0-r0", -1},
 		{"1.0_alpha2", "1.0_beta1", -1},
 		{"1.2.10-r0", "1.2.9-r5", 1},
 		{"1.2a-r0", "1.2-r0", 1},

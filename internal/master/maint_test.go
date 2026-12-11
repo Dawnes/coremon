@@ -42,7 +42,6 @@ func TestMaintenance(t *testing.T) {
 		t.Error("odd duration accepted")
 	}
 
-	// Agent: automatic jobs cancelled, the user's own stay.
 	if code, b := c.do("POST", "/api/ui/devices/a_w/maintenance", `{"minutes":0}`); code != 200 {
 		t.Fatalf("start: %d %s", code, b)
 	}
@@ -56,7 +55,7 @@ func TestMaintenance(t *testing.T) {
 			t.Errorf("job %s: %s", j.ID, j.Status)
 		}
 	}
-	w.LastSeen = now - 3600 // agent not connected
+	w.LastSeen = now - 3600
 	s.st.mu.Unlock()
 	_, b := c.do("POST", "/api/ui/actions", `{"agent_ids":["a_w"],"feature":"updates","action":"check","params":{}}`)
 	if !strings.Contains(b, "not connected") {
@@ -73,7 +72,6 @@ func TestMaintenance(t *testing.T) {
 		t.Error("not ended")
 	}
 
-	// Agentless with a remote probe: its checks leave the probe's list and come back.
 	s.st.mu.Lock()
 	before := len(s.probeList("a_p").Checks)
 	s.st.mu.Unlock()
@@ -86,7 +84,6 @@ func TestMaintenance(t *testing.T) {
 		t.Errorf("probe list %d -> %d, until in %d s", before, during, until-time.Now().Unix())
 	}
 
-	// Ends by itself when the time is up.
 	s.st.mu.Lock()
 	s.maintExpire(time.Unix(until, 0))
 	after := len(s.probeList("a_p").Checks)

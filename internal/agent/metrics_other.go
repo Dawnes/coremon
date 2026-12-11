@@ -11,10 +11,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// readMetrics: only the development build measures something, with made-up
-// figures (COREMON_FAKE=1). COREMON_FAKE_DISK (percent used of /),
-// COREMON_FAKE_MEM (percent used) and COREMON_FAKE_LOAD (load per core)
-// force a value, for testing the limits.
 func readMetrics() ([]proto.DiskInfo, *proto.MetricSample) {
 	if os.Getenv("COREMON_FAKE") != "1" {
 		return nil, nil

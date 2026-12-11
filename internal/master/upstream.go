@@ -10,13 +10,11 @@ import (
 	"time"
 )
 
-// devRef: a device as other devices refer to it.
 type devRef struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
 
-// viaOf: the device that id is connected via, or "". Caller holds s.st.mu.
 func (s *Server) viaOf(id string) string {
 	if d := s.st.st.Locals[id]; d != nil {
 		return d.Via
@@ -30,8 +28,6 @@ func (s *Server) viaOf(id string) string {
 	return ""
 }
 
-// devRefOf: the name of a device, or nil when it does not exist (or still
-// waits for approval). Caller holds s.st.mu.
 func (s *Server) devRefOf(id string) *devRef {
 	if d := s.st.st.Locals[id]; d != nil {
 		return &devRef{ID: d.ID, Name: d.Name}
@@ -45,9 +41,6 @@ func (s *Server) devRefOf(id string) *devRef {
 	return nil
 }
 
-// checkVia: a valid "Connected via" for device id: empty, or an existing
-// device that is not id itself and not connected via id (no loops).
-// Caller holds s.st.mu.
 func (s *Server) checkVia(id, via string) (string, error) {
 	via = strings.TrimSpace(via)
 	if via == "" {
@@ -70,8 +63,6 @@ func (s *Server) checkVia(id, via string) (string, error) {
 	return via, nil
 }
 
-// viaName: the name of a "Connected via" device for the audit log.
-// Caller holds s.st.mu.
 func (s *Server) viaName(id string) string {
 	if id == "" {
 		return "none"
@@ -82,7 +73,6 @@ func (s *Server) viaName(id string) string {
 	return id
 }
 
-// viaChain: the devices above id, nearest first. Caller holds s.st.mu.
 func (s *Server) viaChain(id string) []devRef {
 	var out []devRef
 	seen := map[string]bool{id: true}
@@ -97,7 +87,6 @@ func (s *Server) viaChain(id string) []devRef {
 	return out
 }
 
-// dropVia: a removed device no longer carries others. Caller holds s.st.mu.
 func (s *Server) dropVia(id string) {
 	for _, d := range s.st.st.Locals {
 		if d.Via == id {
@@ -116,9 +105,6 @@ func (s *Server) dropVia(id string) {
 	}
 }
 
-// failing: the device itself is down, not in maintenance: an agent that
-// stopped reporting, or checks that decided it is down. Unknown (waiting,
-// remote probe without results) is not down. Caller holds s.st.mu.
 func (s *Server) failing(id string, now int64) bool {
 	if d := s.st.st.Locals[id]; d != nil {
 		if d.Maint != nil {
@@ -133,7 +119,6 @@ func (s *Server) failing(id string, now int64) bool {
 	return false
 }
 
-// inMaint: the device is in maintenance. Caller holds s.st.mu.
 func (s *Server) inMaint(id string) bool {
 	if d := s.st.st.Locals[id]; d != nil {
 		return d.Maint != nil
@@ -144,9 +129,6 @@ func (s *Server) inMaint(id string) bool {
 	return false
 }
 
-// blockedBy: the highest device of the unbroken run of down or maintenance
-// devices above id; nil when the device right above it is fine. Virtual
-// devices and Upstream are never the cause. Caller holds s.st.mu.
 func (s *Server) blockedBy(id string, now int64) *devRef {
 	var cause string
 	seen := map[string]bool{id: true}
@@ -169,9 +151,6 @@ func (s *Server) blockedBy(id string, now int64) *devRef {
 	return s.devRefOf(cause)
 }
 
-// unreachable: the device fails (down) while a device above it is down or
-// in maintenance: the device behind which it is cut off, or nil.
-// down: whether the device itself counts as down. Caller holds s.st.mu.
 func (s *Server) unreachable(id string, down bool) *devRef {
 	if !down {
 		return nil
@@ -179,10 +158,6 @@ func (s *Server) unreachable(id string, down bool) *devRef {
 	return s.blockedBy(id, time.Now().Unix())
 }
 
-// noteBehind: a check of device id just failed (its result is the last
-// slot of hist). When a device above it is down or in maintenance, the
-// failure is counted as unreachable in that slot of the 24-hour history.
-// Caller holds s.st.mu.
 func (s *Server) noteBehind(id string, failed bool, hist []histSlot, now time.Time) {
 	if !failed || len(hist) == 0 || s.blockedBy(id, now.Unix()) == nil {
 		return

@@ -27,7 +27,6 @@ func TestProberSchedule(t *testing.T) {
 			t.Errorf("bad list %d accepted", i)
 		}
 	}
-	// A name is accepted: the agent looks it up before every check.
 	if err := p.setList(proto.ProbeList{Version: "n", Checks: []proto.ProbeCheck{{ID: "a", Kind: "ping", Address: "nas.lan", Interval: 60, Timeout: 2}}}, now); err != nil {
 		t.Fatalf("name: %v", err)
 	}
@@ -37,7 +36,6 @@ func TestProberSchedule(t *testing.T) {
 	if v, n := p.version(); v != "v1" || n != 2 {
 		t.Fatalf("version %q, %d checks", v, n)
 	}
-	// Both start within 20 s; a busy check is not handed out twice.
 	if due := p.due(now.Add(20 * time.Second)); len(due) != 2 {
 		t.Fatalf("due: %v", due)
 	}
@@ -45,7 +43,6 @@ func TestProberSchedule(t *testing.T) {
 		t.Fatalf("busy checks handed out again: %v", due)
 	}
 
-	// The first result decides "up": a status change is sent right away.
 	t0 := now.Add(20 * time.Second)
 	p.record(ssh, proto.ProbeResult{ID: "s_1", OK: true, RTTUs: 900, Banner: "SSH-2.0"}, t0)
 	select {
@@ -53,7 +50,6 @@ func TestProberSchedule(t *testing.T) {
 	default:
 		t.Error("status change not signalled")
 	}
-	// A failed TCP check is retried 30 s later; down after the retries.
 	p.due(t0.Add(300 * time.Second))
 	p.record(ssh, proto.ProbeResult{ID: "s_1", Error: "refused"}, t0.Add(300*time.Second))
 	select {
@@ -72,16 +68,14 @@ func TestProberSchedule(t *testing.T) {
 		t.Error("down not signalled")
 	}
 
-	// A new list keeps unchanged checks with their state and drops results of changed ones.
 	ssh2 := ssh
 	ssh2.Port = 2222
 	p.setList(proto.ProbeList{Version: "v2", Checks: []proto.ProbeCheck{ping, ssh2}}, t0)
-	p.record(ssh, proto.ProbeResult{ID: "s_1", OK: true}, t0.Add(400*time.Second)) // the old definition: ignored
+	p.record(ssh, proto.ProbeResult{ID: "s_1", OK: true}, t0.Add(400*time.Second))
 	if p.checks["s_1"].state != 0 || p.checks["l_1"].c != ping {
 		t.Errorf("list change: %+v", p.checks)
 	}
 
-	// Results go out oldest first; a failed send puts them back in front.
 	rep, taken := p.take(2, t0.Add(400*time.Second))
 	if rep.Version != "v2" || len(rep.Results) != 2 || rep.Results[0].AgoMs != 400_000 {
 		t.Fatalf("take: %+v", rep)
@@ -91,7 +85,6 @@ func TestProberSchedule(t *testing.T) {
 		t.Errorf("put back: %d pending", p.pending())
 	}
 
-	// Clear: nothing left, no version.
 	p.clear()
 	if v, n := p.version(); v != "" || n != 0 || p.pending() != 0 {
 		t.Errorf("after clear: %q %d %d", v, n, p.pending())
@@ -145,7 +138,6 @@ func TestProbeListHTTPS(t *testing.T) {
 	if p.setList(proto.ProbeList{Version: "v2", Checks: []proto.ProbeCheck{bad}}, time.Now()) == nil {
 		t.Error("https check without hostname accepted")
 	}
-	// A failed https check is retried like a tcp check.
 	p.due(time.Now().Add(time.Minute))
 	at := time.Now()
 	p.record(ok, proto.ProbeResult{ID: "s_1", Failed: "http", Error: "HTTP 500, expected 200-399"}, at)

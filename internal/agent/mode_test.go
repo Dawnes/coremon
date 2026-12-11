@@ -18,7 +18,6 @@ func TestReportLock(t *testing.T) {
 		t.Fatalf("master must not unlock: %v", err)
 	}
 
-	// The agent's own config writes keep a value changed by hand.
 	cfgPath := filepath.Join(dir, "agent.json")
 	os.WriteFile(cfgPath, []byte(`{"master_url":"https://m:8443","master_keys":["",""],"report_only_locked":true}`), 0o600)
 	if err := saveConfig(cfgPath, Config{MasterURL: "https://m:8443"}); err != nil {
@@ -29,7 +28,6 @@ func TestReportLock(t *testing.T) {
 		t.Fatal("config write dropped the lock")
 	}
 
-	// The command keeps other settings and reports the state.
 	var out, errb bytes.Buffer
 	if ReportLock([]string{"status", "-config", cfgPath}, &out, &errb) != 0 || !strings.Contains(out.String(), "is locked") {
 		t.Fatalf("status: %q %q", out.String(), errb.String())
@@ -52,7 +50,6 @@ func TestModeIsStoredAndKept(t *testing.T) {
 	if err := a.setMode(true); err != nil {
 		t.Fatal(err)
 	}
-	// A restarted agent reads the stored mode.
 	b := &Agent{opt: Options{StateDir: dir}}
 	if err := loadJSON(b.modePath(), &b.mode); err != nil || !b.mode.ReportOnly {
 		t.Fatalf("stored mode not restored: %+v %v", b.mode, err)

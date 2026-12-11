@@ -15,11 +15,8 @@ import (
 	"time"
 )
 
-// pushoverURL: the Pushover API; tests replace it.
 var pushoverURL = "https://api.pushover.net/1"
 
-// pushoverPrio: our 1 (min) … 5 (urgent) as Pushover's -2 … 1. Urgent is
-// "high" too: no emergency messages that repeat until acknowledged.
 func pushoverPrio(p int) string {
 	switch p {
 	case 1:
@@ -39,8 +36,6 @@ func clipRunes(s string, n int) string {
 	return s
 }
 
-// pushoverPost posts a form to the API. permanent: Pushover refused it
-// (wrong token, key or device), retrying will not help.
 func pushoverPost(path string, form url.Values) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -79,7 +74,7 @@ func pushoverSend(t *NotifyTarget, m notifyMsg) (bool, error) {
 	f.Set("title", clipRunes(m.Title, 250))
 	body := m.Body
 	if body == "" {
-		body = m.Title // Pushover needs a message
+		body = m.Title
 	}
 	f.Set("message", clipRunes(body, 1024))
 	f.Set("priority", pushoverPrio(m.Prio))
@@ -97,9 +92,6 @@ func pushoverSend(t *NotifyTarget, m notifyMsg) (bool, error) {
 	return pushoverPost("/messages.json", f)
 }
 
-// pushoverValidate checks the token and user key (and the devices).
-// reached: Pushover answered; when false, err says why it could not be
-// asked and the settings can still be saved.
 func pushoverValidate(t *NotifyTarget) (reached bool, err error) {
 	f := url.Values{}
 	f.Set("token", t.AppToken)
@@ -114,7 +106,6 @@ func pushoverValidate(t *NotifyTarget) (reached bool, err error) {
 	return true, err
 }
 
-// checkDevices: "phone, tablet" → "phone,tablet".
 func checkDevices(s string) (string, error) {
 	var out []string
 	for _, d := range strings.Split(s, ",") {

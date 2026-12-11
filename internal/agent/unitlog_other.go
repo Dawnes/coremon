@@ -8,7 +8,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// unitLog on a development build: the made-up failed units of collectHealth.
 func unitLog(want string) (*proto.UnitLog, error) {
 	u := failedUnit(want, collectHealth().Failed)
 	if u == "" {

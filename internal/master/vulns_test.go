@@ -17,7 +17,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// fakeVulnSources plays OSV, NVD, CISA (KEV) and FIRST (EPSS).
 func fakeVulnSources(t *testing.T) (*httptest.Server, *[]string) {
 	var mu sync.Mutex
 	var sent []string
@@ -51,10 +50,10 @@ func fakeVulnSources(t *testing.T) (*httptest.Server, *[]string) {
 		for _, q := range req.Queries {
 			switch {
 			case q.Package.Ecosystem != "Debian:12":
-				out = append(out, `{}`) // OSV has no data for it
+				out = append(out, `{}`)
 			case q.Version == "0.1":
 				out = append(out, `{"vulns":[{"id":"DEBIAN-CVE-2025-1001","modified":"x"}]}`)
-			case q.Package.Name == "openssl" && q.Version != "3.0.15-1~deb12u1": // after the upgrade: only the unfixed ones
+			case q.Package.Name == "openssl" && q.Version != "3.0.15-1~deb12u1":
 				out = append(out, `{"vulns":[{"id":"DEBIAN-CVE-2025-1002","modified":"2026-11-01T00:00:00Z"},{"id":"DEBIAN-CVE-2025-1003","modified":"2026-11-01T00:00:00Z"}]}`)
 			case q.Package.Name == "openssl" && q.PageToken == "":
 				out = append(out, `{"vulns":[{"id":"DEBIAN-CVE-2025-1001","modified":"2026-11-01T00:00:00Z"},{"id":"DSA-5999-1","modified":"x"},{"id":"DEBIAN-CVE-2025-1002","modified":"2026-11-01T00:00:00Z"}],"next_page_token":"p2"}`)
@@ -135,7 +134,6 @@ func TestVulnCheck(t *testing.T) {
 	if err := s.vulnTick(true); err != nil {
 		t.Fatal(err)
 	}
-	// Only release, package names and versions leave the master.
 	for _, b := range *sent {
 		if strings.Contains(b, "secret-host-name") || strings.Contains(b, "a_deb") {
 			t.Fatalf("sent to OSV: %s", b)
@@ -168,10 +166,10 @@ func TestVulnCheck(t *testing.T) {
 	if !c3.KEV || c3.Fixed != "" || c3.Level != 0 {
 		t.Errorf("CVE-2025-1003 before NVD: %+v", c3)
 	}
-	if o.CVEs[0].ID != "CVE-2025-1003" { // actively exploited first
+	if o.CVEs[0].ID != "CVE-2025-1003" {
 		t.Errorf("order: %v", o.CVEs)
 	}
-	if v.Badge != 2 { // fixable critical + exploited
+	if v.Badge != 2 {
 		t.Errorf("badge %d, want 2", v.Badge)
 	}
 	if f := v.UpdateFixes["libssl3"]; len(f) != 1 || f[0] != "CVE-2025-1001" {
@@ -186,7 +184,6 @@ func TestVulnCheck(t *testing.T) {
 	if ov := view("a_deb", false); ov.Badge != 2 || ov.Apps != nil {
 		t.Errorf("overview: %+v", ov)
 	}
-	// Accepting a CVE (for all devices): listed, last, not counted; undone again.
 	cveCall := func(id, what, body string) int {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("POST", "/api/ui/cves/x/"+what, strings.NewReader(body))
@@ -225,8 +222,6 @@ func TestVulnCheck(t *testing.T) {
 	if u := fmt.Sprint(s.vulnStatus(1)["unsupported"]); u != "[{Ubuntu:26.04:LTS ubuntu 26.04 false}]" {
 		t.Errorf("unsupported releases: %v", u)
 	}
-	// The system is upgraded to a release with data: the message goes at once,
-	// and the old release is forgotten at the next full check.
 	s.st.mu.Lock()
 	s.st.st.Agents["a_new"].Facts.OSID, s.st.st.Agents["a_new"].Facts.OSVersion = "debian", "12"
 	s.st.mu.Unlock()
@@ -245,12 +240,10 @@ func TestVulnCheck(t *testing.T) {
 	s.st.mu.Lock()
 	s.st.st.Agents["a_new"].Facts.OSID, s.st.st.Agents["a_new"].Facts.OSVersion = "ubuntu", "26.04"
 	s.st.mu.Unlock()
-	if err := s.vulnTick(false); err != nil { // the release is looked at again
+	if err := s.vulnTick(false); err != nil {
 		t.Fatal(err)
 	}
 
-	// The list on the Releases page: releases once each, then the lookups,
-	// what runs now first.
 	queue := func() (rel []string, items []queueItem) {
 		w := httptest.NewRecorder()
 		s.handleVulnQueue(w, httptest.NewRequest("GET", "/api/ui/vulns/queue", nil))
@@ -276,7 +269,6 @@ func TestVulnCheck(t *testing.T) {
 	s.vul.nvdNow = ""
 	s.vul.mu.Unlock()
 
-	// NVD fills in the missing score; the badge does not change (no fix).
 	if id, _ := s.nextNVD(time.Now()); id != "CVE-2025-1003" {
 		t.Fatalf("next NVD lookup: %q", id)
 	}
@@ -290,14 +282,13 @@ func TestVulnCheck(t *testing.T) {
 	if id, _ := s.nextNVD(time.Now()); id != "CVE-2025-1002" {
 		t.Errorf("next NVD lookup: %q", id)
 	}
-	s.lookupNVD("CVE-2025-1002", "") // NVD has no score: asked again in a week
+	s.lookupNVD("CVE-2025-1002", "")
 	if id, _ := s.nextNVD(time.Now()); id != "" {
 		t.Errorf("nothing left for NVD, got %q", id)
 	}
 	if _, items := queue(); len(items) != 1 || items[0].Status != "noscore" || items[0].At < time.Now().Add(6*24*time.Hour).Unix() {
 		t.Errorf("queue after NVD had no score: %+v", items)
 	}
-	// A new version waits for the next look.
 	s.st.mu.Lock()
 	s.st.st.Agents["a_deb"].State["apps"] = appsState(t, apps.App{Name: "OpenSSL", Installed: true, Package: "libssl3", Source: "openssl", SourceVersion: "3.0.16-1~deb12u1", Origin: "Debian"})
 	s.st.mu.Unlock()
@@ -305,9 +296,7 @@ func TestVulnCheck(t *testing.T) {
 		t.Errorf("queue with a new version: %+v", items)
 	}
 
-	// The cleanup on its own (after a scan or a removed system): the second
-	// system's release and lookups go once it is removed.
-	if err := s.vulnTick(false); err != nil { // the new OpenSSL version is looked up first
+	if err := s.vulnTick(false); err != nil {
 		t.Fatal(err)
 	}
 	s.st.mu.Lock()
@@ -338,21 +327,17 @@ func TestVulnCheck(t *testing.T) {
 		t.Errorf("after removing a system: query %v record %v cve %v release %v; still needed kept %v", q, rc, cv, ec, kept)
 	}
 
-	// After the upgrade the new version is looked up by itself, and a full
-	// check drops what nobody uses any more.
 	s.st.mu.Lock()
 	s.st.st.Agents["a_deb"].State["apps"] = appsState(t, apps.App{Name: "OpenSSL", Installed: true, Package: "libssl3", Source: "openssl", SourceVersion: "3.0.17-1~deb12u2", Origin: "Debian"})
 	s.st.mu.Unlock()
 	if err := s.vulnTick(false); err != nil {
 		t.Fatal(err)
 	}
-	// CVE-2025-1001 is fixed now; the exploited one without a fix keeps the badge.
 	if v := view("a_deb", true); v.Apps["OpenSSL"].Fixable != 0 || v.Apps["OpenSSL"].Open != 1 || v.Badge != 1 {
 		t.Errorf("after upgrade: %+v", v.Apps["OpenSSL"])
 	}
-	// The full check forgets acceptances of CVEs no device has any more.
-	cveCall("CVE-2025-1001", "accept", `{}`) // fixed by the upgrade
-	cveCall("CVE-2025-1003", "accept", `{}`) // still there
+	cveCall("CVE-2025-1001", "accept", `{}`)
+	cveCall("CVE-2025-1003", "accept", `{}`)
 	if err := s.vulnTick(true); err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +355,6 @@ func TestVulnCheck(t *testing.T) {
 	if nq != 1 || nr != 2 || !kept {
 		t.Errorf("after pruning: %d queries, %d records", nq, nr)
 	}
-	// Persisted and read back.
 	s.loadVulns()
 	if st := s.vulnStatus(1); st["kev_count"].(int) != 151 || st["error"] != "" {
 		t.Errorf("status: %v", st)
@@ -431,7 +415,6 @@ func TestVulnInput(t *testing.T) {
 	}
 }
 
-// TestVulnOnline asks the real OSV once (COREMON_ONLINE=1).
 func TestVulnOnline(t *testing.T) {
 	if os.Getenv("COREMON_ONLINE") != "1" {
 		t.Skip("set COREMON_ONLINE=1")

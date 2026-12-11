@@ -19,9 +19,6 @@ var (
 	pingPayload = []byte("coremon-ping")
 )
 
-// SetupError: no ping could be sent at all (no permission); a problem of
-// the checking system, not of the device. Denied: the system refused the
-// sockets.
 type SetupError struct {
 	Err    error
 	Denied bool
@@ -29,7 +26,6 @@ type SetupError struct {
 
 func (e *SetupError) Error() string { return e.Err.Error() }
 
-// Method: how the last ping was sent ("ping socket", "raw socket", "ping command").
 func Method() string {
 	if v, ok := lastMethod.Load().(string); ok {
 		return v
@@ -37,7 +33,6 @@ func Method() string {
 	return ""
 }
 
-// echoRequest builds an ICMP (v4) or ICMPv6 echo request.
 func echoRequest(v6 bool, id, seq uint16) []byte {
 	b := make([]byte, 8+len(pingPayload))
 	b[0] = 8
@@ -67,8 +62,6 @@ func icmpChecksum(b []byte) uint16 {
 	return ^uint16(sum)
 }
 
-// isEchoReply: an echo reply with this sequence number (and id, unless the
-// kernel picks the id itself, as with a ping socket).
 func isEchoReply(b []byte, v6 bool, id, seq uint16, checkID bool) bool {
 	if len(b) < 8 {
 		return false
@@ -83,7 +76,6 @@ func isEchoReply(b []byte, v6 bool, id, seq uint16, checkID bool) bool {
 	return !checkID || binary.BigEndian.Uint16(b[4:]) == id
 }
 
-// exchange sends one echo request on c and waits for its reply.
 func exchange(c net.PacketConn, to net.Addr, ip net.IP, v6 bool, id uint16, checkID bool, timeout time.Duration) (time.Duration, error) {
 	seq := uint16(pingSeq.Add(1))
 	msg := echoRequest(v6, id, seq)
@@ -121,7 +113,6 @@ func sameHost(a net.Addr, ip net.IP) bool {
 	return false
 }
 
-// UnwrapOp: the plain reason inside a network operation error.
 func UnwrapOp(err error) error {
 	var oe *net.OpError
 	if errors.As(err, &oe) && oe.Err != nil {

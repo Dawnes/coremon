@@ -47,33 +47,28 @@ func TestAttacks(t *testing.T) {
 	keys := map[string]*KeyPair{mkStr: mk}
 	agentKey := func(string, []byte) (ed25519.PublicKey, error) { return apub, nil }
 
-	// Tampered request.
 	req, _, _ := SealRequest("a_1", apriv, mkStr, []string{mkStr}, []byte("hello"))
 	bad := *req
 	bad.Agent = "a_2"
 	if _, err := OpenRequest(&bad, keys, agentKey); err == nil {
 		t.Error("request with a changed agent must fail")
 	}
-	// Signed by someone else.
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
 	forged, _, _ := SealRequest("a_1", other, mkStr, []string{mkStr}, []byte("hello"))
 	if _, err := OpenRequest(forged, keys, agentKey); err != ErrBadSig {
 		t.Errorf("forged agent signature: %v", err)
 	}
-	// Old request.
 	old := *req
 	old.TS = time.Now().Add(-time.Hour).Unix()
 	if _, err := OpenRequest(&old, keys, agentKey); err != ErrStale {
 		t.Errorf("stale request: %v", err)
 	}
-	// Sealed to a key the master does not have.
 	mk2, _ := GenerateKeyPair()
 	wrong, _, _ := SealRequest("a_1", apriv, mk2.Public().String(), nil, []byte("x"))
 	if _, err := OpenRequest(wrong, keys, agentKey); err != ErrUnknownKey {
 		t.Errorf("unknown key: %v", err)
 	}
 
-	// Replies: a reply for one request cannot answer another (replay).
 	r1, p1, _ := SealRequest("a_1", apriv, mkStr, []string{mkStr}, []byte("one"))
 	r2, p2, _ := SealRequest("a_1", apriv, mkStr, []string{mkStr}, []byte("two"))
 	o1, _ := OpenRequest(r1, keys, agentKey)
@@ -85,14 +80,11 @@ func TestAttacks(t *testing.T) {
 	if _, err := p1.OpenReply(rep1); err != nil {
 		t.Errorf("genuine reply: %v", err)
 	}
-	// Tampered reply.
 	t1 := *rep1
 	t1.CT = t1.CT[:len(t1.CT)-4] + "AAA="
 	if _, err := p1.OpenReply(&t1); err == nil {
 		t.Error("tampered reply must fail")
 	}
-	// A reply signed by a key the agent does not trust: an attacker's own
-	// "master" answering a request sealed to its own key.
 	evil, _ := GenerateKeyPair()
 	evilStr := evil.Public().String()
 	r3, p3, _ := SealRequest("a_1", apriv, evilStr, []string{mkStr}, []byte("x"))

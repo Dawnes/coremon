@@ -46,7 +46,6 @@ func TestLastLogin(t *testing.T) {
 		t.Fatalf("second sign-in must show the first as previous: %s", body)
 	}
 
-	// Users who signed in before this existed: filled once from the audit log.
 	s.st.mu.Lock()
 	u := s.st.userByName("admin")
 	u.LastLogin, u.LastIP, u.PrevLogin, u.PrevIP = 0, "", 0, ""

@@ -77,11 +77,9 @@ type vulnRec struct {
 	Scored   bool      `json:"sc,omitempty"`
 	Word     string    `json:"w,omitempty"`
 	Aff      []vulnAff `json:"a"`
-	// More: a Rocky Linux / AlmaLinux advisory: its other CVEs (CVE is the first).
-	More []string `json:"cs,omitempty"`
+	More     []string  `json:"cs,omitempty"`
 }
 
-// ids: the CVEs of the record.
 func (r *vulnRec) ids() []string { return append([]string{r.CVE}, r.More...) }
 
 type cveMeta struct {
@@ -99,19 +97,18 @@ type vulnQuery struct {
 }
 
 type vulnData struct {
-	Records map[string]*vulnRec   `json:"records"`
-	Queries map[string]*vulnQuery `json:"queries"`
-	CVEs    map[string]*cveMeta   `json:"cves"`
-	Ecos    map[string]bool       `json:"ecos"`
-	KEV     map[string]bool       `json:"kev"`
-	KEVAt   int64                 `json:"kev_at"`
-	EPSSAt  int64                 `json:"epss_at"`
-	LastRun int64                 `json:"last_run"`
-	LastTry int64                 `json:"last_try"`
-	Error   string                `json:"error"`
-	NVDErr  string                `json:"nvd_error"`
-	// Products: the CVEs NVD lists for a product (Proxmox; see nvdproduct.go).
-	Products map[string]*prodData `json:"products,omitempty"`
+	Records  map[string]*vulnRec   `json:"records"`
+	Queries  map[string]*vulnQuery `json:"queries"`
+	CVEs     map[string]*cveMeta   `json:"cves"`
+	Ecos     map[string]bool       `json:"ecos"`
+	KEV      map[string]bool       `json:"kev"`
+	KEVAt    int64                 `json:"kev_at"`
+	EPSSAt   int64                 `json:"epss_at"`
+	LastRun  int64                 `json:"last_run"`
+	LastTry  int64                 `json:"last_try"`
+	Error    string                `json:"error"`
+	NVDErr   string                `json:"nvd_error"`
+	Products map[string]*prodData  `json:"products,omitempty"`
 }
 
 type vulnStore struct {
@@ -255,12 +252,11 @@ func osvEcosystem(f proto.Facts) string {
 			return "SUSE:Linux Enterprise Server " + f.OSVersion
 		}
 	}
-	return "" // RHEL, SLES 15: no CVE data yet
+	return ""
 }
 
 var suseVerRe = regexp.MustCompile(`^\d{1,2}\.\d{1,2}$`)
 
-// rpmEco: an ecosystem with RPM versions and per-advisory records.
 func rpmEco(eco string) bool {
 	for _, p := range []string{"Rocky Linux:", "AlmaLinux:", "openSUSE:", "SUSE:"} {
 		if strings.HasPrefix(eco, p) {
@@ -270,7 +266,6 @@ func rpmEco(eco string) bool {
 	return false
 }
 
-// verCmp: the version comparison of the ecosystem.
 func verCmp(eco string) func(a, b string) int {
 	switch {
 	case rpmEco(eco):
@@ -281,8 +276,6 @@ func verCmp(eco string) func(a, b string) int {
 	return debVerCmp
 }
 
-// probePkg: a source package every release of the ecosystem has, to see
-// whether OSV.dev has data for it (SUSE's OpenSSL is "openssl-3").
 func probePkg(eco string) string {
 	if strings.HasPrefix(eco, "openSUSE:") || strings.HasPrefix(eco, "SUSE:") {
 		return "openssh"
@@ -314,13 +307,10 @@ func fromDistro(osID, origin string) bool {
 	return false
 }
 
-// osvWanted: an OSV result we use: a record about one CVE (Debian, Ubuntu)
-// or a Rocky Linux / AlmaLinux advisory (several CVEs).
 func osvWanted(id string) bool {
 	return osvIDRe.MatchString(id) && (strings.Contains(id, "CVE-") || advisoryID(id))
 }
 
-// advisoryID: a record about an advisory (several CVEs) rather than one CVE.
 func advisoryID(id string) bool {
 	for _, p := range []string{"RLSA-", "ALSA-", "SUSE-SU-", "openSUSE-SU-"} {
 		if strings.HasPrefix(id, p) {
@@ -669,7 +659,6 @@ func (s *Server) vulnGet(ctx context.Context, method, u string, body any, hdr ma
 	return resp.StatusCode, nil
 }
 
-// Only the release, package names and versions are sent; no host names.
 func (s *Server) osvQueryBatch(ctx context.Context, qs []osvQuery) ([][]osvHit, error) {
 	out := make([][]osvHit, len(qs))
 	type q struct {
@@ -780,7 +769,7 @@ func reduceRecord(r osvRecord) (*vulnRec, bool) {
 	}
 	sort.Strings(more)
 	out := &vulnRec{Modified: r.Modified, CVE: cve, More: more}
-	if advisory { // "Important: openssh security update"
+	if advisory {
 		if w, _, ok := strings.Cut(r.Summary, ":"); ok && wordLevel(w) > 0 {
 			out.Word = strings.ToLower(strings.TrimSpace(w))
 		}
@@ -1084,27 +1073,22 @@ func (s *Server) lookupNVD(id, key string) error {
 }
 
 type cveView struct {
-	ID       string  `json:"id"`
-	Link     string  `json:"link"`
-	Level    int     `json:"level"`
-	Score    float64 `json:"score,omitempty"`
-	Scored   bool    `json:"scored,omitempty"`
-	Src      string  `json:"src,omitempty"`
-	KEV      bool    `json:"kev,omitempty"`
-	EPSS     float64 `json:"epss,omitempty"`
-	Pct      float64 `json:"pct,omitempty"`
-	Fixed    string  `json:"fixed,omitempty"`
-	ByUpdate bool    `json:"by_update,omitempty"`
-	Minor    bool    `json:"minor,omitempty"`
-	Word     string  `json:"word,omitempty"`
-	// Accepted: an admin accepted it for all devices; it is not counted.
+	ID       string       `json:"id"`
+	Link     string       `json:"link"`
+	Level    int          `json:"level"`
+	Score    float64      `json:"score,omitempty"`
+	Scored   bool         `json:"scored,omitempty"`
+	Src      string       `json:"src,omitempty"`
+	KEV      bool         `json:"kev,omitempty"`
+	EPSS     float64      `json:"epss,omitempty"`
+	Pct      float64      `json:"pct,omitempty"`
+	Fixed    string       `json:"fixed,omitempty"`
+	ByUpdate bool         `json:"by_update,omitempty"`
+	Minor    bool         `json:"minor,omitempty"`
+	Word     string       `json:"word,omitempty"`
 	Accepted *AcceptedCVE `json:"accepted,omitempty"`
 }
 
-// red: counts for the red CVE badge (and the device's Problem state):
-// actively exploited, or High/Critical with a fix. Never when the
-// distribution rates it minor (its maintainers judged it does not affect
-// their build), nor when an admin accepted it.
 func (c cveView) red() bool {
 	return !c.Minor && c.Accepted == nil && (c.KEV || (c.Fixed != "" && c.Level >= 3))
 }
@@ -1127,9 +1111,7 @@ type vulnView struct {
 	CheckedAt   int64                `json:"checked_at,omitempty"`
 	Apps        map[string]*appVulns `json:"apps,omitempty"`
 	UpdateFixes map[string][]string  `json:"update_fixes,omitempty"`
-	// fixPkgs: how many waiting updates fix a known CVE (the security
-	// count where the package manager marks none).
-	fixPkgs int
+	fixPkgs     int
 }
 
 func (s *Server) vulnsFor(a *Agent, full bool) *vulnView {
@@ -1141,10 +1123,8 @@ func (s *Server) vulnsFor(a *Agent, full bool) *vulnView {
 	if eco == "" {
 		return nil
 	}
-	// The waiting updates: for the device page, and always when the package
-	// manager does not mark security updates (the fixes count instead).
 	var upd map[string]string
-	bySource := map[string][]string{} // source package → waiting updates built from it
+	bySource := map[string][]string{}
 	if raw, ok := a.State["updates"]; ok && (full || bytes.Contains(raw, []byte(`"security_from_cve":true`))) {
 		var u updates.Snapshot
 		if json.Unmarshal(raw, &u) == nil {
@@ -1168,7 +1148,7 @@ func (s *Server) vulnsFor(a *Agent, full bool) *vulnView {
 		return v
 	}
 	red := map[string]bool{}
-	fixing := map[string]bool{} // waiting updates that fix a counted CVE
+	fixing := map[string]bool{}
 	anyPending := false
 	for _, ap := range st.Apps {
 		if !ap.Installed {
@@ -1178,7 +1158,6 @@ func (s *Server) vulnsFor(a *Agent, full bool) *vulnView {
 		v.Apps[ap.Name] = av
 		var list []cveView
 		if p := productOf(ap.Name); p != nil {
-			// From NVD (nvdproduct.go), not from the distribution's data.
 			pd := d.Products[p.ID]
 			if pd == nil || ap.Version == "" {
 				av.Status, anyPending = "pending", true
@@ -1227,7 +1206,7 @@ func (s *Server) vulnsFor(a *Agent, full bool) *vulnView {
 		sort.Slice(av.CVEs, func(i, j int) bool {
 			x, y := av.CVEs[i], av.CVEs[j]
 			if (x.Accepted == nil) != (y.Accepted == nil) {
-				return x.Accepted == nil // accepted ones last
+				return x.Accepted == nil
 			}
 			if x.KEV != y.KEV {
 				return x.KEV
@@ -1247,8 +1226,6 @@ func (s *Server) vulnsFor(a *Agent, full bool) *vulnView {
 			return x.ID > y.ID
 		})
 		if upd != nil {
-			// The app's package, and the other waiting packages of its source
-			// (libcrypto3 next to libssl3): they come with the same fix.
 			pkgs := []string{ap.Package}
 			for _, p := range bySource[ap.Source] {
 				if p != ap.Package && ap.Source != "" {
@@ -1285,8 +1262,6 @@ func (s *Server) vulnsFor(a *Agent, full bool) *vulnView {
 	return v
 }
 
-// distroCVEs: the CVEs of an application from the distribution's security
-// data (OSV). false: none can be given; av.Status says why. Caller holds s.vul.mu.
 func (s *Server) distroCVEs(ap apps.App, eco, osID string, upd map[string]string, av *appVulns, checkedAt *int64) ([]cveView, bool) {
 	d := &s.vul.d
 	switch {
@@ -1311,7 +1286,7 @@ func (s *Server) distroCVEs(ap apps.App, eco, osID string, upd map[string]string
 	// than the installed version, the highest rating.
 	var out []*cveView
 	byID := map[string]*cveView{}
-	recLevel := map[string]int{} // the record's own rating also counts for the level
+	recLevel := map[string]int{}
 	for _, id := range q.IDs {
 		r := d.Records[id]
 		if r == nil {

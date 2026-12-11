@@ -19,7 +19,6 @@ func TestCertCheck(t *testing.T) {
 	ctx := context.Background()
 	base := Service{Method: MethodCert, Port: port, Host: "example.com"}
 
-	// The test server's certificate is self-signed: the chain fails.
 	s := base
 	s.CertValid, s.CertTime, s.CertDays = true, true, CertCheckDays
 	if err := Validate(s); err != nil {
@@ -40,12 +39,10 @@ func TestCertCheck(t *testing.T) {
 		t.Errorf("names: %s", names)
 	}
 
-	// Chain not required: valid in time passes (the test certificate runs for years).
 	s.CertValid = false
 	if o := Check(ctx, host, s, 3*time.Second); o.Err != nil || !strings.HasPrefix(o.Detail, "valid until") {
 		t.Errorf("time only: %+v", o)
 	}
-	// Both off: a handshake with a certificate is enough.
 	s.CertTime, s.CertDays = false, 0
 	if st := Steps(s); len(st) != 2 {
 		t.Errorf("steps without checks: %v", st)
@@ -53,7 +50,6 @@ func TestCertCheck(t *testing.T) {
 	if o := Check(ctx, host, s, 3*time.Second); o.Err != nil {
 		t.Errorf("no checks: %+v", o)
 	}
-	// Nothing listening: the connect step fails.
 	s.Port = 1
 	if o := Check(ctx, host, s, 2*time.Second); o.Failed != StepConnect {
 		t.Errorf("closed port: %+v", o)

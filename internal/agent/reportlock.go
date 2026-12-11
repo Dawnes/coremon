@@ -14,7 +14,6 @@ import (
 	"coremon/internal/feature/apps"
 )
 
-// ReportLock runs the report-lock command and returns the exit code.
 func ReportLock(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("report-lock", flag.ContinueOnError)
 	fs.SetOutput(stderr)

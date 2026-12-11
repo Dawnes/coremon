@@ -26,7 +26,7 @@ func TestKeysOnlyChangeOverATrustedReply(t *testing.T) {
 	_, ak, _ := ed25519.GenerateKey(rand.Reader)
 	a := &Agent{opt: Options{ConfigPath: cfgPath, StateDir: dir}, cfg: Config{MasterURL: "https://m:8443", MasterKeys: [2]string{A, ""}}}
 	a.cl = newSealedClient(a.cfg.MasterURL, a.cfg.MasterKeys, ak)
-	a.cl.lastPin = A // the last verified reply was signed with key A
+	a.cl.lastPin = A
 
 	if err := a.setPins([2]string{A, B}); err != nil {
 		t.Fatalf("adding a key in a reply signed by a trusted key: %v", err)
@@ -38,7 +38,7 @@ func TestKeysOnlyChangeOverATrustedReply(t *testing.T) {
 	if err := a.setPins([2]string{B, C}); err == nil || !strings.Contains(err.Error(), "current connection") {
 		t.Fatalf("pair without the current key must be refused, got %v", err)
 	}
-	a.cl.lastPin = B // after the switch the master answers with B
+	a.cl.lastPin = B
 	if err := a.setPins([2]string{B, ""}); err != nil {
 		t.Fatalf("dropping the old key: %v", err)
 	}
@@ -55,7 +55,6 @@ func TestKeysOnlyChangeOverATrustedReply(t *testing.T) {
 func TestConfigFormats(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "agent.json")
-	// A config without master keys is refused.
 	os.WriteFile(path, []byte(`{"master_url":"https://m:8443"}`), 0o600)
 	var none Config
 	loadJSON(path, &none)

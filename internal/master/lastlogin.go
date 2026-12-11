@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// signedInNow records a completed sign-in: password, and the code with 2FA.
 func (s *Server) signedInNow(uid, ip string) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
@@ -20,8 +19,6 @@ func (s *Server) signedInNow(uid, ip string) {
 	s.st.markDirty()
 }
 
-// fillLoginsFromAudit runs once: it takes the last two sign-ins of each
-// user from the audit log, for users who signed in before this was stored.
 func (s *Server) fillLoginsFromAudit() {
 	s.st.mu.Lock()
 	done := s.st.st.LoginsFilled
@@ -30,7 +27,7 @@ func (s *Server) fillLoginsFromAudit() {
 		return
 	}
 	logins := map[string][]auditEntry{}
-	for _, e := range s.audit.read("", "") { // newest first
+	for _, e := range s.audit.read("", "") {
 		if e.Action == "login" {
 			k := strings.ToLower(e.Actor)
 			if len(logins[k]) < 2 {

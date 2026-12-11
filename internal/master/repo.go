@@ -35,10 +35,9 @@ type artifactEntry struct {
 }
 
 type repo struct {
-	mu      sync.RWMutex
-	dir     string
-	testDir string
-	// testStamp: the test build folders as last seen (rescanTests).
+	mu        sync.RWMutex
+	dir       string
+	testDir   string
 	testStamp string
 	pub       ed25519.PublicKey
 	core      map[string]map[string]*artifactEntry
@@ -70,7 +69,7 @@ func (r *repo) scan() {
 			m = masters
 		}
 		if test && m[version][plat] != nil {
-			return // the same version from the index wins
+			return
 		}
 		st, err := os.Stat(file)
 		if err != nil || !st.Mode().IsRegular() {
@@ -181,9 +180,6 @@ type repoVersion struct {
 	Test      bool     `json:"test,omitempty"` // a test build
 }
 
-// rescanTests scans again when test builds were added or removed since the
-// last look (a new version folder changes the folder times); cheap enough
-// for every visit of the Updates page.
 func (r *repo) rescanTests() {
 	if r.testDir == "" {
 		return
@@ -206,7 +202,6 @@ func (r *repo) rescanTests() {
 	}
 }
 
-// testMaster: the newest master test build for the platform, or nil.
 func (r *repo) testMaster(plat string) *artifactEntry {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

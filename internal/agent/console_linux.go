@@ -21,7 +21,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// The environment of a console line: no colours, no pager, no terminal.
 var consoleEnv = []string{"TERM=dumb", "PAGER=cat", "SYSTEMD_PAGER=", "SYSTEMD_COLORS=0", "NO_COLOR=1", "LC_ALL=C.UTF-8",
 	"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root"}
 
@@ -70,7 +69,6 @@ const consoleRunDir = "/run/coremon-console"
 
 var unitSafeRe = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 
-// consoleSandbox: systemd can run the line as a temporary unit.
 func consoleSandbox() bool {
 	if _, err := os.Stat("/run/systemd/system"); err != nil {
 		return false
@@ -79,13 +77,6 @@ func consoleSandbox() bool {
 	return err == nil
 }
 
-// ConsoleExec ("coremon-agent console-exec DIR COMMAND…") is the last step
-// before a console line runs, as root: in a mount namespace of its own it
-// hides the off-limits files and makes everything else read-only, gives up
-// the capabilities that could get around that, goes to DIR and runs COMMAND
-// in a process namespace of its own, passing on at most
-// consoleExecMax bytes of its output. It never returns (it exits with the
-// command's exit code); when the hiding fails, nothing runs.
 func ConsoleExec(args []string) {
 	// Namespaces, the directory and capabilities belong to the thread that
 	// starts the command.
@@ -133,11 +124,8 @@ func ConsoleExec(args []string) {
 	os.Exit(code)
 }
 
-// The most output ConsoleExec passes on: the console shows less (it also
-// drops terminal codes), the rest is not kept anywhere.
 const consoleExecMax = 4 * proto.ConsoleMaxOutput
 
-// consoleLimited passes on the first n bytes and drops the rest.
 type consoleLimited struct {
 	mu sync.Mutex
 	w  io.Writer
@@ -155,8 +143,6 @@ func (l *consoleLimited) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// consoleHide covers the off-limits files with an empty, read-only one in
-// a new mount namespace, seen only by this process and what it starts.
 func consoleHide() error {
 	if err := syscall.Unshare(syscall.CLONE_NEWNS); err != nil {
 		return fmt.Errorf("mount namespace: %w", err)
@@ -211,9 +197,6 @@ func consoleHide() error {
 	return nil
 }
 
-// consoleCoverRun puts an empty /run over the real one and brings back only
-// consoleRunKeep and the DNS settings, read through file handles opened
-// before the cover.
 func consoleCoverRun() error {
 	keep := append([]string{}, consoleRunKeep...)
 	if real, err := filepath.EvalSymlinks("/etc/resolv.conf"); err == nil && strings.HasPrefix(real, "/run/") {
@@ -265,10 +248,6 @@ func consoleCoverRun() error {
 	return nil
 }
 
-// consoleAllReadOnly makes every mount read-only in this mount namespace
-// only: MS_BIND with MS_REMOUNT changes the namespace's own copy of a
-// mount, never the file system itself. A mount that cannot be made
-// read-only is hidden instead; the root must work or nothing runs.
 func consoleAllReadOnly() error {
 	b, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
@@ -297,9 +276,6 @@ func consoleAllReadOnly() error {
 	return nil
 }
 
-// consoleRemountRO makes one mount read-only and keeps its other per-mount
-// options (opts, from mountinfo): in a container they are locked and a
-// remount that changes them is refused.
 func consoleRemountRO(mp, opts string) error {
 	flags := uintptr(syscall.MS_BIND | syscall.MS_REMOUNT | syscall.MS_RDONLY)
 	atime := false
@@ -325,7 +301,6 @@ func consoleRemountRO(mp, opts string) error {
 	return syscall.Mount("", mp, "", flags, "")
 }
 
-// consoleUnescape undoes mountinfo's octal escapes (\040 for a space).
 func consoleUnescape(s string) string {
 	if !strings.Contains(s, `\`) {
 		return s
@@ -344,8 +319,6 @@ func consoleUnescape(s string) string {
 	return b.String()
 }
 
-// consoleCover hides a directory behind an empty read-only one, or a file
-// behind /dev/null.
 func consoleCover(p string, dir bool) error {
 	if dir {
 		return syscall.Mount("tmpfs", p, "tmpfs", syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "size=4k,mode=0500")
@@ -353,8 +326,6 @@ func consoleCover(p string, dir bool) error {
 	return syscall.Mount("/dev/null", p, "", syscall.MS_BIND, "")
 }
 
-// consoleLimitCaps takes consoleDropCaps out of every capability set the
-// command could get them from after exec.
 func consoleLimitCaps() error {
 	const prCapbsetDrop, prCapAmbient, prCapAmbientClearAll = 24, 47, 4
 	for _, c := range consoleDropCaps {
@@ -380,12 +351,6 @@ func consoleLimitCaps() error {
 	return nil
 }
 
-// consoleStart runs one console line in cwd through ConsoleExec, sending
-// its output to out; the exit code, -1 when it did not end by itself.
-// With systemd it runs as a temporary unit with a private /dev and
-// RuntimeMaxSec as a backstop; its output goes to a file systemd opens
-// (passing a pipe is refused under SELinux), read here as it grows.
-// Without systemd it runs in its own process group, killed as a whole.
 func consoleStart(ctx context.Context, id, cwd string, args []string, shell bool, out io.Writer) (int, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -417,7 +382,7 @@ func consoleStart(ctx context.Context, id, cwd string, args []string, shell bool
 			sr = append(sr, "--setenv="+e)
 		}
 		cmd = exec.Command("systemd-run", append(append(sr, "--"), argv...)...)
-		cmd.Stdout, cmd.Stderr = &msg, &msg // systemd-run's own messages
+		cmd.Stdout, cmd.Stderr = &msg, &msg
 	} else {
 		cmd = exec.Command(argv[0], argv[1:]...)
 		cmd.Env = consoleEnv
@@ -436,7 +401,6 @@ func consoleStart(ctx context.Context, id, cwd string, args []string, shell bool
 	} else {
 		close(tailed)
 	}
-	// finish: the rest of the output, then systemd-run's own messages.
 	finish := func(ended bool) {
 		close(stopTail)
 		<-tailed
@@ -455,7 +419,6 @@ func consoleStart(ctx context.Context, id, cwd string, args []string, shell bool
 		return -1, err
 	case <-ctx.Done():
 	}
-	// Stopped or over time: end the whole command, children included.
 	if unit != "" {
 		exec.Command("systemctl", "kill", "--signal=SIGKILL", unit).Run()
 		exec.Command("systemctl", "stop", unit).Run()
@@ -473,8 +436,6 @@ func consoleStart(ctx context.Context, id, cwd string, args []string, shell bool
 	return -1, nil
 }
 
-// consoleTail sends what is added to file to out, until stop (and then
-// what is left); the file appears once the unit starts.
 func consoleTail(file string, out io.Writer, stop <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
 	var f *os.File

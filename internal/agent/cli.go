@@ -15,7 +15,6 @@ import (
 	"coremon/internal/feature/apps"
 )
 
-// AlreadyRunning: another agent holds the run lock.
 type AlreadyRunning struct{ PID int }
 
 func (e *AlreadyRunning) Error() string {
@@ -26,7 +25,6 @@ func (e *AlreadyRunning) Error() string {
 	return fmt.Sprintf("coremon-agent is already running (%s). Use \"coremon-agent restart\" or \"coremon-agent stop\".", pid)
 }
 
-// Usage: the command-line overview (-h).
 func Usage(w io.Writer) {
 	fmt.Fprint(w, `Usage:
   coremon-agent                          start the agent (normally done by its service)
@@ -44,7 +42,6 @@ Options:
 `)
 }
 
-// Command runs status, restart, reload or stop and returns the exit code.
 func Command(cmd string, args []string, version string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -83,7 +80,7 @@ func Command(cmd string, args []string, version string, stdout, stderr io.Writer
 		}
 		fmt.Fprintln(stdout, "coremon-agent stopped. It starts again at the next boot (or with \"coremon-agent restart\").")
 		return 0
-	default: // restart, reload
+	default:
 		if out, err := serviceCmd("restart").CombinedOutput(); err != nil {
 			fmt.Fprintf(stderr, "Restarting failed: %v %s\n", err, out)
 			return 1

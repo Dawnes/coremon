@@ -42,13 +42,11 @@ func TestGuestIPs(t *testing.T) {
 	if got := strings.Join(agentIPs([]byte(qga), []string{"bc:24:11:00:00:05"}), ","); got != "10.0.0.5,2001:db8::5" {
 		t.Errorf("guest agent: %s", got)
 	}
-	// No MACs from the config: every interface counts.
 	if got := strings.Join(agentIPs([]byte(qga), nil), ","); got != "10.0.0.5,2001:db8::5,172.30.32.1,fd0c:ac1e:2100::1" {
 		t.Errorf("guest agent without macs: %s", got)
 	}
 }
 
-// The list goes with a poll when it changed, and otherwise every 15 minutes.
 func TestGuestWatchSending(t *testing.T) {
 	cur := &proto.GuestReport{Node: "pve1", Guests: []proto.Guest{{ID: 100, Name: "ct", Type: "lxc", Status: "running", Uptime: 1000}}}
 	w := &guestWatch{ips: map[int]cachedIPs{}, read: func(context.Context, *guestWatch, bool) *proto.GuestReport {
@@ -63,13 +61,11 @@ func TestGuestWatchSending(t *testing.T) {
 		t.Fatal("first list not sent")
 	}
 	w.sent(r, t0)
-	// Only uptime moved: nothing to send.
 	cur.Guests[0].Uptime = 1060
 	w.collect(context.Background(), false, t0.Add(time.Minute))
 	if w.take(t0.Add(time.Minute)) != nil {
 		t.Fatal("sent without a change")
 	}
-	// Stopped: sent at once.
 	cur.Guests[0].Status, cur.Guests[0].Uptime = "stopped", 0
 	w.collect(context.Background(), false, t0.Add(2*time.Minute))
 	r = w.take(t0.Add(2 * time.Minute))
@@ -77,26 +73,22 @@ func TestGuestWatchSending(t *testing.T) {
 		t.Fatal("stop not sent")
 	}
 	w.sent(r, t0.Add(2*time.Minute))
-	// A failed poll does not count as sent: still due.
 	cur.Guests = append(cur.Guests, proto.Guest{ID: 101, Type: "vm", Status: "running", Uptime: 5})
 	w.collect(context.Background(), false, t0.Add(3*time.Minute))
 	if w.take(t0.Add(3*time.Minute)) == nil || w.take(t0.Add(3*time.Minute)) == nil {
 		t.Fatal("new guest not kept due")
 	}
 	w.sent(w.take(t0.Add(3*time.Minute)), t0.Add(3*time.Minute))
-	// A restart (uptime went back) is a change.
 	cur.Guests[1].Uptime = 10
 	w.collect(context.Background(), false, t0.Add(10*time.Minute))
 	if w.take(t0.Add(10*time.Minute)) == nil {
 		t.Fatal("restart not sent")
 	}
 	w.sent(w.take(t0.Add(10*time.Minute)), t0.Add(10*time.Minute))
-	// Nothing changed for 15 minutes: sent again, with the uptime of now.
 	w.collect(context.Background(), false, t0.Add(25*time.Minute))
 	if r := w.take(t0.Add(25*time.Minute + 30*time.Second)); r == nil || r.Guests[1].Uptime != 40 {
 		t.Fatalf("resend: %+v", r)
 	}
-	// No Proxmox: nothing at all.
 	none := &guestWatch{ips: map[int]cachedIPs{}, read: func(context.Context, *guestWatch, bool) *proto.GuestReport { return nil }}
 	none.collect(context.Background(), false, t0)
 	if none.take(t0) != nil {

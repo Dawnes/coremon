@@ -36,14 +36,11 @@ func (s *Server) probeName(id string) string {
 	return "a removed agent"
 }
 
-// probeList: the checks of the devices that agentID checks, in a fixed
-// order; the version is a hash of them ("" when there are none). Caller
-// holds s.st.mu.
 func (s *Server) probeList(agentID string) proto.ProbeList {
 	ls := s.st.st.Local
 	var devs []*checkDev
-	for _, d := range s.checkDevs() { // sorted by ID
-		if d.Probe == agentID && d.Maint == nil { // in maintenance: not checked
+	for _, d := range s.checkDevs() {
+		if d.Probe == agentID && d.Maint == nil {
 			devs = append(devs, d)
 		}
 	}
@@ -70,7 +67,6 @@ func (s *Server) probeList(agentID string) proto.ProbeList {
 	return l
 }
 
-// probeLoad: the checks that run on agentID. Caller holds s.st.mu.
 func (s *Server) probeLoad(agentID string) int {
 	n := 0
 	for _, d := range s.checkDevs() {
@@ -81,7 +77,6 @@ func (s *Server) probeLoad(agentID string) int {
 	return n
 }
 
-// probeAllowed: agentID may take extra more checks. Caller holds s.st.mu.
 func (s *Server) probeAllowed(agentID string, extra int, local map[string]bool) error {
 	a := s.st.st.Agents[agentID]
 	switch {
@@ -104,8 +99,6 @@ func (s *Server) probeAllowed(agentID string, extra int, local map[string]bool) 
 	return nil
 }
 
-// probeRoom: one more check on d (a service added or resumed, the ping
-// added or resumed) fits on its probe. Caller holds s.st.mu.
 func (s *Server) probeRoom(d *Checks) error {
 	if d.Probe == "" {
 		return nil
@@ -116,7 +109,6 @@ func (s *Server) probeRoom(d *Checks) error {
 	return nil
 }
 
-// probeIntake stores what a probe agent reported. Caller holds s.st.mu.
 func (s *Server) probeIntake(a *Agent, rep *proto.ProbeReport, now time.Time) {
 	if !a.ProbeCap {
 		a.ProbeCap = true
@@ -131,10 +123,10 @@ func (s *Server) probeIntake(a *Agent, rep *proto.ProbeReport, now time.Time) {
 	}
 	pings := map[string]*checkDev{}
 	svcs := map[string]*Service{}
-	svcDev := map[string]*checkDev{} // service ID -> device
+	svcDev := map[string]*checkDev{}
 	for _, d := range s.checkDevs() {
 		if d.Probe != a.ID || d.Maint != nil {
-			continue // late results for a device in maintenance are dropped
+			continue
 		}
 		pings[d.ID] = d
 		for _, sv := range d.Services {
@@ -176,10 +168,9 @@ func (s *Server) probeIntake(a *Agent, rep *proto.ProbeReport, now time.Time) {
 		}
 		if d := pings[r.ID]; d != nil {
 			if !d.pinging() || t <= d.LastCheck {
-				continue // paused meanwhile, or already stored
+				continue
 			}
 			if r.Setup {
-				// The probe's own problem, not the device's: no result.
 				d.LastCheck, d.LastError = t, "the probe agent cannot send pings: "+cleanText(r.Error, 200)
 				s.markChecks()
 				dl.add(d.Name+" · Ping", false, "the probe cannot send pings")
@@ -208,7 +199,6 @@ func (s *Server) probeIntake(a *Agent, rep *proto.ProbeReport, now time.Time) {
 	}
 }
 
-// probeReport: results sent right away (op "probe"), outside the poll.
 func (s *Server) probeReport(agentID string, rep *proto.ProbeReport) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
@@ -219,9 +209,6 @@ func (s *Server) probeReport(agentID string, rep *proto.ProbeReport) {
 	s.probeIntake(a, rep, time.Now())
 }
 
-// probeSync queues the current list for an agent that runs another one,
-// unless an admin cleared it and the list did not change since. Caller
-// holds s.st.mu.
 func (s *Server) probeSync(a *Agent, now time.Time) {
 	if !a.ProbeCap || a.Status == StatusPending || a.Removing || s.belowMin(a) {
 		return
@@ -235,7 +222,7 @@ func (s *Server) probeSync(a *Agent, now time.Time) {
 		if *a.ProbeHold == want {
 			return
 		}
-		a.ProbeHold = nil // the checks changed: back to normal
+		a.ProbeHold = nil
 		s.st.markDirty()
 	}
 	if a.ProbeVer == want || !s.online(a, now.Unix()) || s.openJob(a.ID, proto.CmdProbeList, "") || s.openJob(a.ID, proto.CmdProbeClear, "") ||
@@ -251,7 +238,6 @@ func (s *Server) probeSyncAll(now time.Time) {
 	}
 }
 
-// probeWanted: the list version the agent should run (cached by probeSync).
 func (s *Server) probeWanted(agentID string) string {
 	if v, ok := s.probeWant[agentID]; ok {
 		return v
@@ -261,7 +247,6 @@ func (s *Server) probeWanted(agentID string) string {
 
 // ---- views ----
 
-// localProbeView: how the probe of an agentless device is doing.
 type localProbeView struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
@@ -290,7 +275,6 @@ func (s *Server) localProbe(d *Checks, now int64) *localProbeView {
 	return v
 }
 
-// agentProbeView: an agent's work as a probe, for its device page.
 type agentProbeView struct {
 	On          bool   `json:"on"` // allowed to act as a remote probe
 	Devices     int    `json:"devices"`
@@ -316,7 +300,6 @@ func (s *Server) agentProbe(a *Agent, local map[string]bool) *agentProbeView {
 	return v
 }
 
-// probeChoice: an agent offered in "Checked by".
 type probeChoice struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -348,8 +331,6 @@ func (s *Server) handleProbeChoices(w http.ResponseWriter, r *http.Request) {
 
 // ---- the switch and the two admin buttons on an agent's page ----
 
-// handleProbeEnabled switches the agent's remote probe role on or off.
-// Off only when no agentless device is checked by it any more.
 func (s *Server) handleProbeEnabled(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		On bool `json:"on"`
@@ -416,8 +397,6 @@ func (s *Server) probeButton(w http.ResponseWriter, r *http.Request) *Agent {
 	return a
 }
 
-// handleProbeClear: the agent drops its whole list and waits; the master
-// sends nothing until Resend or a change of the checks.
 func (s *Server) handleProbeClear(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
@@ -434,7 +413,6 @@ func (s *Server) handleProbeClear(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"job": j.ID})
 }
 
-// handleProbeResend sends the current list, also when the agent has it.
 func (s *Server) handleProbeResend(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()

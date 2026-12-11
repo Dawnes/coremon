@@ -35,7 +35,6 @@ const (
 
 var histIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// histSeries: the slots of one check (the ping or a service).
 type histSeries struct {
 	Hist []histSlot `json:"hist,omitempty"`
 	RTT  []rttSlot  `json:"rtt,omitempty"`
@@ -44,7 +43,6 @@ type histSeries struct {
 
 func (h *histSeries) empty() bool { return len(h.Hist) == 0 && len(h.RTT) == 0 && len(h.Vals) == 0 }
 
-// dayFile: one device's history of one day.
 type dayFile struct {
 	Day      string                 `json:"day"`
 	Ping     histSeries             `json:"ping"`
@@ -71,7 +69,6 @@ func (s *Server) dayDone(d int64) bool {
 	return err == nil
 }
 
-// splitDays: the slots whose day take returns true for, and the rest.
 func splitDays[T any](xs []T, at func(T) int64, take func(int64) bool) (taken, rest []T) {
 	for _, x := range xs {
 		if take(dayOf(at(x))) {
@@ -87,11 +84,8 @@ func histT(h histSlot) int64 { return h.T }
 func rttT(r rttSlot) int64   { return r.T }
 func valT(v valSlot) int64   { return v.T }
 
-// archiveHistory writes every final day still in memory to its day files and
-// then takes it out of memory. Safe to run often: a day already written is
-// only taken out of memory.
 func (s *Server) archiveHistory(now time.Time) {
-	last := dayOf(now.Unix()) - 2 // the newest final day
+	last := dayOf(now.Unix()) - 2
 	final := func(d int64) bool { return d <= last }
 	s.histMu.Lock()
 	defer s.histMu.Unlock()
@@ -158,7 +152,7 @@ func (s *Server) archiveHistory(now time.Time) {
 	written := map[int64]bool{}
 	for _, d := range order {
 		if s.dayDone(d) {
-			written[d] = true // written before; only still in memory
+			written[d] = true
 			continue
 		}
 		if err := s.writeDay(d, days[d]); err != nil {
@@ -168,7 +162,6 @@ func (s *Server) archiveHistory(now time.Time) {
 		written[d] = true
 	}
 
-	// Take the written days out of memory.
 	gone := func(d int64) bool { return written[d] }
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
@@ -197,7 +190,6 @@ func (s *Server) archiveHistory(now time.Time) {
 	}
 }
 
-// writeDay writes the files of one day, then marks it complete.
 func (s *Server) writeDay(d int64, devs map[string]*dayFile) error {
 	dir := s.dayDir(d)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -227,7 +219,6 @@ func (s *Server) writeDay(d int64, devs map[string]*dayFile) error {
 	return writeAtomic(filepath.Join(dir, dayDoneName), []byte(dayName(d)+"\n"))
 }
 
-// readDay: one device's file of one day; nil when it has none or it is damaged.
 func (s *Server) readDay(d int64, id string) *dayFile {
 	b, err := os.ReadFile(filepath.Join(s.dayDir(d), id+".dat"))
 	if err != nil {
@@ -248,7 +239,6 @@ func (s *Server) readDay(d int64, id string) *dayFile {
 	return &f
 }
 
-// storedDays: the complete days on disk, oldest first.
 func (s *Server) storedDays() []int64 {
 	ents, err := os.ReadDir(s.historyDir())
 	if err != nil {
@@ -264,10 +254,8 @@ func (s *Server) storedDays() []int64 {
 	return out
 }
 
-// histCutoffDay: the oldest day kept with this setting (today counts too).
 func histCutoffDay(now time.Time, days int) int64 { return dayOf(now.Unix()) - int64(days) }
 
-// purgeHistory removes the days older than the setting.
 func (s *Server) purgeHistory(days int, now time.Time) (removed int) {
 	cut := histCutoffDay(now, days)
 	s.histMu.Lock()
@@ -285,7 +273,6 @@ func (s *Server) purgeHistory(days int, now time.Time) (removed int) {
 	return removed
 }
 
-// dropHistory removes the day files of a deleted device (in the background).
 func (s *Server) dropHistory(id string) {
 	if !histIDRe.MatchString(id) {
 		return
@@ -299,7 +286,6 @@ func (s *Server) dropHistory(id string) {
 	}()
 }
 
-// histStats: what is stored now, and what a setting of days would remove.
 func (s *Server) histStats(days int, at time.Time) map[string]any {
 	stored := s.storedDays()
 	var size int64
@@ -338,7 +324,6 @@ func (s *Server) handleCheckHistoryPreview(w http.ResponseWriter, r *http.Reques
 
 // ---- the window the website asks for ----
 
-// ceilTo: v rounded up to a multiple of m (at least m).
 func ceilTo(v, m int64) int64 {
 	if v <= m {
 		return m
@@ -357,7 +342,6 @@ func newWindow(from, to, cells, slot int64) histWindow {
 	return histWindow{From: from / bw * bw, To: ceilTo(to, bw), BW: bw}
 }
 
-// bucketHist adds up the quarter hours per bucket; F is the latest failure.
 func bucketHist(xs []histSlot, w histWindow) ([]histSlot, float64) {
 	out := []histSlot{}
 	ok, n := 0, 0
@@ -433,8 +417,6 @@ func bucketVals(xs []valSlot, w histWindow) []valPoint {
 	return out
 }
 
-// deviceHistory: a device's slots from from to to, from the day files and
-// from memory. Without any lock held.
 func (s *Server) deviceHistory(id string, from, to int64) (ping histSeries, svcs map[string]*histSeries, err error) {
 	s.histMu.RLock()
 	defer s.histMu.RUnlock()
@@ -470,7 +452,7 @@ func (s *Server) deviceHistory(id string, from, to int64) (ping histSeries, svcs
 		ping.Hist = append(ping.Hist, f.Ping.Hist...)
 		ping.RTT = append(ping.RTT, f.Ping.RTT...)
 		for sid, x := range f.Services {
-			if h := svcs[sid]; h != nil && x != nil { // services removed since are left out
+			if h := svcs[sid]; h != nil && x != nil {
 				h.Hist = append(h.Hist, x.Hist...)
 				h.Vals = append(h.Vals, x.Vals...)
 			}
@@ -496,9 +478,6 @@ type histOut struct {
 	Uptime float64    `json:"uptime"`
 }
 
-// handleHistory: GET /api/ui/history/{id}?from=&to=&px= — the device's
-// ping and services in the window, in buckets: graphs at most one per
-// pixel (px: the graph's width), bars at most one per 4 pixels.
 func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	from, _ := strconv.ParseInt(q.Get("from"), 10, 64)

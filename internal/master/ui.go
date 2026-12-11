@@ -26,14 +26,12 @@ const (
 )
 
 type updatesSummary struct {
-	Total          int   `json:"total"`
-	Security       int   `json:"security"`
-	RebootRequired bool  `json:"reboot_required"`
-	CheckedAt      int64 `json:"checked_at"`
-	// SecurityFromCVE: Security counts the waiting updates that fix a known
-	// CVE (apk, Tumbleweed: the package manager marks none).
-	SecurityFromCVE bool `json:"security_from_cve,omitempty"`
-	NoSources       bool `json:"no_sources,omitempty"`
+	Total           int   `json:"total"`
+	Security        int   `json:"security"`
+	RebootRequired  bool  `json:"reboot_required"`
+	CheckedAt       int64 `json:"checked_at"`
+	SecurityFromCVE bool  `json:"security_from_cve,omitempty"`
+	NoSources       bool  `json:"no_sources,omitempty"`
 }
 
 type agentView struct {
@@ -78,8 +76,6 @@ type agentView struct {
 	Guests       *guestsView                `json:"guests,omitempty"`      // agent device page, Proxmox VE host: its containers and VMs
 }
 
-// setVia fills the network fields of a device's view. down: the device
-// itself counts as down. Caller holds s.st.mu.
 func (s *Server) setVia(v *agentView, via string, down, full bool) {
 	if via != "" {
 		v.Via = s.devRefOf(via)
@@ -181,8 +177,6 @@ func (s *Server) orderedAgents() []*Agent {
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
-	// A newer master that is not running yet (also while it installs):
-	// shown to administrators on Devices > Cards.
 	var upd map[string]any
 	if u := userFrom(r); u != nil && u.Role == RoleAdmin {
 		if o := s.currentOffer(); o != nil && versionLess(s.cfg.Version, o.Version) {
@@ -435,7 +429,7 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request) {
 	s.dropVia(a.ID)
 	s.st.markDirty()
 	s.markChecks()
-	s.probeSyncAll(time.Now()) // a probe drops the device's service checks
+	s.probeSyncAll(time.Now())
 	s.kickVulns()
 	s.audit.writeAgent(actor(r), clientIP(r), "agent.removed", a, "")
 	writeJSON(w, map[string]any{"removed": true})
@@ -594,8 +588,6 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"jobs": jobs, "names": names, "users": users, "more": more, "retention_days": s.st.st.Settings.RetentionDays})
 }
 
-// jobsStart: the index to continue from after the job beforeID (or, if it
-// is gone, the first job created before beforeT). Caller holds s.st.mu.
 func (s *Server) jobsStart(beforeID string, beforeT int64) int {
 	if beforeID == "" {
 		return len(s.st.st.Jobs) - 1
@@ -615,8 +607,6 @@ func (s *Server) jobsStart(beforeID string, beforeT int64) int {
 	return -1
 }
 
-// jobEntry is a job, or a batch of jobs started together on several
-// systems (the job itself is the newest of them).
 type jobEntry struct {
 	*Job
 	Batch []*Job `json:"batch,omitempty"`
@@ -626,8 +616,6 @@ const batchWindow = 10 // seconds between the first and last job of one batch
 
 func batchKey(j *Job) string { return j.Actor + "|" + j.Type + "|" + j.Feature + "|" + j.Action }
 
-// jobsGrouped lists jobs newest first with batches folded into one entry.
-// With activeOnly, a batch stays (whole) while any of its jobs runs.
 func (s *Server) jobsGrouped(actor string, activeOnly bool, beforeID string, beforeT int64, limit int) ([]jobEntry, bool) {
 	out := []jobEntry{}
 	jobs := s.st.st.Jobs

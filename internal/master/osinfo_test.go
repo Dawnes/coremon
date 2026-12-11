@@ -55,7 +55,7 @@ func TestELSupportStatus(t *testing.T) {
 		{"rocky", "10.3", "supported", "full", "2030-05-31"},
 		{"rocky", "9.6", "supported", "full", "2027-05-31"},
 		{"rocky", "8", "supported", "maintenance", "2029-05-31"},
-		{"rhel", "7.9", "expired", "ended", ""}, // the paid extended support does not count
+		{"rhel", "7.9", "expired", "ended", ""},
 		{"rhel", "11.0", "supported", "open", ""},
 	} {
 		o := supportStatus(d, c.id, c.ver, now)
@@ -113,11 +113,9 @@ func TestOSSupportStatus(t *testing.T) {
 	if o := supportStatus(d, "ubuntu", "20.04", now); o.ESMUntil != "2030-04-23" {
 		t.Errorf("ubuntu 20.04 ESM: %+v", o)
 	}
-	// Within six months of the end: soon.
 	if o := supportStatus(d, "ubuntu", "22.04", time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC)); o.Status != "soon" {
 		t.Errorf("ubuntu 22.04 in Jan 2027: %+v", o)
 	}
-	// The last day still counts.
 	if o := supportStatus(d, "debian", "11", time.Date(2026, 8, 31, 23, 0, 0, 0, time.UTC)); o.Status == "expired" {
 		t.Errorf("last day of LTS: %+v", o)
 	}
@@ -126,12 +124,11 @@ func TestOSSupportStatus(t *testing.T) {
 			t.Errorf("%v: %+v", unknown, o)
 		}
 	}
-	// Strict parsing.
 	for _, bad := range []string{
-		"version,release,eol\n12,2023-06-10,2026-07-11\n",                                                  // eol-lts column missing
-		strings.Replace(testDebianCSV, "2026-08-31", "31-08-2026", 1),                                      // bad date
-		strings.Replace(testDebianCSV, "12,Bookworm", "<b>,Bookworm", 1),                                   // bad version
-		"version,codename,series,created,release,eol,eol-lts\n12,B,b,x,2023-06-10,2026-07-11,2028-06-30\n", // too few
+		"version,release,eol\n12,2023-06-10,2026-07-11\n",
+		strings.Replace(testDebianCSV, "2026-08-31", "31-08-2026", 1),
+		strings.Replace(testDebianCSV, "12,Bookworm", "<b>,Bookworm", 1),
+		"version,codename,series,created,release,eol,eol-lts\n12,B,b,x,2023-06-10,2026-07-11,2028-06-30\n",
 	} {
 		if _, err := parseDistroInfo([]byte(bad), "debian"); err == nil {
 			t.Errorf("accepted: %q", bad)
@@ -155,7 +152,7 @@ func TestOSInfoLookup(t *testing.T) {
 			w.Write([]byte(testRockyJSON))
 		case r.URL.Path == "/eol/rhel.json":
 			w.Write([]byte(testRHELJSON))
-		case strings.HasPrefix(r.URL.Path, "/eol/"): // sles, opensuse, alpine-linux
+		case strings.HasPrefix(r.URL.Path, "/eol/"):
 			w.Write([]byte(`[{"cycle":"16.0","releaseDate":"2025-11-04","eol":"2027-11-30"},{"cycle":"3.22","releaseDate":"2025-05-30","eol":"2027-05-01"}]`))
 		default:
 			http.NotFound(w, r)
@@ -168,8 +165,6 @@ func TestOSInfoLookup(t *testing.T) {
 	if s.supportFor("debian", "12", time.Now()) != nil {
 		t.Fatal("support known before any lookup")
 	}
-	// A device decided before any dates were known: unknown, decided again
-	// as soon as the dates arrive (not a day later).
 	rz := &Agent{ID: "a_rz", Name: "rz", Status: StatusActive}
 	rz.Facts.OSID, rz.Facts.OSVersion = "rocky", "10.3"
 	s.st.mu.Lock()
@@ -195,7 +190,6 @@ func TestOSInfoLookup(t *testing.T) {
 	if o := s.supportFor("almalinux", "10.1", time.Now()); o == nil || o.End != "2035-05-31" {
 		t.Fatalf("AlmaLinux after lookup: %+v", o)
 	}
-	// endoflife.date down: Debian's dates are renewed, the old EL dates stay.
 	eolFail = true
 	if err := s.refreshOSInfo(); err == nil || !strings.Contains(err.Error(), "endoflife.date") {
 		t.Fatalf("EL failure not reported: %v", err)
@@ -204,7 +198,6 @@ func TestOSInfoLookup(t *testing.T) {
 		t.Fatal("old EL dates lost")
 	}
 	eolFail = false
-	// A failed lookup keeps the data and is retried after 6 hours.
 	fail = true
 	if err := s.refreshOSInfo(); err == nil {
 		t.Fatal("lookup should fail")
@@ -222,14 +215,12 @@ func TestOSInfoLookup(t *testing.T) {
 	if osInfoDue(failedFirst, 14, time.Now().Add(5*time.Hour)) || !osInfoDue(failedFirst, 14, time.Now().Add(7*time.Hour)) {
 		t.Fatal("retry after 6 hours")
 	}
-	// Stored on disk: a restarted master has it.
 	s2 := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	s2.cfg.DataDir = s.cfg.DataDir
 	s2.loadOSInfo()
 	if s2.supportFor("ubuntu", "22.04", time.Now()) == nil {
 		t.Fatal("not stored")
 	}
-	// Interval: due after the configured days.
 	ok := osInfoFile{Data: &osInfoData{FetchedAt: time.Now().Add(-4 * 24 * time.Hour).Unix()}}
 	if !osInfoDue(ok, 3, time.Now()) || osInfoDue(ok, 14, time.Now()) {
 		t.Fatal("interval")

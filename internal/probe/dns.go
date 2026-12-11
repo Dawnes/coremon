@@ -59,8 +59,6 @@ func validDNS(s Service) error {
 	return nil
 }
 
-// ValidDNSName: a domain name such as example.com or _dmarc.example.com
-// (underscores allowed, a trailing dot allowed).
 func ValidDNSName(n string) error {
 	if strings.TrimSuffix(n, ".") == "" {
 		return errors.New("a name to resolve is required for a DNS check")
@@ -135,7 +133,6 @@ func checkDNS(ctx context.Context, addr string, s Service, timeout time.Duration
 	return Outcome{RTT: rtt, Detail: detail}
 }
 
-// dnsQuery builds a query: recursion desired, one question, an EDNS0 OPT record.
 func dnsQuery(id uint16, name string, qtype uint16) []byte {
 	b := make([]byte, 12, 64+len(name))
 	binary.BigEndian.PutUint16(b[0:], id)
@@ -189,7 +186,7 @@ func dnsUDP(ctx context.Context, addr string, port int, q []byte, id uint16, tim
 			return nil, dnsNetErr(err, timeout)
 		}
 		if n < 2 || binary.BigEndian.Uint16(buf) != id {
-			continue // not the answer to this query
+			continue
 		}
 		return parseDNS(buf[:n])
 	}
@@ -233,8 +230,6 @@ type dnsRR struct {
 	val string
 }
 
-// parseDNS reads an answer: the header and the answer records of the
-// types a check can ask for (others are skipped).
 func parseDNS(m []byte) (*dnsReply, error) {
 	if len(m) < 12 || m[2]&0x80 == 0 {
 		return nil, errDNSBroken
@@ -278,8 +273,6 @@ func parseDNS(m []byte) (*dnsReply, error) {
 	return r, nil
 }
 
-// rdataText: a record's value as the website shows it and the expected
-// value is matched against ("" for types a check does not ask for).
 func rdataText(m []byte, typ uint16, off, n int) (string, error) {
 	rd := m[off : off+n]
 	switch typ {
@@ -312,8 +305,6 @@ func rdataText(m []byte, typ uint16, off, n int) (string, error) {
 	return "", nil
 }
 
-// readName reads a (possibly compressed) name at off; it returns the name
-// without a trailing dot and the offset after it.
 func readName(m []byte, off int) (string, int, error) {
 	var labels []string
 	end, jumps := -1, 0

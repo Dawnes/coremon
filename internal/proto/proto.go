@@ -24,8 +24,6 @@ type Facts struct {
 	DNS       []string `json:"dns,omitempty"`
 	DNSVia    string   `json:"dns_via,omitempty"`
 
-	// The platform (Proxmox VE or Backup Server), the main network card and
-	// every address with its origin.
 	Platform *Platform  `json:"platform,omitempty"`
 	NIC      *NIC       `json:"nic,omitempty"`
 	Addrs    []AddrInfo `json:"addrs,omitempty"`
@@ -33,15 +31,12 @@ type Facts struct {
 	Health *Health `json:"health,omitempty"`
 }
 
-// Platform: what the device is besides its operating system.
 type Platform struct {
 	ID      string `json:"id"`   // "pve" (Proxmox VE) or "pbs" (Proxmox Backup Server)
 	Name    string `json:"name"` // e.g. "Proxmox VE"
 	Version string `json:"version"`
 }
 
-// NIC: the network card the default route goes through. A bridge, bond or
-// VLAN is followed to the physical card below it (Phys).
 type NIC struct {
 	Iface   string `json:"iface"`          // the interface of the default route, e.g. "vmbr0"
 	Phys    string `json:"phys,omitempty"` // the physical card below it, e.g. "enp3s0"
@@ -49,7 +44,6 @@ type NIC struct {
 	Virtual bool   `json:"virtual,omitempty"` // a virtual card (VM, container)
 }
 
-// AddrInfo: one address of the device and how it was set.
 type AddrInfo struct {
 	IP     string `json:"ip"`
 	Prefix int    `json:"prefix"`
@@ -110,31 +104,21 @@ type EnrollResponse struct {
 }
 
 type PollRequest struct {
-	Protocol    int           `json:"protocol"`
-	CoreVersion string        `json:"core_version"`
-	Facts       Facts         `json:"facts"`
-	Features    []FeatureInfo `json:"features"`
-	Running     []string      `json:"running"`
-	ReportOnly  bool          `json:"report_only"`
-	// ReportLocked: report-only is set in the device's own agent.json and
-	// cannot be switched off by the master.
-	ReportLocked bool      `json:"report_locked,omitempty"`
-	Pins         [2]string `json:"pins"`
-	// Probe: set by agents that check agentless devices for the master.
-	Probe *ProbeReport `json:"probe,omitempty"`
-	// Metrics: the agent's own disk, memory and load readings.
-	Metrics *Metrics `json:"metrics,omitempty"`
-	// Guests: on a Proxmox VE host, its containers and VMs; sent when
-	// something changed and at least every 15 minutes.
-	Guests *GuestReport `json:"guests,omitempty"`
+	Protocol     int           `json:"protocol"`
+	CoreVersion  string        `json:"core_version"`
+	Facts        Facts         `json:"facts"`
+	Features     []FeatureInfo `json:"features"`
+	Running      []string      `json:"running"`
+	ReportOnly   bool          `json:"report_only"`
+	ReportLocked bool          `json:"report_locked,omitempty"`
+	Pins         [2]string     `json:"pins"`
+	Probe        *ProbeReport  `json:"probe,omitempty"`
+	Metrics      *Metrics      `json:"metrics,omitempty"`
+	Guests       *GuestReport  `json:"guests,omitempty"`
 }
 
-// CmdGuests: read the containers and VMs right away; result data GuestReport.
 const CmdGuests = "pve.guests"
 
-// CmdUnitLog: the status and last log lines of one failed service, asked
-// for by an administrator; params UnitLogParams, result data UnitLog. The
-// agent only answers for a unit that is in its own failed list now.
 const CmdUnitLog = "system.unitlog"
 
 type UnitLogParams struct {
@@ -148,21 +132,13 @@ type UnitLog struct {
 	Lines  int    `json:"lines"`  // how many were asked for
 }
 
-// UnitLogLines: how many log lines CmdUnitLog sends.
 const UnitLogLines = 75
 
-// Remote console: one command line typed in the console popup. The output
-// goes through the normal output upload (OutputItem with the command ID) as
-// it comes; the result says how it ended (data ConsoleEnd). CmdConsoleStop
-// ends a running line early (params ConsoleStopParams).
 const (
 	CmdConsole     = "console.run"
 	CmdConsoleStop = "console.stop"
 )
 
-// Console modes: what the user may run. Full (admins): anything except the
-// agent's fixed list of forbidden commands; readonly: only the agent's few
-// read-only commands.
 const (
 	ConsoleFull     = "full"
 	ConsoleReadOnly = "readonly"
@@ -193,8 +169,6 @@ const (
 	ConsoleMaxLine   = 2048
 )
 
-// GuestReport: the containers and VMs on this Proxmox VE node (not those on
-// other nodes of a cluster).
 type GuestReport struct {
 	Node   string  `json:"node"`
 	Guests []Guest `json:"guests"`
@@ -215,8 +189,6 @@ type Guest struct {
 	IPs      []string `json:"ips,omitempty"`     // as far as Proxmox knows them
 }
 
-// Metrics: every 60 s the agent reads its filesystems, memory and load;
-// the readings not yet delivered go with the next poll.
 type Metrics struct {
 	Disks   []DiskInfo     `json:"disks"`             // the filesystems now (local ones; no tmpfs, overlay, squashfs)
 	Samples []MetricSample `json:"samples,omitempty"` // oldest first
@@ -246,35 +218,24 @@ type DiskUse struct {
 	Avail uint64 `json:"avail"` // bytes free for normal users
 }
 
-// Remote probe: the master gives an agent a complete check list (never only
-// the changes); the agent runs the checks on its own schedule and reports
-// the results with every poll, and right away when a status changes (op
-// "probe", body ProbeReport). The list lives in the agent's memory only.
 const (
 	CmdProbeList  = "probe.list"  // params ProbeList; result data ProbeAck
 	CmdProbeClear = "probe.clear" // drop the list and all pending results; result data ProbeAck
 )
 
 type ProbeCheck struct {
-	ID   string `json:"id"`   // the master's id of the check
-	Kind string `json:"kind"` // "ping", "tcp", "https", "dns" or "cert"
-	// Address: an IP address, or a name the agent looks up before every
-	// check (IPv4 first; IPv6 only with IPv6 connectivity).
-	Address  string `json:"address"`
-	Port     int    `json:"port,omitempty"`
-	Greeting bool   `json:"greeting,omitempty"`
-	Reverse  bool   `json:"reverse,omitempty"` // tcp: reachable counts as down
-	// https: hostname for SNI and the Host header (not looked up), path,
-	// accepted status codes, certificate checks.
+	ID        string `json:"id"`   // the master's id of the check
+	Kind      string `json:"kind"` // "ping", "tcp", "https", "dns" or "cert"
+	Address   string `json:"address"`
+	Port      int    `json:"port,omitempty"`
+	Greeting  bool   `json:"greeting,omitempty"`
+	Reverse   bool   `json:"reverse,omitempty"` // tcp: reachable counts as down
 	Host      string `json:"host,omitempty"`
 	Path      string `json:"path,omitempty"`
 	Codes     string `json:"codes,omitempty"`
 	CertValid bool   `json:"cert_valid,omitempty"`
 	CertDays  int    `json:"cert_days,omitempty"`
-	// cert: Host is the name; certificate valid in time.
-	CertTime bool `json:"cert_time,omitempty"`
-	// dns: the name to resolve is Host; record type, expected value (an
-	// answer must contain it) and maximum response time in ms.
+	CertTime  bool   `json:"cert_time,omitempty"`
 	RType     string `json:"rtype,omitempty"`
 	Expect    string `json:"expect,omitempty"`
 	MaxMs     int    `json:"max_ms,omitempty"`
@@ -290,21 +251,18 @@ type ProbeList struct {
 }
 
 type ProbeResult struct {
-	ID     string `json:"id"`
-	AgoMs  int64  `json:"ago_ms"` // how long before sending the check finished (no clock comparison needed)
-	OK     bool   `json:"ok"`     // ping answered, or TCP connected (and greeted when asked)
-	RTTUs  int64  `json:"rtt_us,omitempty"`
-	Banner string `json:"banner,omitempty"`
-	Error  string `json:"error,omitempty"`
-	Setup  bool   `json:"setup,omitempty"`  // the agent could not run the check at all (no permission)
-	Failed string `json:"failed,omitempty"` // the sub-probe that failed (lookup, connect, greeting, tls, cert, cert_days, http)
-	IP     string `json:"ip,omitempty"`     // the address checked (for a name: what it resolved to)
-	// cert checks: the certificate the server presented (also when the check failed).
-	Cert *CertInfo `json:"cert,omitempty"`
+	ID     string    `json:"id"`
+	AgoMs  int64     `json:"ago_ms"` // how long before sending the check finished (no clock comparison needed)
+	OK     bool      `json:"ok"`     // ping answered, or TCP connected (and greeted when asked)
+	RTTUs  int64     `json:"rtt_us,omitempty"`
+	Banner string    `json:"banner,omitempty"`
+	Error  string    `json:"error,omitempty"`
+	Setup  bool      `json:"setup,omitempty"`  // the agent could not run the check at all (no permission)
+	Failed string    `json:"failed,omitempty"` // the sub-probe that failed (lookup, connect, greeting, tls, cert, cert_days, http)
+	IP     string    `json:"ip,omitempty"`     // the address checked (for a name: what it resolved to)
+	Cert   *CertInfo `json:"cert,omitempty"`
 }
 
-// CertInfo: what a TLS server presented: the connection and the chain, the
-// server's own certificate first.
 type CertInfo struct {
 	Addr   string      `json:"addr"`   // the address connected to
 	TLS    string      `json:"tls"`    // e.g. "TLS 1.3"

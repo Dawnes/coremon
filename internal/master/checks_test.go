@@ -15,7 +15,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// A default service only takes the check methods that suit it; a custom port takes any.
 func TestPresetMethods(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -37,7 +36,7 @@ func TestPresetMethods(t *testing.T) {
 		`{"preset":"proxmox","method":"tcp"}`:                                200,
 		`{"preset":"https","host":"fw.example.com"}`:                         200,
 		`{"preset":"","name":"alt","port":8443,"method":"https","host":"x"}`: 200,
-		`{"preset":"dns"}`:                                 400, // no name to resolve
+		`{"preset":"dns"}`:                                 400,
 		`{"preset":"dns","host":"bad name"}`:               400,
 		`{"preset":"dns","host":"x.com","rtype":"SOA"}`:    400,
 		`{"preset":"dns","method":"tcp","name":"DNS tcp"}`: 200,
@@ -53,7 +52,6 @@ func TestPresetMethods(t *testing.T) {
 	if p := presetByKey("ssh"); len(p.Methods) != 1 || p.Methods[0] != probe.MethodTCP {
 		t.Errorf("ssh methods: %v", p.Methods)
 	}
-	// DNS: the DNS query by default (type A, answer within 3 s); the fields reach the check and a probe's list.
 	if code, b := c.do("POST", base, `{"preset":"dns","name":"Resolver","host":"Example.COM","expect":" 192.0.2.1 "}`); code != 200 {
 		t.Fatalf("dns: %d %s", code, b)
 	}
@@ -78,8 +76,6 @@ func TestPresetMethods(t *testing.T) {
 	}
 }
 
-// An agent device can have services too: checked from outside by the
-// master or by another agent, on one of its own addresses or another one.
 func TestAgentDeviceServices(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -107,8 +103,6 @@ func TestAgentDeviceServices(t *testing.T) {
 	if code, _ := c.do("POST", "/api/ui/locals/a_new/services", `{"preset":"ssh"}`); code != 409 {
 		t.Error("service on a pending agent")
 	}
-	// Address and checker can be set before any service: the first usable
-	// address (IPv4 first) by default, checked by the master, no ping.
 	if code, b := c.do("POST", "/api/ui/agents/a_web/checks", `{}`); code != 200 || a.Checks == nil || a.Checks.Address != "10.77.0.5" || len(a.Checks.Services) != 0 {
 		t.Fatalf("checks settings before any service: %d %s", code, b)
 	}
@@ -124,11 +118,9 @@ func TestAgentDeviceServices(t *testing.T) {
 	if code, b := c.do("POST", "/api/ui/locals/a_web/services/"+sid+"/check", ""); code != 200 || !a.Checks.Services[0].Up {
 		t.Errorf("check now: %d %s", code, b)
 	}
-	// An agentless device may not take the address the master checks there.
 	if code, _ := c.do("POST", "/api/ui/locals", `{"name":"dup","address":"10.77.0.5"}`); code != 409 {
 		t.Error("agentless device on the agent's address")
 	}
-	// Not checked by itself; checked by another agent: in that agent's list.
 	if code, _ := c.do("POST", "/api/ui/agents/a_web/checks", `{"probe":"a_web"}`); code != 409 {
 		t.Error("checked by its own agent")
 	}
@@ -141,7 +133,6 @@ func TestAgentDeviceServices(t *testing.T) {
 	if len(l.Checks) != 2 || l.Checks[0].Address != "10.77.0.7" {
 		t.Errorf("probe list: %+v", l.Checks)
 	}
-	// Results from the probe are stored on the agent device.
 	s.st.mu.Lock()
 	s.probeIntake(s.st.st.Agents["a_p"], &proto.ProbeReport{Results: []proto.ProbeResult{{ID: sid, OK: false, Error: "refused", Failed: probe.StepConnect}}}, time.Now())
 	v = s.view(a, false)
@@ -149,7 +140,6 @@ func TestAgentDeviceServices(t *testing.T) {
 	if a.Checks.Services[0].LastError != "refused" || v.Checks == nil || v.Checks.Probe == nil {
 		t.Errorf("probe result: %+v", a.Checks.Services[0])
 	}
-	// Maintenance: out of the probe's list.
 	if code, b := c.do("POST", "/api/ui/devices/a_web/maintenance", `{"minutes":5}`); code != 200 {
 		t.Fatalf("maintenance: %d %s", code, b)
 	}
@@ -161,7 +151,6 @@ func TestAgentDeviceServices(t *testing.T) {
 	}
 	c.do("POST", "/api/ui/devices/a_web/maintenance/end", "")
 
-	// Saved and restored with the results.
 	s.st.mu.Lock()
 	js, _ := s.checksJSON()
 	s.st.mu.Unlock()
@@ -169,8 +158,6 @@ func TestAgentDeviceServices(t *testing.T) {
 		t.Errorf("checks.dat: %s", js)
 	}
 
-	// All services gone: the address and checker stay; the probe keeps the
-	// device until another checker is chosen.
 	for len(a.Checks.Services) > 0 {
 		if code, b := c.do("POST", "/api/ui/locals/a_web/services/"+a.Checks.Services[0].ID+"/delete", ""); code != 200 {
 			t.Fatalf("delete: %d %s", code, b)

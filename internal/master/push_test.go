@@ -11,9 +11,6 @@ import (
 	"time"
 )
 
-// Passive Pushes: added like a service, on any device (also a virtual one,
-// where it is the only kind); calls to the secret address count, others are
-// answered 403; missed pushes and the fail address make it down.
 func TestPassivePush(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -32,7 +29,7 @@ func TestPassivePush(t *testing.T) {
 
 	for b, want := range map[string]int{
 		`{"method":"push","name":"Backup","interval":3600,"grace_pct":10}`: 200,
-		`{"method":"push","interval":60}`:                                  400, // under 5 minutes
+		`{"method":"push","interval":60}`:                                  400,
 		`{"method":"push","grace_pct":15}`:                                 400,
 		`{"method":"push","ips":["nas.lan"]}`:                              400,
 	} {
@@ -57,7 +54,6 @@ func TestPassivePush(t *testing.T) {
 	if _, b := c.do("GET", "/api/ui/agents/"+dv.ID, ""); strings.Contains(b, hb.Secret) {
 		t.Fatal("secret in the device page")
 	}
-	// The address: for admins only.
 	addr := base + "/services/" + hb.ID + "/push"
 	if code, _ := ro.do("GET", addr, ""); code != 403 {
 		t.Errorf("read-only user got the address: %d", code)
@@ -83,7 +79,6 @@ func TestPassivePush(t *testing.T) {
 		defer s.st.mu.Unlock()
 		return hb.Checked, hb.Up, hb.LastError
 	}
-	// Waiting until the first heartbeat, also when its time has passed.
 	s.st.mu.Lock()
 	s.pushMissed(time.Now().Add(3 * time.Hour))
 	s.st.mu.Unlock()
@@ -99,7 +94,6 @@ func TestPassivePush(t *testing.T) {
 	if code := call("POST", "/api/push/"+strings.Repeat("0", 40)); code != 403 {
 		t.Errorf("unknown secret: %d", code)
 	}
-	// Missed: down once the interval and the grace have passed.
 	s.st.mu.Lock()
 	s.pushMissed(time.Now().Add(3600 * time.Second))
 	s.st.mu.Unlock()
@@ -119,7 +113,6 @@ func TestPassivePush(t *testing.T) {
 	if _, up, why := state(); up || why != pushFailText {
 		t.Fatalf("fail address: up=%v %q", up, why)
 	}
-	// Only from the device's own address: the test calls come from 127.0.0.1.
 	if code, out := c.do("POST", base+"/services/"+hb.ID, `{"only_ip":true}`); code != 200 {
 		t.Fatalf("only_ip: %d %s", code, out)
 	}
@@ -129,7 +122,6 @@ func TestPassivePush(t *testing.T) {
 	if _, b := c.do("GET", "/api/ui/agents/"+dv.ID, ""); !strings.Contains(b, `"refused":"127.0.0.1"`) {
 		t.Errorf("refused call not shown: %s", b)
 	}
-	// A new secret: the old address stops working.
 	old := a.Path
 	_, b = c.do("POST", base+"/services/"+hb.ID+"/secret", "")
 	json.Unmarshal([]byte(b), &a)
@@ -137,14 +129,12 @@ func TestPassivePush(t *testing.T) {
 	if call("GET", old) != 403 || call("GET", a.Path) != 200 {
 		t.Error("new secret")
 	}
-	// Paused: a call is answered but changes nothing.
 	c.do("POST", base+"/services/"+hb.ID+"/pause", `{"paused":true}`)
 	call("POST", a.Path+"/fail")
 	if _, up, _ := state(); !up {
 		t.Error("paused heartbeat changed")
 	}
 
-	// A virtual device: heartbeats only; with "only from its address" a list is required.
 	_, b = c.do("POST", "/api/ui/virtuals", `{"name":"cloud jobs"}`)
 	var v VirtualDevice
 	json.Unmarshal([]byte(b), &v)

@@ -17,8 +17,6 @@ import (
 
 var ntfyClient = &http.Client{Timeout: 20 * time.Second}
 
-// ntfySend publishes one message (ntfy's JSON publishing). permanent: the
-// server refused it (wrong topic or credentials), retrying will not help.
 func ntfySend(t *NotifyTarget, m notifyMsg) (bool, error) {
 	body := map[string]any{"topic": t.Topic, "title": m.Title, "message": m.Body, "priority": m.Prio}
 	if len(m.Tags) > 0 {
@@ -139,8 +137,6 @@ type notifyTargetReq struct {
 	NoLink   bool   `json:"no_link"`
 }
 
-// targetFrom: the request applied to the stored target; secrets left empty
-// are kept. checkTopic: a topic is required (on, or for a test).
 func targetFrom(old *NotifyTarget, req notifyTargetReq, checkTopic bool) (*NotifyTarget, error) {
 	if old.Type == notifyPushover {
 		return pushoverFrom(old, req, checkTopic)
@@ -328,11 +324,8 @@ func (s *Server) handleNotifySave(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, res)
 }
 
-// pushoverCheck: tests replace it.
 var pushoverCheck = pushoverValidate
 
-// pushoverFrom: the Pushover part of targetFrom. need: the keys are
-// required (on, or for a test).
 func pushoverFrom(old *NotifyTarget, req notifyTargetReq, need bool) (*NotifyTarget, error) {
 	t := *old
 	t.On, t.NoLink = req.On, req.NoLink

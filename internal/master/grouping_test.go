@@ -25,7 +25,7 @@ func TestJobsGrouped(t *testing.T) {
 		mk("j2", "a3", "scheduler", "check", 101, JobFailed),
 		mk("j3", "a1", "admin", "install", 200, JobSuccess),
 		mk("j4", "a1", "scheduler", "check", 300, JobSuccess),
-		mk("j5", "a1", "scheduler", "check", 301, JobSuccess), // same system again: not one batch
+		mk("j5", "a1", "scheduler", "check", 301, JobSuccess),
 	}
 	desc := func(l []jobEntry) string {
 		var p []string
@@ -58,7 +58,6 @@ func TestJobsGrouped(t *testing.T) {
 	if u, _ := s.jobsGrouped("admin", false, "", 0, 10); desc(u) != "j3" {
 		t.Fatalf("user filter: %s", desc(u))
 	}
-	// With a system selected: individual jobs.
 	if l, _ := s.jobsPage("a1", "", false, "", 0, 10); len(l) != 4 {
 		t.Fatalf("one system: %d jobs", len(l))
 	}

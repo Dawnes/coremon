@@ -19,7 +19,7 @@ func TestSupportVerdict(t *testing.T) {
 	}{
 		{nil, 0, false, ""},
 		{&osSupport{Phase: "open"}, 0, true, ""},
-		{&osSupport{End: "2026-11-25", Phase: "lts"}, 0, true, ""}, // the whole last day still counts
+		{&osSupport{End: "2026-11-25", Phase: "lts"}, 0, true, ""},
 		{&osSupport{End: "2026-11-24", Phase: "ended"}, 0, true, "support ended"},
 		{&osSupport{End: "2027-01-31", Phase: "lts"}, 0, true, ""},
 		{&osSupport{End: "2027-01-31", Phase: "lts"}, 90, true, "in 67 days"},
@@ -32,14 +32,12 @@ func TestSupportVerdict(t *testing.T) {
 	}
 }
 
-// Every approved agent device gets OS support: decided from the dates, it
-// cannot be removed, but it can be paused and given days before the end.
 func TestOSSupportService(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	s.osi.f.Data = &osInfoData{Debian: []osRelease{{Version: "11", EOL: "2024-08-14", EOLLTS: "2026-08-31"}, {Version: "13", EOL: time.Now().AddDate(0, 6, 0).Format("2006-01-02")}}}
 	old := &Agent{ID: "a_old", Name: "old", Status: StatusActive}
-	old.Facts.OSID, old.Facts.OSVersion = "debian", "11" // LTS ended 2026-08-31
+	old.Facts.OSID, old.Facts.OSVersion = "debian", "11"
 	fresh := &Agent{ID: "a_new", Name: "new", Status: StatusActive}
 	fresh.Facts.OSID, fresh.Facts.OSVersion = "debian", "13"
 	pend := &Agent{ID: "a_pend", Name: "pend", Status: StatusPending}

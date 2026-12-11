@@ -37,11 +37,9 @@ func TestRemoteProbe(t *testing.T) {
 	id := dv.ID
 	d := s.st.st.Locals[id]
 
-	// Only agents that can probe; a report-only agent may.
 	if code, b := c.do("POST", "/api/ui/locals/"+id, `{"probe":"a_old"}`); code != 409 || !strings.Contains(b, "0.3.9") {
 		t.Errorf("old agent as probe: %d %s", code, b)
 	}
-	// Only agents switched on as remote probe (default off).
 	if code, b := c.do("POST", "/api/ui/locals/"+id, `{"probe":"a_p"}`); code != 409 || !strings.Contains(b, "not enabled as a remote probe") {
 		t.Errorf("probe while off: %d %s", code, b)
 	}
@@ -65,7 +63,6 @@ func TestRemoteProbe(t *testing.T) {
 		t.Errorf("switch off without checks: %d %s", code, b)
 	}
 
-	// The same address is fine for another probe (another network), not for the same one.
 	if code, _ := c.do("POST", "/api/ui/locals", `{"name":"cam-home","address":"10.9.0.50"}`); code != 200 {
 		t.Error("same address checked by the master refused")
 	}
@@ -73,12 +70,10 @@ func TestRemoteProbe(t *testing.T) {
 		t.Error("same address twice on one probe accepted")
 	}
 
-	// The master does not check it itself; Ping now is refused.
 	if code, _ := c.do("POST", "/api/ui/locals/"+id+"/ping", ""); code != 409 {
 		t.Error("ping now on a remote device")
 	}
 
-	// The list goes out as a job, built when sent.
 	s.st.mu.Lock()
 	a := s.st.st.Agents["a_p"]
 	want := s.probeList("a_p")
@@ -99,11 +94,10 @@ func TestRemoteProbe(t *testing.T) {
 		t.Fatalf("ack not stored: %q", a.ProbeVer)
 	}
 
-	// Results are stored like the master's own; old or repeated ones are skipped.
 	s.st.mu.Lock()
 	s.probeIntake(a, &proto.ProbeReport{Version: want.Version, Results: []proto.ProbeResult{
 		{ID: id, AgoMs: 2000, OK: true, RTTUs: 4200},
-		{ID: id, AgoMs: 2000, OK: true, RTTUs: 4200}, // the same again
+		{ID: id, AgoMs: 2000, OK: true, RTTUs: 4200},
 		{ID: "l_other", OK: true},
 	}}, time.Now())
 	v := s.localDeviceView(d, false)
@@ -112,7 +106,6 @@ func TestRemoteProbe(t *testing.T) {
 		t.Fatalf("result: up %v rtt %d hist %+v view %+v", d.Up, d.RTTUs, d.Hist, v.Local.Probe)
 	}
 
-	// Result deliveries are listed on Remote Probes only with the setting on.
 	results := func(at int64) (rows []probeRequest) {
 		for _, p := range s.probeRequests(at, nil) {
 			if p.Kind == "results" {
@@ -141,7 +134,6 @@ func TestRemoteProbe(t *testing.T) {
 	s.probeIntake(a, &proto.ProbeReport{Version: want.Version, Results: []proto.ProbeResult{{ID: id, AgoMs: 100, OK: true, RTTUs: 4000}}}, time.Now())
 	s.st.mu.Unlock()
 
-	// Probe offline: unknown, not down.
 	a.LastSeen = now - 3600
 	s.st.mu.Lock()
 	v = s.localDeviceView(d, false)
@@ -151,7 +143,6 @@ func TestRemoteProbe(t *testing.T) {
 	}
 	a.LastSeen = now
 
-	// Clear: the agent drops its list; nothing is sent again by itself.
 	if code, b := c.do("POST", "/api/ui/agents/a_p/probe/clear", ""); code != 200 {
 		t.Fatalf("clear: %d %s", code, b)
 	}
@@ -172,7 +163,6 @@ func TestRemoteProbe(t *testing.T) {
 		t.Fatalf("after clear: ver %q, list sent %v, state %s", a.ProbeVer, open, v.Local.Probe.State)
 	}
 
-	// Resend: the list goes out again.
 	if code, _ := c.do("POST", "/api/ui/agents/a_p/probe/resend", ""); code != 200 || a.ProbeHold != nil {
 		t.Fatal("resend")
 	}
@@ -183,7 +173,6 @@ func TestRemoteProbe(t *testing.T) {
 		t.Error("resend queued no list")
 	}
 
-	// A change of the checks also ends a clear.
 	c.do("POST", "/api/ui/agents/a_p/probe/clear", "")
 	if code, b := c.do("POST", "/api/ui/locals/"+id+"/services", `{"preset":"ssh"}`); code != 200 {
 		t.Fatalf("add service: %d %s", code, b)
@@ -192,7 +181,6 @@ func TestRemoteProbe(t *testing.T) {
 		t.Error("a change of the checks did not end the clear")
 	}
 
-	// Overdue results show on Remote Probes.
 	s.st.mu.Lock()
 	for _, j := range s.st.st.Jobs {
 		if !j.done() {
@@ -213,7 +201,6 @@ func TestRemoteProbe(t *testing.T) {
 		t.Errorf("overdue checks: %v", titles)
 	}
 
-	// At most 200 checks per probe.
 	s.st.mu.Lock()
 	err := s.probeAllowed("a_p", maxProbeChecks, map[string]bool{})
 	onMasterErr := s.probeAllowed("a_p", 1, map[string]bool{"10.9.0.2": true})

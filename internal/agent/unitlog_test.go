@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// Only a unit of the device's own failed list is answered for, matched by
-// the name the master shows (without the backslash of \x2d escapes).
 func TestFailedUnit(t *testing.T) {
 	failed := []string{`quotaon@srv-dev\x2ddisk.service`, "kdump.service", "-evil.service", "a;b.service"}
 	for want, got := range map[string]string{

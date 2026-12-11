@@ -23,12 +23,11 @@ func TestTwoFA(t *testing.T) {
 		return c, code, body
 	}
 	admin, _, _ := login("admin", pw)
-	other, _, _ := login("admin", pw) // a second browser
+	other, _, _ := login("admin", pw)
 	admin.do("POST", "/api/ui/users", `{"name":"bob","role":"viewer","password":"secret1"}`)
 	bob, _, _ := login("bob", "secret1")
 	now := func() int64 { return time.Now().Unix() / 30 }
 
-	// Turn on: QR code and key, then one code from the app.
 	code, body := bob.do("POST", "/api/ui/account/2fa/start", `{}`)
 	var st struct {
 		Secret string   `json:"secret"`
@@ -43,7 +42,6 @@ func TestTwoFA(t *testing.T) {
 		t.Fatalf("wrong code accepted when turning on: %d", code)
 	}
 	bobOther, _, _ := login("bob", "secret1")
-	// Remember the step used: the 30-second window may roll over during the test.
 	used := now()
 	if code, body := bob.do("POST", "/api/ui/account/2fa/enable", `{"code":"`+totpCode(st.Secret, used)+`"}`); code != 200 {
 		t.Fatalf("enable: %d %s", code, body)
@@ -58,8 +56,6 @@ func TestTwoFA(t *testing.T) {
 		t.Errorf("session: %s", body)
 	}
 
-	// Sign-in: no session after the password alone; the code is asked only
-	// after a correct password.
 	c2, code, body := login("bob", "secret1")
 	var tk struct {
 		CodeRequired bool   `json:"code_required"`
@@ -78,7 +74,6 @@ func TestTwoFA(t *testing.T) {
 	if code, _ := c2.do("POST", "/api/ui/login/code", `{"ticket":"`+tk.Ticket+`","code":"123456"}`); code != 401 {
 		t.Fatal("wrong code accepted")
 	}
-	// The code used to turn 2FA on cannot be used again; the next one works.
 	if code, _ := c2.do("POST", "/api/ui/login/code", `{"ticket":"`+tk.Ticket+`","code":"`+totpCode(st.Secret, used)+`"}`); code != 401 {
 		t.Fatal("used code accepted again")
 	}
@@ -92,11 +87,10 @@ func TestTwoFA(t *testing.T) {
 		t.Error("ticket reusable after sign-in")
 	}
 
-	// Per account: 10 wrong codes block the code step (from any address).
 	for i := 0; i < 12; i++ {
 		s.sess.sweep()
 		s.sess.mu.Lock()
-		s.sess.fail = map[string][]int64{} // other addresses: only the account limit counts
+		s.sess.fail = map[string][]int64{}
 		s.sess.mu.Unlock()
 		c, _, body := login("bob", "secret1")
 		json.Unmarshal([]byte(body), &tk)
@@ -116,7 +110,6 @@ func TestTwoFA(t *testing.T) {
 	}
 	s.tfa.clearFails(func() string { s.st.mu.Lock(); defer s.st.mu.Unlock(); return s.st.userByName("bob").ID }())
 
-	// Turning off yourself needs a code; administrators turn it off for others.
 	if code, _ := bob.do("POST", "/api/ui/account/2fa/disable", `{"code":"111111"}`); code != 401 {
 		t.Error("turned off without a valid code")
 	}
@@ -136,7 +129,6 @@ func TestTwoFA(t *testing.T) {
 	if code, _ := admin.do("POST", "/api/ui/users/"+adminID, `{"two_fa":false}`); code != 409 {
 		t.Error("admin used the admin route for own 2FA")
 	}
-	// Own turn-off with a code.
 	_, body = admin.do("POST", "/api/ui/account/2fa/start", `{}`)
 	json.Unmarshal([]byte(body), &st)
 	admin.do("POST", "/api/ui/account/2fa/enable", `{"code":"`+totpCode(st.Secret, now())+`"}`)
@@ -147,7 +139,6 @@ func TestTwoFA(t *testing.T) {
 		t.Fatalf("own turn-off: %d %s", code, body)
 	}
 
-	// coremon-reset turns 2FA off for the account it resets.
 	_, body = admin.do("POST", "/api/ui/account/2fa/start", `{}`)
 	json.Unmarshal([]byte(body), &st)
 	admin.do("POST", "/api/ui/account/2fa/enable", `{"code":"`+totpCode(st.Secret, now()+1)+`"}`)

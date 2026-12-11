@@ -46,7 +46,6 @@ func caPaths(dir string) (crt, key string) {
 	return filepath.Join(dir, caCertFile), filepath.Join(dir, caKeyFile)
 }
 
-// loadCA: the CA of the data directory; nil when it is missing or damaged.
 func loadCA(dir string) *certAuthority {
 	crt, key := caPaths(dir)
 	pair, err := tls.LoadX509KeyPair(crt, key)
@@ -61,7 +60,6 @@ func loadCA(dir string) *certAuthority {
 	return &certAuthority{cert: c, key: k}
 }
 
-// ensureCA: the CA, created when there is none.
 func ensureCA(dir string) (*certAuthority, error) {
 	if ca := loadCA(dir); ca != nil {
 		return ca, nil
@@ -69,7 +67,6 @@ func ensureCA(dir string) (*certAuthority, error) {
 	return createCA(dir)
 }
 
-// createCA: a new CA, replacing the old one.
 func createCA(dir string) (*certAuthority, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -114,8 +111,6 @@ func createCA(dir string) (*certAuthority, error) {
 	return &certAuthority{cert: c, key: key}, nil
 }
 
-// certSANs: the names of the website certificate: the automatic ones (see
-// autoCertNames) plus extra.
 func certSANs(extra []string) (dns []string, ips []net.IP) {
 	seen := map[string]bool{}
 	for _, n := range append(autoCertNames(), extra...) {
@@ -132,8 +127,6 @@ func certSANs(extra []string) (dns []string, ips []net.IP) {
 	return
 }
 
-// autoCertNames: localhost and the host name. IP addresses are never added
-// automatically; they go in Extra names when wanted.
 func autoCertNames() []string {
 	out := []string{"localhost"}
 	if host, _ := os.Hostname(); host != "" {
@@ -142,8 +135,6 @@ func autoCertNames() []string {
 	return out
 }
 
-// cleanCertNames: the extra names as typed (one per line, or separated by
-// commas or spaces): lower case, without duplicates and automatic names.
 func cleanCertNames(in []string, auto []string) ([]string, error) {
 	skip := map[string]bool{}
 	for _, a := range auto {
@@ -171,8 +162,6 @@ func cleanCertNames(in []string, auto []string) ([]string, error) {
 	return out, nil
 }
 
-// caFingerprint: SHA-256 of the certificate as browsers and systems show it
-// (AB:CD:…).
 func caFingerprint(c *x509.Certificate) string {
 	sum := sha256.Sum256(c.Raw)
 	parts := make([]string, len(sum))
@@ -182,7 +171,6 @@ func caFingerprint(c *x509.Certificate) string {
 	return strings.Join(parts, ":")
 }
 
-// certView: the names and the CA for Settings → Identity.
 func (s *Server) certView() map[string]any {
 	s.st.mu.Lock()
 	extra := append([]string{}, s.st.st.Settings.CertNames...)
@@ -196,9 +184,6 @@ func (s *Server) certView() map[string]any {
 	return v
 }
 
-// autoNames: the automatic names of the website certificate, as listed on
-// Settings → Identity: those of this system, --san and the name in the
-// master address.
 func (s *Server) autoNames() []string {
 	dns, ips := certSANs(s.cfg.SANs)
 	out := append([]string{}, dns...)
@@ -218,7 +203,6 @@ func (s *Server) masterHost() string {
 	return urlName(mu)
 }
 
-// urlName: the DNS name in an address; "" for an IP address.
 func urlName(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || net.ParseIP(u.Hostname()) != nil {
@@ -227,8 +211,6 @@ func urlName(raw string) string {
 	return strings.ToLower(u.Hostname())
 }
 
-// handleCertNames: POST /api/ui/identity/names {names}: stores the extra
-// names and issues the website certificate again right away.
 func (s *Server) handleCertNames(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Names []string `json:"names"`
@@ -261,8 +243,6 @@ func listOrNone(l []string) string {
 	return strings.Join(l, ", ")
 }
 
-// newCA: a new CA, and a website certificate signed by it. Everyone has to
-// import the new CA.
 func (s *Server) newCA(actor, ip string) error {
 	s.certMu.Lock()
 	ca, err := createCA(s.cfg.DataDir)
@@ -274,7 +254,6 @@ func (s *Server) newCA(actor, ip string) error {
 	return s.rotateCert(actor, ip)
 }
 
-// handleCADownload: GET /api/ui/identity/ca.crt, for importing it.
 func (s *Server) handleCADownload(w http.ResponseWriter, r *http.Request) {
 	crt, _ := caPaths(s.cfg.DataDir)
 	b, err := os.ReadFile(crt)

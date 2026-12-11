@@ -35,7 +35,6 @@ func (s *Server) ouiSource() string {
 	return ouiURL
 }
 
-// loadOUI reads oui.txt: one "AABBCC<tab>maker" per line.
 func (s *Server) loadOUI() {
 	b, err := os.ReadFile(s.ouiPath())
 	if err != nil {
@@ -52,7 +51,6 @@ func (s *Server) loadOUI() {
 	s.net.mu.Unlock()
 }
 
-// parseOUI reads the IEEE CSV (Registry, Assignment, Organization Name, …).
 func parseOUI(b []byte) (map[string]string, error) {
 	r := csv.NewReader(bytes.NewReader(b))
 	r.FieldsPerRecord = -1
@@ -79,8 +77,6 @@ func parseOUI(b []byte) (map[string]string, error) {
 	return m, nil
 }
 
-// ouiVendor: the maker of a MAC address, "private address" for a randomised
-// one, "" when unknown.
 func (s *Server) ouiVendor(mac string) string {
 	hw, err := net.ParseMAC(mac)
 	if err != nil || len(hw) < 3 {
@@ -120,7 +116,6 @@ func (s *Server) ouiLoop(stop <-chan struct{}) {
 	}
 }
 
-// handleOUIRefresh downloads the vendor list now (Settings → General → Lookups).
 func (s *Server) handleOUIRefresh(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Lock()
 	off := s.st.st.Settings.OUIOff

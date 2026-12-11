@@ -15,8 +15,6 @@ import (
 	"time"
 )
 
-// macRound records the MAC addresses that answered and forgets old ones.
-// Caller holds s.net.mu.
 func (s *Server) macRound(cfg NetScanSettings, answered map[string]bool, match netMatch, now int64) {
 	if s.net.f.MACs == nil {
 		s.net.f.MACs = map[string]*netMAC{}
@@ -69,8 +67,6 @@ type netMACView struct {
 	KnownAt  int64   `json:"known_at,omitempty"`
 }
 
-// macViews: the MAC list for the website. hosts: the address views of
-// handleNetwork (for the current name).
 func (s *Server) macViews(hosts []netHostView, m netMatch, own map[string]bool) []netMACView {
 	byIP, up := map[string]netHostView{}, map[string]bool{}
 	for _, h := range hosts {
@@ -126,13 +122,11 @@ func (s *Server) macViews(hosts []netHostView, m netMatch, own map[string]bool) 
 	return out
 }
 
-// handleNetMACs marks MAC addresses as known (with an optional name) or as
-// unknown again. Coremon devices' addresses are always known.
 func (s *Server) handleNetMACs(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		MACs  []string `json:"macs"`
 		Known bool     `json:"known"`
-		Name  *string  `json:"name"` // only with known; nil keeps the name
+		Name  *string  `json:"name"`
 	}
 	if !readJSON(w, r, &req, 64<<10) {
 		return

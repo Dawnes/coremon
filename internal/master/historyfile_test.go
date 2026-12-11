@@ -11,8 +11,6 @@ import (
 	"time"
 )
 
-// Final days go to the day files and out of memory; the window the website
-// asks for comes back from both, in buckets of at most one per pixel.
 func TestCheckHistory(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -21,7 +19,6 @@ func TestCheckHistory(t *testing.T) {
 	start := (today - 4) * daySec
 	sv := &Service{ID: "s_0123456789abcdef", Name: "IPP", Port: 631, Interval: 300, Retries: 3, Timeout: 5}
 	d := &LocalDevice{ID: "l_0123456789abcdef", Name: "printer", Checks: Checks{Address: "10.0.0.7", Services: []*Service{sv}}}
-	// One quarter hour and one five-minute slot per hour, from 4 days ago until now.
 	hours := 0
 	for t0 := start; t0 <= now.Unix(); t0 += 3600 {
 		d.Hist = append(d.Hist, histSlot{T: t0, OK: 3, N: 4})
@@ -46,12 +43,11 @@ func TestCheckHistory(t *testing.T) {
 	if !s.checksDirty {
 		t.Error("archiving must save checks.dat")
 	}
-	s.archiveHistory(now) // nothing left to do
+	s.archiveHistory(now)
 	if len(d.Hist) != hours-72 {
 		t.Fatal("second run changed memory")
 	}
 
-	// Everything comes back, from the files and from memory.
 	ping, svcs, err := s.deviceHistory(d.ID, start, now.Unix()+1)
 	if err != nil || len(ping.Hist) != hours || len(ping.RTT) != hours || len(svcs[sv.ID].Hist) != hours || len(svcs[sv.ID].Vals) != hours {
 		t.Fatalf("history: %v, ping %d/%d, service %d/%d of %d", err, len(ping.Hist), len(ping.RTT), len(svcs[sv.ID].Hist), len(svcs[sv.ID].Vals), hours)
@@ -62,7 +58,6 @@ func TestCheckHistory(t *testing.T) {
 		}
 	}
 
-	// Over the website: 7 days is the default setting.
 	srv := httptest.NewTLSServer(s.routes())
 	defer srv.Close()
 	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
@@ -105,7 +100,6 @@ func TestCheckHistory(t *testing.T) {
 	if rn != hours*2 || len(res.Services[sv.ID].Vals) == 0 || res.Services[sv.ID].Vals[0].Avg != 50 {
 		t.Fatalf("rtt %d of %d, vals %+v", rn, hours*2, res.Services[sv.ID].Vals)
 	}
-	// Zoomed in to two hours: every slot.
 	get(start+3600, start+3*3600, 800)
 	if res.Graph.BW != rttSlotSec || res.Bar.BW != histSlotSec || len(res.Ping.RTT) != 2 {
 		t.Fatalf("zoomed in: graph %+v bar %+v rtt %+v", res.Graph, res.Bar, res.Ping.RTT)
@@ -114,7 +108,6 @@ func TestCheckHistory(t *testing.T) {
 		t.Errorf("unknown device: %d", code)
 	}
 
-	// A restart: the files stay, memory only has the last days.
 	keyPath := filepath.Join(filepath.Dir(s.cfg.DataDir), "signing.pub")
 	s.st.mu.Lock()
 	s.st.markDirty()
@@ -129,7 +122,6 @@ func TestCheckHistory(t *testing.T) {
 		t.Fatalf("after a restart: %d of %d", len(ping.Hist), hours)
 	}
 
-	// Clean-up: days before the setting go, whole.
 	old := today - 20
 	os.MkdirAll(s.dayDir(old), 0o700)
 	os.WriteFile(filepath.Join(s.dayDir(old), dayDoneName), []byte("x"), 0o600)

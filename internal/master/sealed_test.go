@@ -19,13 +19,11 @@ import (
 	"coremon/internal/seal"
 )
 
-// liveMaster runs the master's routes over HTTPS with its own certificate.
 func liveMaster(t *testing.T) (*Server, string) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	s.st.st.Settings.HeartbeatSec = minHeartbeat
 	srv := httptest.NewUnstartedServer(s.routes())
-	// The master's own HTTPS certificate (agents of the old method pin it).
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{*s.keys.cert}}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
@@ -64,7 +62,6 @@ func waitFor(t *testing.T, what string, d time.Duration, ok func() bool) {
 func TestSealedAgentLifecycle(t *testing.T) {
 	s, url := liveMaster(t)
 
-	// 1. A new agent enrolls with the sealed method (no shared secret).
 	s.st.mu.Lock()
 	s.st.st.Tokens[sha256hex("abc123")] = &EnrollToken{Hash: sha256hex("abc123"), Prefix: "abc123", Expires: time.Now().Add(time.Hour).Unix()}
 	s.st.mu.Unlock()
@@ -83,7 +80,6 @@ func TestSealedAgentLifecycle(t *testing.T) {
 		return false
 	})
 
-	// 2. Ping: answered at once, also while pending and in report only.
 	ping := func() pingResult {
 		t.Helper()
 		r := httptest.NewRequest("POST", "/api/ui/agents/"+newID+"/ping", nil)
@@ -124,7 +120,6 @@ func TestSealedAgentLifecycle(t *testing.T) {
 		t.Fatalf("ping job: %+v", j)
 	}
 
-	// 3. Key rotation with the agent running.
 	if err := s.generateKey(); err != nil {
 		t.Fatal(err)
 	}

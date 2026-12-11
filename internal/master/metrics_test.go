@@ -12,8 +12,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// Disk, memory and load: measured by the device's own agent, down after
-// the set readings in a row past the limit; never checked from outside.
 func TestAgentMetrics(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
@@ -38,7 +36,7 @@ func TestAgentMetrics(t *testing.T) {
 		want int
 	}{
 		{`{"preset":"disk"}`, 200},
-		{`{"preset":"disk","name":"Root again"}`, 409}, // / is watched already
+		{`{"preset":"disk","name":"Root again"}`, 409},
 		{`{"preset":"disk","name":"Data","mount":"/var","limit_kind":"free"}`, 200},
 		{`{"preset":"memory"}`, 200},
 		{`{"preset":"memory","name":"Mem 2"}`, 409},
@@ -58,7 +56,6 @@ func TestAgentMetrics(t *testing.T) {
 	if root.Mount != "/" || root.Limit != 90 || root.Readings != 3 || data.LimitKind != "free" || data.Limit != 10 || mem.Readings != 5 || load.Limit != 1.5 {
 		t.Errorf("defaults: %+v %+v %+v %+v", root, data, mem, load)
 	}
-	// Not checked from outside: no schedule, no probe list, no Check now.
 	s.st.mu.Lock()
 	s.loc.mu.Lock()
 	due := s.dueServices(s.checkDevs(), now.Add(time.Hour))
@@ -71,7 +68,6 @@ func TestAgentMetrics(t *testing.T) {
 		t.Error("check now on a measured service")
 	}
 
-	// Readings: / at 95% three times (down after 3), memory 50%, load 0.5 per core.
 	const g = 1 << 30
 	sample := func(ago int64, rootPct float64) proto.MetricSample {
 		free := uint64(100 * g * (100 - rootPct) / 100)
@@ -84,7 +80,7 @@ func TestAgentMetrics(t *testing.T) {
 	if !root.Up && root.Checked || root.Fails != 2 || root.Value != 95 {
 		t.Errorf("after 2 readings: %+v", root)
 	}
-	s.metricIntake(a, &proto.Metrics{Samples: []proto.MetricSample{sample(60000, 95), sample(60000, 95)}}, now) // the same reading twice: once
+	s.metricIntake(a, &proto.Metrics{Samples: []proto.MetricSample{sample(60000, 95), sample(60000, 95)}}, now)
 	if !root.Checked || root.Up || root.Fails != 3 || !strings.Contains(root.LastError, "95% used") {
 		t.Errorf("after 3 readings: %+v", root)
 	}
@@ -99,7 +95,6 @@ func TestAgentMetrics(t *testing.T) {
 	if len(v.Disks) != 2 || v.Checks == nil || v.Checks.SvcDown != 2 || len(v.Checks.Services[0].Vals) == 0 || v.Checks.Services[0].Unit != "% used" {
 		t.Errorf("view: %+v", v.Checks)
 	}
-	// Agent offline: unknown, not down.
 	s.st.mu.Lock()
 	a.LastSeen = now.Unix() - 3600
 	v = s.view(a, true)
@@ -107,18 +102,15 @@ func TestAgentMetrics(t *testing.T) {
 	if v.Checks.SvcDown != 0 || !v.Checks.Services[0].Stale {
 		t.Errorf("offline: down %d", v.Checks.SvcDown)
 	}
-	// A check from outside gets the agent's address then.
 	if code, b := c.do("POST", "/api/ui/locals/a_web/services", `{"preset":"ssh"}`); code != 200 || a.Checks.Address != "10.77.0.5" {
 		t.Errorf("ssh after metrics: %d %s %q", code, b, a.Checks.Address)
 	}
-	// Changing the mount starts over; the limit does not.
 	if code, _ := c.do("POST", "/api/ui/locals/a_web/services/"+root.ID, `{"limit":97}`); code != 200 || len(root.Vals) == 0 {
 		t.Error("limit change cleared the history")
 	}
 	if code, _ := c.do("POST", "/api/ui/locals/a_web/services/"+root.ID, `{"mount":"/boot"}`); code != 200 || len(root.Vals) != 0 || root.Checked {
 		t.Error("mount change kept the history")
 	}
-	// Saved and restored with the readings.
 	s.st.mu.Lock()
 	js, _ := s.checksJSON()
 	s.st.mu.Unlock()
@@ -127,8 +119,6 @@ func TestAgentMetrics(t *testing.T) {
 	if r := cd.Devices["a_web"].Services[data.ID]; len(r.Vals) == 0 || r.Value != 5 {
 		t.Errorf("checks.dat: %+v", r)
 	}
-	// An agent device may end up without any check: the outside one first,
-	// then the measured ones, even when only measured ones are left.
 	var ids []string
 	for _, sv := range a.Checks.Services {
 		if !sv.isMetric() {

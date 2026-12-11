@@ -13,7 +13,6 @@ import (
 	"coremon/internal/proto"
 )
 
-// storeVersions makes the master believe it stores these agent versions.
 func storeVersions(s *Server, versions ...string) {
 	s.repo.mu.Lock()
 	defer s.repo.mu.Unlock()
@@ -37,8 +36,6 @@ func TestMinimumAgentVersion(t *testing.T) {
 	}
 	cur, old, ancient := mk("a_cur", "0.3.3"), mk("a_old", "0.3.0"), mk("a_ancient", "0.2.5")
 
-	// Default: the oldest stored version. 0.3.0 is not stored, so it is
-	// upgrade only already.
 	s.st.mu.Lock()
 	if m := s.minAgent(); m != "0.3.1" {
 		t.Fatalf("default minimum %q", m)
@@ -46,14 +43,12 @@ func TestMinimumAgentVersion(t *testing.T) {
 	if s.belowMin(cur) || !s.belowMin(old) || !s.belowMin(ancient) {
 		t.Fatal("classification")
 	}
-	// The view of an upgrade-only system holds no data.
 	v := s.view(old, true)
 	if !v.BelowMin || v.MinAgent != "0.3.1" || v.Updates != nil || v.Facts.Hostname != "" || len(v.Features) != 0 || v.State != nil {
 		t.Fatalf("view of an upgrade-only system: %+v", v)
 	}
 	s.st.mu.Unlock()
 
-	// A heartbeat below the minimum stores nothing but the platform.
 	s.st.st.Settings.HeartbeatSec = 10
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	s.pollCore(ctx, "a_old", proto.PollRequest{Protocol: 5, CoreVersion: "0.3.0",
@@ -63,7 +58,6 @@ func TestMinimumAgentVersion(t *testing.T) {
 	if old.Facts.Hostname != "h-a_old" || old.Facts.Arch != "arm64" || old.Features[0].Name != "updates" {
 		t.Fatalf("heartbeat below the minimum stored data: %+v %+v", old.Facts, old.Features)
 	}
-	// Only agent updates, uninstall and key slots are handed out.
 	check := s.enqueue(old, &Job{Type: proto.CmdAction, Feature: "updates", Action: "check"})
 	upd := s.enqueue(old, &Job{Type: proto.CmdCoreUpdate, Artifact: &proto.Artifact{Version: "0.3.3"}})
 	cmds := s.takeCommands("a_old")
@@ -71,7 +65,6 @@ func TestMinimumAgentVersion(t *testing.T) {
 	if len(cmds) != 1 || cmds[0].ID != upd.ID || check.Status != JobQueued {
 		t.Fatalf("commands below the minimum: %+v", cmds)
 	}
-	// A result of something else is discarded.
 	s.st.mu.Lock()
 	check.Status = JobRunning
 	s.st.mu.Unlock()
@@ -81,7 +74,6 @@ func TestMinimumAgentVersion(t *testing.T) {
 		t.Fatalf("result below the minimum: %s %q %s", check.Status, check.Error, old.State["updates"])
 	}
 
-	// Through the website.
 	srv := httptest.NewTLSServer(s.routes())
 	defer srv.Close()
 	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
@@ -115,7 +107,6 @@ func TestMinimumAgentVersion(t *testing.T) {
 		t.Error("downgrade below the minimum accepted")
 	}
 
-	// A new release pushes 0.3.1 out: a minimum below the oldest is raised.
 	s.st.mu.Lock()
 	s.st.st.Settings.MinAgentVersion = "0.3.1"
 	s.st.mu.Unlock()
