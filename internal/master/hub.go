@@ -523,6 +523,9 @@ func (s *Server) requestCore(a *Agent, version, actor string) *Job {
 	if (a.Status != StatusActive && a.Status != StatusReportOnly) || a.Removing || !s.online(a, time.Now().Unix()) || s.openJob(a.ID, proto.CmdCoreUpdate, "") {
 		return nil
 	}
+	if a.CoreVersion != "" && !versionLess(a.CoreVersion, version) {
+		return nil // only ever upward
+	}
 	goos, arch := a.Facts.OS, a.Facts.Arch
 	if goos == "" {
 		goos = "linux"

@@ -479,19 +479,20 @@ func (s *Server) handleCoreUpdate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"agent": s.view(a, false)})
 		return
 	}
+	// Agents only go up (the agent refuses anything else itself too).
+	if a.CoreVersion != "" && !versionLess(a.CoreVersion, req.Version) {
+		http.Error(w, fmt.Sprintf("agent %s is older than %s, which %s runs: agents only update to a higher version", req.Version, a.CoreVersion, a.Name), http.StatusConflict)
+		return
+	}
 	a.DesiredCore = req.Version
 	s.st.markAgents()
 	from := a.CoreVersion
-	verb := "upgrade"
-	if versionLess(req.Version, from) {
-		verb = "downgrade"
-	}
 	res := map[string]any{"agent": s.view(a, false)}
 	j := s.requestCore(a, req.Version, actor(r))
 	if j != nil {
 		res["job"] = j.ID
 	}
-	s.audit.writeJob(actor(r), clientIP(r), "agent."+verb, a, from+" → "+req.Version, j)
+	s.audit.writeJob(actor(r), clientIP(r), "agent.upgrade", a, from+" → "+req.Version, j)
 	writeJSON(w, res)
 }
 

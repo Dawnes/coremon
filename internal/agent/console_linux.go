@@ -38,27 +38,31 @@ var consoleOffLimits = []string{
 // agent behaves.
 var consoleHiddenDirs = []string{"/etc/coremon", "/var/lib/coremon"}
 
-// Read-only for a console line (only in its own view of the files): the
-// agent program, and where services and scheduled jobs are defined, so
-// that nothing can be planted that runs later outside the console. A "*"
-// is a file name pattern. Missing ones are skipped.
-var consoleReadOnly = []string{
-	"/usr/local/bin/coremon-agent",
-	"/etc/systemd", "/run/systemd", "/lib/systemd", "/usr/lib/systemd", "/usr/local/lib/systemd",
-	"/etc/init.d", "/etc/conf.d", "/etc/runlevels", "/etc/local.d",
-	"/etc/cron*", "/etc/anacrontab", "/etc/periodic", "/var/spool/cron", "/var/spool/at", "/var/spool/anacron",
-}
+// A console line looks, it never changes the device: in its own view every
+// file system is read-only (so nothing can be planted that runs later
+// outside the console), /run with the sockets of systemd, D-Bus and other
+// root services is covered (consoleRunKeep stays readable), and it gets an
+// empty /tmp, /var/tmp and /dev/shm of its own, gone when the line ends. It
+// runs in its own process namespace: ps shows every process, kill reaches
+// none outside the line.
+var consoleScratch = []string{"/tmp", "/var/tmp", "/dev/shm"}
+
+// What stays readable in /run: the journal, who is logged in, and the DNS
+// settings (the target of /etc/resolv.conf is added when it is in /run).
+var consoleRunKeep = []string{"/run/log", "/run/utmp"}
 
 // The capabilities a console line runs without, so that it cannot undo
 // the hiding (mount), look past it (another process's view of the files,
-// raw disks, kernel memory) or load kernel code.
+// raw disks, kernel memory), load kernel code, or cut the device off.
 var consoleDropCaps = []uintptr{
 	2,  // CAP_DAC_READ_SEARCH (open_by_handle_at)
+	12, // CAP_NET_ADMIN (routes, firewall, interfaces)
 	16, // CAP_SYS_MODULE
 	17, // CAP_SYS_RAWIO
 	19, // CAP_SYS_PTRACE (/proc/<pid>/root, nsenter)
 	21, // CAP_SYS_ADMIN (mount, umount, setns)
 	22, // CAP_SYS_BOOT
+	25, // CAP_SYS_TIME (the clock)
 	27, // CAP_MKNOD
 }
 
@@ -76,9 +80,10 @@ func consoleSandbox() bool {
 }
 
 // ConsoleExec ("coremon-agent console-exec DIR COMMAND…") is the last step
-// before a console line runs, as root: it hides the off-limits files in a
-// mount namespace of its own, gives up the capabilities that could get
-// around that, goes to DIR and runs COMMAND, passing on at most
+// before a console line runs, as root: in a mount namespace of its own it
+// hides the off-limits files and makes everything else read-only, gives up
+// the capabilities that could get around that, goes to DIR and runs COMMAND
+// in a process namespace of its own, passing on at most
 // consoleExecMax bytes of its output. It never returns (it exits with the
 // command's exit code); when the hiding fails, nothing runs.
 func ConsoleExec(args []string) {
@@ -108,6 +113,11 @@ func ConsoleExec(args []string) {
 	}
 	cmd := exec.Command(bin)
 	cmd.Args = args[1:]
+	// COMMAND is process 1 of a new process namespace: what it starts ends
+	// with it, and no signal reaches the agent or anything else outside
+	// (pidfds too are refused across namespaces). /proc stays the
+	// device's, so ps shows every process.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWPID}
 	w := &consoleLimited{w: os.Stdout, n: consoleExecMax}
 	cmd.Stdout, cmd.Stderr = w, w
 	cmd.WaitDelay = time.Second // something left running in the background
@@ -184,7 +194,154 @@ func consoleHide() error {
 			return fmt.Errorf("hiding %s: %w", d, err)
 		}
 	}
-	return consoleMakeReadOnly()
+	if err := consoleCoverRun(); err != nil {
+		return fmt.Errorf("covering /run: %w", err)
+	}
+	if err := consoleAllReadOnly(); err != nil {
+		return err
+	}
+	for _, d := range consoleScratch {
+		if st, err := os.Stat(d); err != nil || !st.IsDir() {
+			continue
+		}
+		if err := syscall.Mount("tmpfs", d, "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV, "mode=1777,size=64m"); err != nil {
+			return fmt.Errorf("empty %s: %w", d, err)
+		}
+	}
+	return nil
+}
+
+// consoleCoverRun puts an empty /run over the real one and brings back only
+// consoleRunKeep and the DNS settings, read through file handles opened
+// before the cover.
+func consoleCoverRun() error {
+	keep := append([]string{}, consoleRunKeep...)
+	if real, err := filepath.EvalSymlinks("/etc/resolv.conf"); err == nil && strings.HasPrefix(real, "/run/") {
+		keep = append(keep, filepath.Dir(real))
+	}
+	type held struct {
+		path string
+		fd   int
+		dir  bool
+	}
+	var hold []held
+	defer func() {
+		for _, h := range hold {
+			syscall.Close(h.fd)
+		}
+	}()
+	for _, p := range keep {
+		st, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		fd, err := syscall.Open(p, 0x200000|syscall.O_CLOEXEC, 0) // O_PATH
+		if err != nil {
+			return err
+		}
+		hold = append(hold, held{p, fd, st.IsDir()})
+	}
+	if err := syscall.Mount("tmpfs", "/run", "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "mode=0755,size=1m"); err != nil {
+		return err
+	}
+	for _, h := range hold {
+		if err := os.MkdirAll(filepath.Dir(h.path), 0o755); err != nil {
+			return err
+		}
+		if h.dir {
+			err := os.Mkdir(h.path, 0o755)
+			if err != nil && !os.IsExist(err) {
+				return err
+			}
+		} else if f, err := os.Create(h.path); err == nil {
+			f.Close()
+		} else {
+			return err
+		}
+		if err := syscall.Mount("/proc/self/fd/"+strconv.Itoa(h.fd), h.path, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// consoleAllReadOnly makes every mount read-only in this mount namespace
+// only: MS_BIND with MS_REMOUNT changes the namespace's own copy of a
+// mount, never the file system itself. A mount that cannot be made
+// read-only is hidden instead; the root must work or nothing runs.
+func consoleAllReadOnly() error {
+	b, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 6 {
+			continue
+		}
+		mp, opts := consoleUnescape(f[4]), f[5]
+		if consoleRemountRO(mp, opts) == nil {
+			continue
+		}
+		if mp == "/" {
+			return errors.New("the file system cannot be made read-only for the console")
+		}
+		st, err := os.Stat(mp)
+		if err != nil {
+			continue // not reachable from here (under a cover)
+		}
+		if err := consoleCover(mp, st.IsDir()); err != nil {
+			return fmt.Errorf("protecting %s: %w", mp, err)
+		}
+	}
+	return nil
+}
+
+// consoleRemountRO makes one mount read-only and keeps its other per-mount
+// options (opts, from mountinfo): in a container they are locked and a
+// remount that changes them is refused.
+func consoleRemountRO(mp, opts string) error {
+	flags := uintptr(syscall.MS_BIND | syscall.MS_REMOUNT | syscall.MS_RDONLY)
+	atime := false
+	for _, o := range strings.Split(opts, ",") {
+		switch o {
+		case "nosuid":
+			flags |= syscall.MS_NOSUID
+		case "nodev":
+			flags |= syscall.MS_NODEV
+		case "noexec":
+			flags |= syscall.MS_NOEXEC
+		case "noatime":
+			flags, atime = flags|syscall.MS_NOATIME, true
+		case "relatime":
+			flags, atime = flags|syscall.MS_RELATIME, true
+		case "nodiratime":
+			flags |= syscall.MS_NODIRATIME
+		}
+	}
+	if !atime {
+		flags |= syscall.MS_STRICTATIME
+	}
+	return syscall.Mount("", mp, "", flags, "")
+}
+
+// consoleUnescape undoes mountinfo's octal escapes (\040 for a space).
+func consoleUnescape(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(n))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 // consoleCover hides a directory behind an empty read-only one, or a file
@@ -194,64 +351,6 @@ func consoleCover(p string, dir bool) error {
 		return syscall.Mount("tmpfs", p, "tmpfs", syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "size=4k,mode=0500")
 	}
 	return syscall.Mount("/dev/null", p, "", syscall.MS_BIND, "")
-}
-
-// consoleMakeReadOnly makes the consoleReadOnly paths (and the running
-// agent program) read-only in this mount namespace. Where that is refused
-// (some containers) the path is hidden instead: never left writable.
-func consoleMakeReadOnly() error {
-	paths := []string{}
-	if exe, err := os.Executable(); err == nil {
-		paths = append(paths, exe)
-	}
-	for _, p := range consoleReadOnly {
-		if strings.Contains(p, "*") {
-			m, _ := filepath.Glob(p)
-			paths = append(paths, m...)
-		} else {
-			paths = append(paths, p)
-		}
-	}
-	done := map[string]bool{}
-	for _, p := range paths {
-		real, err := filepath.EvalSymlinks(p)
-		if err != nil || done[real] {
-			continue // missing, or the same place as one already done (/lib → /usr/lib)
-		}
-		done[real] = true
-		st, err := os.Stat(real)
-		if err != nil {
-			continue
-		}
-		if consoleBindReadOnly(real) == nil {
-			continue
-		}
-		if err := consoleCover(real, st.IsDir()); err != nil {
-			return fmt.Errorf("protecting %s: %w", real, err)
-		}
-	}
-	return nil
-}
-
-// consoleBindReadOnly mounts p over itself and makes that mount read-only.
-// The remount keeps the flags the place already has: in a container they
-// are locked and a remount without them is refused.
-func consoleBindReadOnly(p string) error {
-	if err := syscall.Mount(p, p, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
-		return err
-	}
-	var sf syscall.Statfs_t
-	if err := syscall.Statfs(p, &sf); err != nil {
-		return err
-	}
-	flags := uintptr(syscall.MS_BIND | syscall.MS_REMOUNT | syscall.MS_RDONLY)
-	for st, ms := range map[int64]uintptr{2: syscall.MS_NOSUID, 4: syscall.MS_NODEV, 8: syscall.MS_NOEXEC,
-		1024: syscall.MS_NOATIME, 2048: syscall.MS_NODIRATIME, 4096: syscall.MS_RELATIME} {
-		if int64(sf.Flags)&st != 0 {
-			flags |= ms
-		}
-	}
-	return syscall.Mount("", p, "", flags, "")
 }
 
 // consoleLimitCaps takes consoleDropCaps out of every capability set the

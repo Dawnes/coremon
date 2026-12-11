@@ -462,7 +462,11 @@ func (a *Agent) execute(ctx context.Context, c proto.Command) {
 		data, _ = json.Marshal(proto.ProbeAck{})
 		logf("check list cleared; waiting for a new one")
 	case proto.CmdCoreUpdate:
-		err = selfUpdate(ctx, a.cl, a.id.SigningKey, c.Artifact, logf)
+		// Only ever upward: the version is part of what the release key
+		// signs, so a lower or equal one is refused whatever the master asks.
+		if err = upgradeOnly(a.opt.Version, c.Artifact); err == nil {
+			err = selfUpdate(ctx, a.cl, a.id.SigningKey, c.Artifact, logf)
+		}
 		if err == nil {
 			logf("agent replaced; restarting")
 			after = func() { a.requestExit(exitRestart) }

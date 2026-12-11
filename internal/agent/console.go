@@ -8,8 +8,9 @@ package agent
 //     (no shell, plain words only).
 // In both modes the account and sudo files (consoleOffLimits) and
 // Coremon's own files are hidden from the line, lines naming the first are
-// refused, and service, cron and agent program files are read-only, all
-// in the line's own view of the files only. Every line stops after
+// refused, the whole file system is read-only and no signal reaches a
+// process outside the line, all in the line's own view only (see
+// ConsoleExec). Every line stops after
 // proto.ConsoleLimitSec seconds, gets no input and no terminal, and sends at
 // most proto.ConsoleMaxOutput bytes of output. cd and pwd are answered here:
 // the master keeps the current directory of the session.

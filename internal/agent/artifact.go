@@ -11,8 +11,21 @@ import (
 	"runtime"
 
 	"coremon/internal/proto"
+	"coremon/internal/release"
 	"coremon/internal/sign"
 )
+
+// upgradeOnly refuses an agent version that is not higher than the running
+// one (current): the master can never make an agent go back.
+func upgradeOnly(current string, a *proto.Artifact) error {
+	if a == nil {
+		return errors.New("missing artifact")
+	}
+	if !release.VersionLess(current, a.Version) {
+		return fmt.Errorf("refused: agent %s is not newer than this agent (%s); agents only update to a higher version", a.Version, current)
+	}
+	return nil
+}
 
 func fetchVerified(ctx context.Context, cl *client, pub string, a *proto.Artifact, dst string) error {
 	if a == nil {

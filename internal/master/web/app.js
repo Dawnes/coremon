@@ -1083,12 +1083,10 @@ async function runAction(ids, feature, action, params, { open = true } = {}) {
 
 async function setAgentVersion(a, version) {
   if (version === a.core_version) return toast(`${a.name} already runs ${version}`);
-  const down = a.core_version && versionLess(version, a.core_version);
   let res;
   try { res = await POST(`agents/${a.id}/core`, { version }); }
   catch (e) { throw new Error(`${a.name}: agent update to ${version} not requested: ${e.message || e}`); }
   toast(`${a.name}: agent ${a.core_version} → ${version} requested${res.job ? '' : ' (applies when the device is online)'}`, 'ok');
-  if (res.job && down) toast('Downgrade: the agent restarts with the older version');
   view?.refresh?.();
 }
 
@@ -4514,7 +4512,9 @@ function SettingsUpdates() {
     const secs = [...groups.map((g) => [g.id, g.name, agents.filter((a) => a.group_id === g.id)]), ['', 'Ungrouped', agents.filter((a) => !known.has(a.group_id))]]
       .filter(([, , list]) => list.length);
     const row = (a) => html`<tr><td>${agentDot(a)} <a href="#/device/${a.id}"><b>${a.name}</b></a></td><td>${verPill(a)}</td>
-        ${ifChange(html`<td><form class="row" style="flex-wrap:nowrap" data-submit="set" data-id="${a.id}"><select name="v">${versionOptions({ core: repo.core.filter((v) => v.platforms.includes(`${a.facts.os}-${a.facts.arch}`) && !(minAgent && versionLess(v.version, minAgent))) }, a.core_version)}</select><button class="btn sm" ${a.status === 'active' ? '' : 'disabled'}>Apply</button></form></td>`)}</tr>`;
+        ${ifChange(html`<td>${((up) => (up.length ? html`<form class="row" style="flex-wrap:nowrap" data-submit="set" data-id="${a.id}"><select name="v">${versionOptions({ core: up }, '')}</select><button class="btn sm" ${a.status === 'active' ? '' : 'disabled'}>Apply</button></form>` : html`<span class="dim small">No newer version</span>`))(
+          // Agents only go up: only versions higher than the one it runs.
+          repo.core.filter((v) => v.platforms.includes(`${a.facts.os}-${a.facts.arch}`) && !(minAgent && versionLess(v.version, minAgent)) && (!a.core_version || versionLess(a.core_version, v.version))))}</td>`)}</tr>`;
     const groupBtn = (gid, name, list) => {
       const n = outdatedIn(list).length;
       return n && canChange() && repo.core_latest
@@ -4569,8 +4569,7 @@ function SettingsUpdates() {
         const a = st.data.agents.find((x) => x.id === f.dataset.id);
         const v = f.v.value, cur = a.core_version;
         if (v === cur) return toast(`${a.name} already runs agent ${v}`);
-        const down = versionLess(v, cur);
-        if (!(await confirmBox(`${down ? 'Downgrade' : 'Upgrade'} the agent on ${a.name}?`, `${cur} → ${v}. The agent downloads the signed binary, verifies it and restarts.`, { okText: down ? 'Downgrade' : 'Upgrade' }))) return;
+        if (!(await confirmBox(`Upgrade the agent on ${a.name}?`, `${cur} → ${v}. The agent downloads the signed binary, verifies it and restarts.`, { okText: 'Upgrade' }))) return;
         await setAgentVersion(a, v);
       },
       'group-latest': async (t) => {
@@ -5498,7 +5497,7 @@ function SettingsGeneral() {
             <div class="dim small">The page shown when you open Devices or sign in. The menu order stays the same. For all users.</div>`)}
         ${block('remote', 'Remote commands', 'A console on agent device pages: commands typed there run on the device', html`
             <label class="checkrow"><input type="checkbox" name="rc" ${s.remote_commands ? 'checked' : ''}> Enable remote commands</label>
-            <div class="dim small">Adds a Console button to the agent device pages for sending commands. Every command runs at most 15 seconds. Devices in report-only mode refuse remote commands.</div>
+            <div class="dim small">Adds a Console button to the agent device pages for sending commands. The file system is read-only for these commands. Every command runs at most 15 seconds. Devices in report-only mode refuse remote commands.</div>
             <label class="checkrow"><input type="checkbox" name="rcro" ${s.remote_readonly ? 'checked' : ''}> Allow read-only users</label>
             <div class="dim small">Read-only users may then open the console too, and run only cd, ls, pwd, uname, uptime and ps (with any options), without shell features such as pipes or wildcards.</div>`)}
         ${block('time', 'Time zone', 'The times on the website, of backups and of notifications', html`
