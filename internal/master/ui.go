@@ -68,6 +68,7 @@ type agentView struct {
 	Local        *localView                 `json:"local,omitempty"`
 	Conflicts    []ipConflict               `json:"ip_conflicts,omitempty"`
 	Probe        *agentProbeView            `json:"probe,omitempty"`       // the agent checks agentless devices
+	ProbeOn      bool                       `json:"probe_on,omitempty"`    // allowed to act as a remote probe
 	Checks       *localView                 `json:"checks,omitempty"`      // agent device: its services, checked from outside
 	CheckAddrs   []string                   `json:"check_addrs,omitempty"` // agent device page: addresses its checks can use
 	Via          *devRef                    `json:"via,omitempty"`         // "Connected via"
@@ -132,6 +133,9 @@ func (s *Server) view(a *Agent, full bool) agentView {
 		if v.Vulns != nil {
 			v.Updates.Security = min(v.Vulns.fixPkgs, v.Updates.Total)
 		}
+	}
+	if p := s.agentProbe(a, own); p != nil {
+		v.ProbeOn = p.On
 	}
 	if full {
 		v.Probe = s.agentProbe(a, own)

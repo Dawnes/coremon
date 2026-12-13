@@ -553,7 +553,7 @@ const NAV = [
   ['about', 'info', 'About'],
 ];
 const SUBNAV = {
-  devices: () => [['cards', 'Cards'], ['list', 'List'], ['apps', 'Applications'], ['map', 'Map']],
+  devices: () => [['cards', 'Cards'], ['list', 'List'], ['grouping', 'Grouping'], ['apps', 'Applications'], ['map', 'Map']],
   network: () => [['list', 'List'], ['matrix', 'Matrix'], ['macs', 'MAC Addresses']],
   about: () => [['about', 'About'], ['license', 'License']],
   activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
@@ -624,7 +624,7 @@ function route() {
   const subViews = {
     settings: { general: SettingsGeneral, upstream: SettingsUpstream, network: NetScanPage, notifications: SettingsNotify, updates: SettingsUpdates, users: SettingsUsers, backups: SettingsBackups, identity: SettingsIdentity },
     activity: { jobs: Jobs, probes: RemoteProbes, notifications: NotifyLog, audit: Audit },
-    devices: { cards: Dashboard, list: DeviceList, apps: AppList, map: MapPage },
+    devices: { cards: Dashboard, list: DeviceList, grouping: GroupingPage, apps: AppList, map: MapPage },
     network: { list: NetListPage, matrix: NetMapPage, macs: NetMacPage },
     about: { about: AboutPage, license: LicensePage },
   };
@@ -1148,7 +1148,9 @@ function statTiles(d) {
 
 function Dashboard() {
   lastDashSub = 'cards';
-  const st = { filter: 'all', type: 'all', q: '', sel: new Set(), data: null, folded: new Set(), drag: null, arrange: false, ...listMem.overview };
+  const st = { filter: 'all', type: 'all', q: '', sel: new Set(), data: null, folded: new Set(), drag: null, arrange: false, ...listMem.overview,
+    tokens: [], probes: null, addType: 'agent', lastCmd: null, addM: null };
+  const adm = deviceAdmin(st);
   const remember = () => { listMem.overview = { filter: st.filter, type: st.type, q: st.q, folded: st.folded }; };
   const arranging = () => canChange() && st.arrange;
   const filtering = () => st.filter !== 'all' || st.type !== 'all' || st.q !== '';
@@ -1389,7 +1391,7 @@ function Dashboard() {
     mount(el) {
       el.innerHTML = r(html`
         ${subTabs('devices', 'cards')}<div class="page-head"><div><h1>Cards</h1><div class="sub">Overview with detailed cards per device</div></div><span class="spacer"></span>
-          ${ifChange(html`<div><div class="row" style="gap:8px;justify-content:flex-end;flex-wrap:nowrap"><span id="d-arrange"></span><button class="btn" data-act="check-all">${icon('refresh')} Check now</button></div>
+          ${ifChange(html`<div><div class="row" style="gap:8px;justify-content:flex-end;flex-wrap:nowrap"><span id="d-arrange"></span><button class="btn" data-act="check-all">${icon('refresh')} Check now</button><button class="btn primary" data-act="add">${icon('plus')} Add device</button></div>
             <div id="d-mupd" class="c-red small" style="text-align:right;margin-top:6px;font-weight:600"></div></div>`)}</div>
         <div id="d-notice"></div><div id="d-pend"></div><div id="d-arrange-note"></div>
         <div class="stats" id="d-stats"></div>
@@ -1405,8 +1407,9 @@ function Dashboard() {
       c.addEventListener('dragend', onDragEnd);
       if (session.initial_password) setHTML($('#d-notice'), html`<div class="notice">You are using the generated initial password. <a href="#/account">Change it in My Account</a>.</div>`);
     },
-    async refresh() { const d = await GET('overview'); d.groups ||= []; d.vdev = virtualDevs(d); if (!st.drag) { st.data = d; render(); } },
+    async refresh() { const d = await GET('overview'); d.groups ||= []; d.vdev = virtualDevs(d); if (!st.drag) { st.data = d; render(); } await adm.refreshTokens(); },
     acts: {
+      add: () => adm.openAdd(),
       arrange: () => { st.arrange = !st.arrange; render(); },
       filter: (t) => { st.filter = t.dataset.f; render(); },
       type: (t) => { st.type = t.dataset.t; render(); },
@@ -1462,7 +1465,7 @@ const osShort = (f) => (f.os_id && f.os_version ? f.os_id.charAt(0).toUpperCase(
 
 function DeviceList([, cmd]) {
   lastDashSub = 'list';
-  const st = { filter: 'all', type: 'all', q: '', data: null, sort: 'name', dir: 1, ...listMem.devices, tokens: [], probes: null, addType: 'agent', lastCmd: null, addM: null, grpM: null,
+  const st = { filter: 'all', type: 'all', q: '', data: null, sort: 'name', dir: 1, ...listMem.devices, tokens: [], probes: null, addType: 'agent', lastCmd: null, addM: null,
     open: new Set(), det: new Map(), hid: new Set() };
   const adm = deviceAdmin(st);
   let first = true;
@@ -1603,8 +1606,8 @@ function DeviceList([, cmd]) {
   return {
     interval: 5000,
     mount(el) {
-      el.innerHTML = r(html`${subTabs('devices', 'list')}<div class="page-head"><div><h1>List</h1><div class="sub">All devices at a glance${canChange() ? '; add, approve and group them here' : ''}</div></div><span class="spacer"></span>
-          ${ifChange(html`<button class="btn" data-act="groups">${icon('group')} Groups</button><button class="btn primary" data-act="add">${icon('plus')} Add device</button>`)}</div>
+      el.innerHTML = r(html`${subTabs('devices', 'list')}<div class="page-head"><div><h1>List</h1><div class="sub">All devices at a glance${canChange() ? '; add and approve them here' : ''}</div></div><span class="spacer"></span>
+          ${ifChange(html`<button class="btn primary" data-act="add">${icon('plus')} Add device</button>`)}</div>
         <div class="stats" id="l-stats"></div>
         <div id="l-pend"></div>
         <div class="toolbar"><input type="search" class="search" id="l-q" placeholder="Search name, OS, IP, group…"><div class="chips" id="l-chips"></div><div class="tabs typetabs" id="l-type"></div>
@@ -1632,7 +1635,6 @@ function DeviceList([, cmd]) {
     acts: {
       ...adm.acts,
       add: () => adm.openAdd(),
-      groups: () => adm.openGroups(),
       'open-agent': (t) => { location.hash = '#/device/' + t.dataset.id; },
       filter: (t) => { st.filter = t.dataset.f; render(); },
       type: (t) => { st.type = t.dataset.t; render(); },
@@ -1655,9 +1657,9 @@ function DeviceList([, cmd]) {
 function MapPage() {
   lastDashSub = 'map';
   const W = 176, H = 40, ROW = 52, GAP = 112, PAD = 8;
-  const st = { key: '', data: null, mode: 'network', nodes: new Map(), view: null, size: null, hh: 0 };
+  const st = { key: '', data: null, mode: 'network', lines: false, nodes: new Map(), view: null, size: null, hh: 0 };
   const byText = (x, y) => String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' });
-  const VIEWS = [['network', 'Network'], ['monitor', 'Monitoring'], ['full', 'Full map']];
+  const VIEWS = [['network', 'Network'], ['monitor', 'Monitoring']];
   function health(a) {
     if (!a) return ['ok', 'the master'];
     if (isVirtual(a)) {
@@ -1769,7 +1771,7 @@ function MapPage() {
   }
   function tip(n) {
     const a = n.a, p = checker(a);
-    return `${a ? a.name : 'Master'}: ${health(a)[1]}${p ? ` · checked by ${p.name}` : ''}${a?.via ? ` · connected via ${a.via.name}` : ''}`;
+    return `${a ? a.name : 'Master'}: ${health(a)[1]}${a?.probe_on ? ' · can act as a remote probe' : ''}${p ? ` · checked by ${p.name}` : ''}${a?.via ? ` · connected via ${a.via.name}` : ''}`;
   }
   const CLOUD = 'M30 58 A20 20 0 0 1 26 18 A26 26 0 0 1 72 -2 A32 32 0 0 1 128 6 A22 22 0 0 1 156 30 A16 16 0 0 1 150 58 Z';
   function cloudSub(u) {
@@ -1806,7 +1808,8 @@ function MapPage() {
       <title>${tip(n)}</title><rect width="${W}" height="${H}" rx="8"/><circle cx="16" cy="${H / 2}" r="5"/>
       ${ip || p ? html`<text x="30" y="${H / 2 - 2}">${clipText(name, p ? 16 : 20)}</text>${ip ? html`<text class="ip" x="30" y="${H / 2 + 11}">${ip}</text>` : ''}`
         : html`<text x="30" y="${H / 2 + 4.5}">${clipText(name, 20)}</text>`}
-      ${p ? html`<text class="tag" x="${W - 8}" y="${H / 2 + 11}" text-anchor="end">by ${clipText(p.name, 12)}</text>` : ''}</g>`;
+      ${p ? html`<text class="tag" x="${W - 8}" y="${H / 2 + 11}" text-anchor="end">by ${clipText(p.name, 12)}</text>` : ''}
+      ${mode === 'monitor' && a?.probe_on ? html`<circle class="probedot" cx="${W - 9}" cy="${H - 9}" r="3.5"/>` : ''}</g>`;
   }
   function focus(id) {
     const svg = $('#map svg');
@@ -1826,10 +1829,13 @@ function MapPage() {
   function render() {
     const d = st.data;
     if (!d) return;
-    const mode = st.mode;
-    setHTML($('#map-tabs'), VIEWS.map(([k, l]) => html`<button class="${mode === k ? 'on' : ''}" data-act="mode" data-m="${k}">${l}</button>`));
-    const root = tree(d, mode);
+    const root = tree(d, st.mode);
     const { all, w, h } = place(root);
+    // Network with remote probes in use: their lines can be switched on ('full').
+    const probes = st.mode === 'network' && all.some((n) => checker(n.a));
+    const mode = probes && st.lines ? 'full' : st.mode;
+    setHTML($('#map-tabs'), VIEWS.map(([k, l]) => html`<button class="${st.mode === k ? 'on' : ''}" data-act="mode" data-m="${k}">${l}</button>`));
+    setHTML($('#map-sw'), probes ? html`<label class="minisw" style="width:auto" title="Dotted lines from each remote probe to the devices it checks"><input type="checkbox" data-change="map-lines" ${st.lines ? 'checked' : ''}><span class="track"></span><span class="on">Remote probe lines</span><span class="off">Remote probe lines</span></label>` : '');
     st.nodes = new Map(all.map((n) => [n.id, n]));
     const key = mode + '|' + all.map((n) => `${n.id}@${n.x},${n.y}${n.remote ? 'r' : ''}${n.a?.unreach ? 'u' : ''}/${checker(n.a)?.id || ''}`).join('|') + '|' + all.map((n) => (n.a ? n.a.name + '/' + devIP(n.a) : '')).join(',');
     if (key === st.key) {
@@ -1852,10 +1858,10 @@ function MapPage() {
       return;
     }
     st.key = key;
-    const keep = st.view && st.size && st.size.mode === mode ? st.view : null;
-    st.size = { w, h, mode };
+    const keep = st.view && st.size && st.size.mode === st.mode ? st.view : null;
+    st.size = { w, h, mode: st.mode };
     const legend = mode === 'monitor'
-      ? html`<span><svg width="28" height="8"><path class="mapline" d="M0 4 H28"/></svg> monitored by the master</span><span><svg width="28" height="8"><path class="mapline remote" d="M0 4 H28"/></svg> checked by a remote probe</span>`
+      ? html`<span><svg width="10" height="10"><circle class="probedot" cx="5" cy="5" r="3.5"/></svg> can act as a remote probe</span><span><svg width="28" height="8"><path class="mapline" d="M0 4 H28"/></svg> monitored by the master</span><span><svg width="28" height="8"><path class="mapline remote" d="M0 4 H28"/></svg> checked by a remote probe</span>`
       : html`<span><svg width="28" height="8"><path class="mapline" d="M0 4 H28"/></svg> connected via</span><span><svg width="28" height="8"><path class="mapline cut" d="M0 4 H28"/></svg> cut off</span>
         ${mode === 'full' ? html`<span><svg width="28" height="8"><path class="mapline check" d="M0 4 H28"/></svg> checked by a remote probe</span>` : html`<span><b style="color:var(--cyan);font-weight:500">by …</b> checked by a remote probe</span>`}
         ${(d.virtuals || []).some((v) => !v.special) ? html`<span><i class="lg virt"></i>virtual device</span>` : ''}${d.upstream?.enabled ? html`<span><i class="lg part"></i>${d.upstream.name}: partly answering</span>` : ''}`;
@@ -1865,7 +1871,7 @@ function MapPage() {
           ${d.upstream?.enabled ? html`Set its Connected via to <b>${d.upstream.name}</b> to draw it under the cloud.` : html`Switch on ${canChange() ? html`<a href="#/settings/upstream">Settings → Upstream</a>` : 'Settings → Upstream'} and set its Connected via to it, to show your internet connection on the map.`}</div>`
       : '';
     setHTML($('#map'), html`<div class="panel mapwrap"><div class="mapctl"><button class="btn ghost sm iconbtn" data-act="zoom" data-f="1.25" title="Zoom in">+</button><button class="btn ghost sm iconbtn" data-act="zoom" data-f="0.8" title="Zoom out">−</button><button class="btn ghost sm" data-act="fit" title="Show the whole map">Fit</button></div>
-      <svg class="mapsvg" width="100%" height="${st.hh || 320}" role="img" aria-label="${VIEWS.find((v) => v[0] === mode)[1]} map"><g id="map-vp">
+      <svg class="mapsvg" width="100%" height="${st.hh || 320}" role="img" aria-label="${VIEWS.find((v) => v[0] === st.mode)[1]} map"><g id="map-vp">
       ${lines(all, mode)}${mode === 'full' ? checkLines(all) : ''}${all.map((n) => box(n, mode))}</g></svg></div>
       <div class="row dim small" style="margin-top:10px;gap:16px"><span><i class="lg ok"></i>up</span><span><i class="lg bad"></i>down or a service down</span>${mode === 'monitor' ? '' : html`<span><i class="lg unr"></i>unreachable</span>`}<span><i class="lg maint"></i>maintenance</span><span><i class="lg none"></i>unknown, waiting or pending</span>
         ${legend}</div>
@@ -1941,13 +1947,14 @@ function MapPage() {
   return {
     interval: 5000,
     mount(el) {
-      el.innerHTML = r(html`${subTabs('devices', 'map')}<div class="page-head"><div><h1>Map</h1></div></div><div class="tabs maptabs" id="map-tabs"></div><div id="map"></div>`);
+      el.innerHTML = r(html`${subTabs('devices', 'map')}<div class="page-head"><div><h1>Map</h1></div></div><div class="row maptabs" style="gap:18px"><div class="tabs" id="map-tabs"></div><span id="map-sw"></span></div><div id="map"></div>`);
     },
     async refresh() { const d = await GET('overview'); d.groups ||= []; st.data = d; render(); },
     acts: {
       open: (t) => { location.hash = '#/device/' + t.dataset.id; },
       'open-up': () => { location.hash = '#/settings/upstream'; },
       mode: (t) => { st.mode = t.dataset.m; st.key = ''; render(); },
+      'map-lines': (t) => { st.lines = t.checked; st.key = ''; render(); },
       zoom: (t) => { const svg = $('#map svg'); if (svg) zoomAt(svg.clientWidth / 2, svg.clientHeight / 2, +t.dataset.f); },
       fit: () => fit(),
     },
@@ -3690,14 +3697,6 @@ function deviceAdmin(st) {
       <table class="tbl"><tbody>${pend.map((a) => html`<tr><td>${agentDot(a)} <b>${a.name}</b></td><td class="muted">${osLabel(a.facts)} · ${a.facts.arch}</td><td class="muted">${(a.facts.ips || []).join(', ')}</td><td class="muted">${when(a.enrolled_at)}</td>
         ${ifChange(html`<td class="w1"><div class="row" style="flex-wrap:nowrap"><button class="btn primary sm" data-act="approve" data-id="${a.id}">${icon('check')} Approve</button><button class="btn danger sm" data-act="reject" data-id="${a.id}">Reject</button></div></td>`)}</tr>`)}</tbody></table></div>` : '');
     renderTokens();
-    const count = (gid) => d.agents.filter((a) => (a.group_id || '') === gid).length;
-    setHTML($('#s-groups'), html`
-      ${d.groups.length ? html`<table class="tbl" style="margin-top:12px"><tbody>${d.groups.map((g, i) => html`<tr>
-        ${ifChange(html`<td class="w1"><div class="row" style="flex-wrap:nowrap;gap:2px"><button class="btn ghost sm iconbtn" data-act="g-move" data-gid="${g.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} title="Move up">${icon('up')}</button><button class="btn ghost sm iconbtn" data-act="g-move" data-gid="${g.id}" data-dir="1" ${i === d.groups.length - 1 ? 'disabled' : ''} title="Move down">${icon('down')}</button></div></td>`)}
-        <td><b>${g.name}</b></td><td class="muted">${count(g.id)} device(s)</td>
-        ${ifChange(html`<td class="w1"><div class="row" style="flex-wrap:nowrap"><button class="btn ghost sm" data-act="g-rename" data-gid="${g.id}">${icon('edit')} Rename</button><button class="btn danger sm" data-act="g-delete" data-gid="${g.id}">${icon('trash')}</button></div></td>`)}</tr>`)}
-        <tr>${ifChange(html`<td></td>`)}<td class="dim">Ungrouped</td><td class="muted">${count('')} device(s)</td>${ifChange(html`<td class="dim small w1">always last</td>`)}</tr></tbody></table>`
-        : html`<div class="muted small" style="margin-top:10px">No groups yet. All devices are shown together.</div>`}`);
   }
   function addPanel() {
     const box = $('#s-add');
@@ -3740,7 +3739,6 @@ function deviceAdmin(st) {
     setHTML(box, st.tokens.length ? html`<table class="tbl" style="margin-top:14px"><thead><tr><th>Open token</th><th>Note</th><th>Expires</th><th class="w1"></th></tr></thead>
       <tbody>${st.tokens.map((t) => html`<tr><td class="mono">${t.prefix}…</td><td class="muted">${t.note || '—'}</td><td class="muted">${fmtDate(t.expires)}</td><td class="w1"><button class="btn ghost sm" data-act="revoke" data-hash="${t.hash}">Revoke</button></td></tr>`)}</tbody></table>` : '');
   }
-  const groupName = (gid) => st.data.groups.find((g) => g.id === gid)?.name || '';
   async function openAdd() {
     [st.tokens, st.probes] = await Promise.all([GET('tokens'), GET('probe-agents').catch(() => null)]);
     st.lastCmd = null;
@@ -3753,17 +3751,6 @@ function deviceAdmin(st) {
     addPanel();
     const f = pre && $('#s-add form');
     if (f) { f.name.value = pre.name || ''; f.address.value = pre.address; }
-  }
-  function openGroups() {
-    st.grpM = openModal(html`<h3>Groups</h3>
-      <div class="muted small">Each device belongs to at most one group; choose it with Edit on the device's page. On Devices → Cards, groups stay together and can be folded; unlock the layout there to drag devices and groups.</div>
-      <form class="row" style="margin-top:12px" data-submit="g-create">
-        <input type="text" name="name" placeholder="New group name, e.g. Production" maxlength="48" style="width:260px" required autofocus>
-        <button class="btn">${icon('plus')} Create group</button>
-      </form>
-      <div id="s-groups"></div>
-      <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Close</button></div>`, { acts, onClose: () => { st.grpM = null; } });
-    render();
   }
   async function refreshTokens() { if (st.addM) { st.tokens = await GET('tokens'); renderTokens(); } }
   const acts = {
@@ -3798,19 +3785,63 @@ function deviceAdmin(st) {
         toast(`${res.name} added`, 'ok');
         view.refresh();
       },
+  };
+  return { render, openAdd, refreshTokens, acts };
+}
+
+function GroupingPage() {
+  const st = { data: null };
+  const groupName = (gid) => st.data.groups.find((g) => g.id === gid)?.name || '';
+  const devices = (d) => [...d.agents, ...(d.virtuals || []).filter((v) => !v.special).map((v) => ({ ...v, monitor: 'virtual' }))];
+  function render() {
+    const d = st.data;
+    if (!d) return;
+    const known = new Set(d.groups.map((g) => g.id));
+    const all = devices(d);
+    const counts = (gid) => {
+      const list = all.filter((a) => (gid === '' ? !known.has(a.group_id) : a.group_id === gid));
+      const virt = list.filter(isVirtual).length, loc = list.filter(isLocal).length;
+      return [list.length - virt - loc, loc, virt, list.length];
+    };
+    const nums = (c) => c.map((n, i) => html`<td class="num ${i === 3 ? '' : n ? '' : 'dim'}">${i === 3 ? html`<b>${n}</b>` : n}</td>`);
+    const last = d.groups.length - 1;
+    setHTML($('#g-table'), html`<div class="panel scrollx"><table class="tbl"><thead><tr><th>Group</th><th class="num">Agent</th><th class="num">Agentless</th><th class="num">Virtual</th><th class="num">Total</th>${ifChange(html`<th class="w1"></th>`)}</tr></thead><tbody>
+      ${d.groups.map((g, i) => html`<tr><td><b>${g.name}</b></td>${nums(counts(g.id))}
+        ${ifChange(html`<td class="w1"><div class="row" style="flex-wrap:nowrap;gap:4px">
+          <button class="btn ghost sm iconbtn" data-act="g-move" data-gid="${g.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} title="Move up">${icon('up')}</button><button class="btn ghost sm iconbtn" data-act="g-move" data-gid="${g.id}" data-dir="1" ${i === last ? 'disabled' : ''} title="Move down">${icon('down')}</button>
+          <button class="btn ghost sm" data-act="g-rename" data-gid="${g.id}">${icon('edit')} Rename</button><button class="btn danger sm" data-act="g-delete" data-gid="${g.id}" title="Delete group">${icon('trash')}</button></div></td>`)}</tr>`)}
+      <tr><td class="dim">Ungrouped</td>${nums(counts(''))}${ifChange(html`<td class="dim small w1">always last</td>`)}</tr></tbody></table></div>
+      ${d.groups.length ? '' : html`<div class="muted small" style="margin-top:10px">No groups yet. All devices are shown together.</div>`}`);
+  }
+  return {
+    interval: 10000,
+    mount(el) {
+      el.innerHTML = r(html`${subTabs('devices', 'grouping')}<div class="page-head"><div><h1>Grouping</h1><div class="sub">Groups keep devices together on Cards and List, in this order</div></div></div>
+        ${ifChange(html`<form class="row" style="margin-bottom:14px" data-submit="g-create">
+          <input type="text" name="name" placeholder="New group name, e.g. Production" maxlength="48" style="width:260px" required>
+          <button class="btn primary">${icon('plus')} Create group</button></form>`)}
+        <div id="g-table"></div>
+        <div class="dim small" style="margin-top:10px">A device belongs to at most one group; choose it with Edit on the device's page, or drag it on Devices → Cards with the layout unlocked.</div>`);
+    },
+    async refresh() {
+      const d = await GET('overview');
+      d.groups ||= [];
+      st.data = d;
+      render();
+    },
+    acts: {
       'g-create': async (f) => { await POST('groups', { name: f.name.value }); toast(`Group ${f.name.value} created`, 'ok'); f.reset(); view.refresh(); },
       'g-rename': (t) => {
         const gid = t.dataset.gid;
         openModal(html`<h3>Rename group</h3><form class="form" data-submit="save">
           <label class="field">Name<input type="text" name="name" value="${groupName(gid)}" maxlength="48" autofocus required></label>
           <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">Save</button></div></form>`, {
-          over: true,
           acts: { cancel: () => closeModal(), save: async (f) => { await POST(`groups/${gid}`, { name: f.name.value }); closeModal(); view.refresh(); } },
         });
       },
       'g-delete': async (t) => {
         const gid = t.dataset.gid;
-        const n = st.data.agents.filter((a) => a.group_id === gid).length;
+        const n = devices(st.data).filter((a) => a.group_id === gid).length;
         if (!(await confirmBox(`Delete group ${groupName(gid)}?`, n ? `Its ${n} device(s) move to Ungrouped.` : 'The group is empty.', { okText: 'Delete group', danger: true }))) return;
         await POST(`groups/${gid}/delete`); view.refresh();
       },
@@ -3823,8 +3854,8 @@ function deviceAdmin(st) {
         await saveLayout(order, layoutOf(d));
         view.refresh();
       },
+    },
   };
-  return { render, openAdd, openGroups, refreshTokens, acts };
 }
 
 function agentRemove(ag, done) {
@@ -3925,7 +3956,7 @@ function AppList() {
   return {
     interval: 15000,
     mount(el) {
-      el.innerHTML = r(html`${subTabs('devices', 'apps')}<div class="page-head"><div><h1>Applications</h1><div class="sub">Which applications run where, per version</div></div></div>
+      el.innerHTML = r(html`${subTabs('devices', 'apps')}<div class="page-head"><div><h1>Applications</h1><div class="sub">Common applications and their detected versions</div></div></div>
         <div class="toolbar"><input type="search" class="search" id="al-q" placeholder="Search applications…"><select id="al-g" class="grpsel" title="Show the applications of one group"><option value="">All devices</option></select><div class="chips" id="al-chips"></div></div>
         <div id="al-list"></div>`);
       $('#al-q').addEventListener('input', (e) => { st.q = e.target.value; render(); });

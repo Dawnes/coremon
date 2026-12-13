@@ -46,7 +46,7 @@ data is kept in files.
 3. **Approve** the new device and pick its group: Devices → Cards shows a bar with
    **Review** while a device is waiting, and Devices → List lists them at the top.
 
-Groups are made, renamed and ordered with **Groups** on the Devices → List page. A
+Groups are made, renamed and ordered on Devices → Grouping. A
 device's name, group and Connected via are changed with **More → Edit** on its
 own page, where **More** also has Maintenance and Remove.
 

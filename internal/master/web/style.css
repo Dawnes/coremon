@@ -658,6 +658,7 @@ div.field { display: flex; flex-direction: column; gap: 6px; color: var(--text);
 .mapbox.down circle { animation: flash-map 1s steps(1, end) infinite; }
 @keyframes flash-map { 50% { fill: var(--amber); } }
 @media (prefers-reduced-motion: reduce) { .mapbox.down circle { animation: none; } }
+.mapbox circle.probedot, circle.probedot { fill: #3b82f6; stroke: none; animation: none; }
 .c-red { color: var(--red); font-weight: 600; }
 .when { cursor: help; }
 .tag svg { width: 12px; height: 12px; vertical-align: -2px; }
