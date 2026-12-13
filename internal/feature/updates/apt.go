@@ -19,7 +19,7 @@ var aptEnv = []string{
 	"LANG=C.UTF-8", "LC_ALL=C.UTF-8",
 	"DEBIAN_FRONTEND=noninteractive",
 	"APT_LISTCHANGES_FRONTEND=none",
-	"NEEDRESTART_MODE=a",
+	"NEEDRESTART_MODE=l", // list only: never restart services (the agent included) during a job
 	"NEEDRESTART_SUSPEND=1",
 }
 
@@ -57,13 +57,13 @@ func (aptBackend) Install(c *feature.Ctx, pkgs []string) error {
 	args := append([]string{"install", "--only-upgrade"}, aptOpts...)
 	args = append(args, "--")
 	args = append(args, pkgs...)
-	_, err := c.Run(aptEnv, "apt-get", args...)
+	_, err := c.RunUnit(aptEnv, "apt-get", args...)
 	return err
 }
 
 func (aptBackend) UpgradeAll(c *feature.Ctx) error {
 	args := append([]string{"dist-upgrade"}, aptOpts...)
-	_, err := c.Run(aptEnv, "apt-get", args...)
+	_, err := c.RunUnit(aptEnv, "apt-get", args...)
 	return err
 }
 

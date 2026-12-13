@@ -50,12 +50,12 @@ func (dnfBackend) List(c *feature.Ctx) (*Snapshot, error) {
 
 func (dnfBackend) Install(c *feature.Ctx, pkgs []string) error {
 	args := append([]string{"-y", "upgrade", "--"}, pkgs...)
-	_, err := c.Run(dnfEnv, "dnf", args...)
+	_, err := c.RunUnit(dnfEnv, "dnf", args...)
 	return err
 }
 
 func (dnfBackend) UpgradeAll(c *feature.Ctx) error {
-	_, err := c.Run(dnfEnv, "dnf", "-y", "upgrade")
+	_, err := c.RunUnit(dnfEnv, "dnf", "-y", "upgrade")
 	return err
 }
 

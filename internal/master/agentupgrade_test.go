@@ -38,4 +38,31 @@ func TestAgentUpgradeOnly(t *testing.T) {
 	if e := s.audit.list("", "", 1); len(e) == 0 || e[0].Action != "agent.upgrade" {
 		t.Errorf("audit: %+v", e)
 	}
+
+	// The update succeeded and the agent restarts: no second update before
+	// it reports its new version.
+	count := func() int {
+		n := 0
+		for _, j := range s.st.st.Jobs {
+			if j.AgentID == a.ID && j.Type == proto.CmdCoreUpdate {
+				n++
+			}
+		}
+		return n
+	}
+	s.st.mu.Lock()
+	for _, j := range s.st.st.Jobs {
+		if j.AgentID == a.ID && j.Type == proto.CmdCoreUpdate {
+			j.Status, j.Finished = JobSuccess, time.Now().Unix()
+		}
+	}
+	before := count()
+	s.st.mu.Unlock()
+	s.schedulerTick()
+	s.st.mu.Lock()
+	after := count()
+	s.st.mu.Unlock()
+	if after != before {
+		t.Errorf("agent update sent again right after a success: %d → %d jobs", before, after)
+	}
 }

@@ -152,6 +152,20 @@ func (s *Server) recentFailure(agentID, typ, feature string, d time.Duration) bo
 	return false
 }
 
+func (s *Server) recentDone(agentID, typ string, d time.Duration) bool {
+	cut := time.Now().Add(-d).Unix()
+	for i := len(s.st.st.Jobs) - 1; i >= 0; i-- {
+		j := s.st.st.Jobs[i]
+		if j.Created < cut {
+			break
+		}
+		if j.AgentID == agentID && j.Type == typ && j.done() {
+			return true
+		}
+	}
+	return false
+}
+
 type apiError struct {
 	code int
 	msg  string
@@ -613,8 +627,10 @@ func (s *Server) schedulerTick() {
 			continue
 		}
 
+		// Not again within 10 minutes of the last one, also after a success:
+		// the agent restarts and only then reports its new version.
 		if a.DesiredCore != "" && a.CoreVersion != a.DesiredCore &&
-			!s.recentFailure(a.ID, proto.CmdCoreUpdate, "", 10*time.Minute) {
+			!s.recentDone(a.ID, proto.CmdCoreUpdate, 10*time.Minute) {
 			s.requestCore(a, a.DesiredCore, "scheduler")
 		}
 		if s.belowMin(a) {

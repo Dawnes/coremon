@@ -74,7 +74,7 @@ func (z zypperBackend) List(c *feature.Ctx) (*Snapshot, error) {
 
 func (z zypperBackend) Install(c *feature.Ctx, pkgs []string) error {
 	args := append([]string{"--non-interactive", "update", "--"}, pkgs...)
-	_, err := c.Run(zypperEnv, "zypper", args...)
+	_, err := c.RunUnit(zypperEnv, "zypper", args...)
 	return err
 }
 
@@ -83,7 +83,7 @@ func (z zypperBackend) UpgradeAll(c *feature.Ctx) error {
 	if z.rolling {
 		cmd = "dup"
 	}
-	_, err := c.Run(zypperEnv, "zypper", "--non-interactive", cmd)
+	_, err := c.RunUnit(zypperEnv, "zypper", "--non-interactive", cmd)
 	return err
 }
 

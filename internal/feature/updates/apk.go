@@ -42,12 +42,12 @@ func (apkBackend) List(c *feature.Ctx) (*Snapshot, error) {
 
 func (apkBackend) Install(c *feature.Ctx, pkgs []string) error {
 	args := append([]string{"upgrade"}, pkgs...)
-	_, err := c.Run(apkEnv, "apk", args...)
+	_, err := c.RunUnit(apkEnv, "apk", args...)
 	return err
 }
 
 func (apkBackend) UpgradeAll(c *feature.Ctx) error {
-	_, err := c.Run(apkEnv, "apk", "upgrade")
+	_, err := c.RunUnit(apkEnv, "apk", "upgrade")
 	return err
 }
 
