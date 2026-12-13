@@ -336,9 +336,11 @@ func (s *Server) pollCore(ctx context.Context, agentID string, req proto.PollReq
 	defer deadline.Stop()
 	for {
 		s.st.mu.Lock()
-		cmds := s.takeCommands(agentID)
+		cmds := s.takeCommands(agentID, connKeyOf(ctx))
+		held := len(cmds) == 0 && s.keyJobHeld(agentID, connKeyOf(ctx))
 		s.st.mu.Unlock()
-		if len(cmds) > 0 {
+		if len(cmds) > 0 || held {
+			// Held: answer now, so the agent polls again with the new key.
 			return &proto.PollResponse{Commands: cmds, Heartbeat: hb}, nil
 		}
 		select {
@@ -353,7 +355,36 @@ func (s *Server) pollCore(ctx context.Context, agentID string, req proto.PollReq
 	}
 }
 
-func (s *Server) takeCommands(agentID string) []proto.Command {
+type connKeyCtx struct{}
+
+func connKeyOf(ctx context.Context) string {
+	k, _ := ctx.Value(connKeyCtx{}).(string)
+	return k
+}
+
+// A master keys job that drops the key this poll was opened with would be
+// refused by the agent; it waits for the next poll, made with the new key.
+func dropsConnKey(j *Job, conn string) bool {
+	if j.Type != proto.CmdSetPins || conn == "" {
+		return false
+	}
+	var p proto.PinParams
+	if json.Unmarshal(j.Params, &p) != nil {
+		return false
+	}
+	return p.Pins[0] != conn && p.Pins[1] != conn
+}
+
+func (s *Server) keyJobHeld(agentID, conn string) bool {
+	for _, j := range s.st.st.Jobs {
+		if j.AgentID == agentID && j.Status == JobQueued && dropsConnKey(j, conn) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) takeCommands(agentID string, conn ...string) []proto.Command {
 	a := s.st.st.Agents[agentID]
 	if a == nil {
 		return nil
@@ -365,6 +396,9 @@ func (s *Server) takeCommands(agentID string) []proto.Command {
 			continue
 		}
 		if !jobAllowed(a, j) || (s.belowMin(a) && !upgradeOnlyJob(j.Type)) {
+			continue
+		}
+		if len(conn) > 0 && dropsConnKey(j, conn[0]) {
 			continue
 		}
 		j.Status, j.Started = JobRunning, now

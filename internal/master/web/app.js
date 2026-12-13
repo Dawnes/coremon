@@ -740,6 +740,8 @@ const devIP = (a) => {
   return ips.find((ip) => ip.includes('.') && !ip.startsWith('127.')) || ips.find((ip) => ip !== '::1') || '';
 };
 const isVirtual = (a) => a?.monitor === 'virtual';
+const touchUI = matchMedia('(pointer: coarse)').matches;
+const canPick = (a) => a.status === 'active' && !a.below_min && !isLocal(a) && !isVirtual(a) && canChange();
 const virtualDevs = (d, withUp = false) => (d.virtuals || []).filter((v) => !v.special || (withUp && d.upstream?.enabled))
   .map((v) => ({ ...v, facts: {}, status: 'active', ...(v.special ? { upstream: d.upstream } : {}) }));
 const upLast = (u) => Math.max(0, ...(u?.addrs || []).map((x) => x.at || 0));
@@ -770,7 +772,8 @@ const VIA_HINT = 'The device it sits behind on the network, such as a switch, a 
 function statLetters(a) {
   const S = !isLocal(a) && a.status !== 'pending' && a.checks?.stats;
   if (!S || !S.length) return '';
-  return html`<span class="stl">${S.map((x) => html`<span class="${a.maint ? 'unk' : x.s}">${x.k.toUpperCase()}</span>`)}</span>`;
+  const what = { d: 'Disk space', m: 'Memory', c: 'CPU load' };
+  return html`<span class="stl">${S.map((x) => html`<span class="${a.maint ? 'unk' : x.s}" title="${what[x.k] || x.k} is monitored">${x.k.toUpperCase()}</span>`)}</span>`;
 }
 function viaLine(a) {
   const ch = [...(a.via_chain || [])].reverse();
@@ -1222,7 +1225,7 @@ function Dashboard() {
     else if (a.below_min) accent = 'a-upd';
     else if (a.unreach) accent = 'a-unr';
     const ro = a.status === 'report_only' ? roBadge(a) : '';
-    const selectable = a.status === 'active' && !a.below_min && canChange();
+    const selectable = canPick(a);
     let mid;
     if (a.maint) {
       mid = html`<div class="mid"><div class="big maint">${icon('pause')}</div><div class="biglbl">in maintenance<br>${maintUntil(a.maint)}</div><div class="badges">${updBadges(a)}</div></div>`;
@@ -1238,12 +1241,12 @@ function Dashboard() {
       mid = html`<div class="mid"><div class="big unr">?</div><div class="biglbl">unreachable<br>behind ${a.unreach?.name || ''}</div><div class="badges">${ro}</div></div>`;
     }
     return html`
-      <div class="card ${accent} ${st.sel.has(a.id) ? 'sel' : ''}" data-act="open-agent" data-id="${a.id}" ${arranging() ? raw('data-drag="agent" draggable="true"') : ''}>
+      <div class="card ${accent} ${st.sel.has(a.id) ? 'sel' : ''}" data-act="open-agent" data-id="${a.id}" ${selectable ? raw('data-pick="1"') : ''} ${arranging() ? raw('data-drag="agent" draggable="true"') : ''}>
         <div class="top">${arranging() ? html`<span class="grip" title="Drag to reorder or move to another group">${icon('grip')}</span>` : ''}${agentDot(a)}
           <div style="min-width:0"><div class="name">${a.name}</div>${a.below_min
             ? html`<div class="os">agent ${a.core_version} · lowest allowed ${a.min_agent}</div><div class="os">upgrade only — no data shown</div>`
             : html`<div class="os">${osLabel(f)} · ${f.arch || '?'} · ${f.virt || ''}</div><div class="os">${ipLabel(f)}</div>`}</div>
-          ${statLetters(a) || selectable ? html`<div class="tcorner">${selectable ? html`<div class="tlet">${statLetters(a)}</div>` : statLetters(a)}${selectable ? html`<input type="checkbox" class="selbox" data-act="sel" data-id="${a.id}" ${st.sel.has(a.id) ? 'checked' : ''} title="Select">` : ''}</div>` : ''}</div>
+          ${statLetters(a) ? html`<div class="tcorner">${statLetters(a)}</div>` : ''}</div>
         ${mid}
         ${a.status !== 'pending' ? html`<div class="inforow"><span class="uptime" title="${a.below_min ? '' : lastReboot(a)}">${icon('clock')}${!a.online ? (a.maint ? 'not connected' : a.unreach ? 'unreachable' : 'offline') :a.below_min ? 'online' : 'up ' + dur(f.uptime_sec)}</span>${a.maint ? '' : healthBadges(a)}<span class="spacer"></span>${verPill(a)}</div>` : ''}
         <div class="foot">
@@ -1264,7 +1267,7 @@ function Dashboard() {
     const sec = active.reduce((s, a) => s + (a.updates?.security || 0), 0);
     const off = active.filter(isDown).length;
     const unr = active.filter((a) => a.unreach && !a.maint).length;
-    const selectable = list.filter((a) => a.status === 'active' && !isLocal(a) && !isVirtual(a));
+    const selectable = list.filter(canPick);
     const allSel = selectable.length && selectable.every((a) => st.sel.has(a.id));
     const head = showHead ? html`
       <div class="ghead" data-gid="${g.id}" ${g.id && arranging() ? raw('data-drag="group" draggable="true"') : ''}>
@@ -1273,7 +1276,7 @@ function Dashboard() {
         <span class="gname">${g.name}</span>
         <span class="gsum">${agents.length} device${agents.length === 1 ? '' : 's'}${upd ? html` · <b class="c-amber">${upd} update${upd === 1 ? '' : 's'}</b>` : ''}${sec ? html` · <b class="c-red">${sec} security</b>` : ''}${off ? html` · <b class="c-red">${off} offline</b>` : ''}${unr ? html` · <b class="c-unr">${unr} unreachable</b>` : ''}</span>
         <span class="spacer"></span>
-        ${selectable.length && canChange() ? html`<label class="gsel" title="Select all devices in this group"><input type="checkbox" data-act="sel-group" data-gid="${g.id}" ${allSel ? 'checked' : ''}> select</label>` : ''}
+        ${selectable.length ? html`<button type="button" class="btn ghost sm gsel" data-act="sel-group" data-gid="${g.id}" data-on="${allSel ? '' : '1'}" title="${allSel ? 'Deselect' : 'Select'} the devices in this group">${allSel ? 'Deselect' : 'Select all'}</button>` : ''}
       </div>` : '';
     const body = folded ? '' : list.length
       ? html`<div class="cards">${list.map(card)}</div>`
@@ -1313,14 +1316,28 @@ function Dashboard() {
       const any = D.some(matches);
       setHTML($('#d-cards'), any ? secs : html`<div class="panel empty">No devices match this filter.</div>`);
     }
-    for (const id of [...st.sel]) if (!A.some((a) => a.id === id && a.status === 'active' && !isLocal(a))) st.sel.delete(id);
+    for (const id of [...st.sel]) if (!A.some((a) => a.id === id && canPick(a))) st.sel.delete(id);
     const n = st.sel.size;
+    setHTML($('#d-selhint'), A.some(canPick) && !arranging() ? html`<div class="dim small selhint">${touchUI ? 'Press and hold a tile to select it.' : 'Ctrl+click tiles to select several; Shift+click for a range.'}</div>` : '');
     setHTML($('#d-bulk'), n ? html`<div class="bulkbar"><b>${n}</b> selected<span class="spacer"></span>
       <button class="btn sm" data-act="bulk-check">${icon('refresh')} Check selected</button>
       <button class="btn warn sm" data-act="bulk-upgrade">${icon('zap')} Upgrade all packages</button>
       <button class="btn ghost sm" data-act="bulk-clear">Clear</button></div>` : '');
   }
 
+  function pick(id) {
+    st.sel.has(id) ? st.sel.delete(id) : st.sel.add(id);
+    st.anchor = id;
+    render();
+  }
+  function pickRange(card) {
+    const body = card.closest('.gbody');
+    const ids = [...body.querySelectorAll('.card[data-pick]')].map((c) => c.dataset.id);
+    const to = ids.indexOf(card.dataset.id), from = ids.indexOf(st.anchor);
+    if (from < 0) return pick(card.dataset.id);
+    ids.slice(Math.min(from, to), Math.max(from, to) + 1).forEach((id) => st.sel.add(id));
+    render();
+  }
   function clearMarks() { document.querySelectorAll('.drop-before,.drop-after,.drop-into').forEach((e) => e.classList.remove('drop-before', 'drop-after', 'drop-into')); }
   function dropTarget(e) {
     if (st.drag.type === 'agent') {
@@ -1410,6 +1427,7 @@ function Dashboard() {
         <div id="d-notice"></div><div id="d-pend"></div><div id="d-arrange-note"></div>
         <div class="stats" id="d-stats"></div>
         <div class="toolbar"><input type="search" class="search" id="d-q" placeholder="Search name, OS, IP, group…"><div class="chips" id="d-chips"></div><div class="tabs typetabs" id="d-type"></div></div>
+        <div id="d-selhint"></div>
         <div id="d-cards"></div>
         <div id="d-bulk"></div>`);
       $('#d-q').value = st.q;
@@ -1419,8 +1437,22 @@ function Dashboard() {
       c.addEventListener('dragover', onDragOver);
       c.addEventListener('drop', onDrop);
       c.addEventListener('dragend', onDragEnd);
+      // Ctrl/Shift+click selects: keep the browser from selecting text instead.
+      c.addEventListener('mousedown', (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) { if (e.target.closest('.card[data-pick]')) e.preventDefault(); } });
+      c.addEventListener('pointerdown', (e) => {
+        if (e.pointerType !== 'touch') return;
+        const card = e.target.closest('.card[data-pick]');
+        if (!card) return;
+        clearTimeout(st.press);
+        st.press = setTimeout(() => { st.pressed = card.dataset.id; pick(card.dataset.id); navigator.vibrate?.(20); }, 500);
+      });
+      for (const ev of ['pointerup', 'pointercancel', 'pointermove']) c.addEventListener(ev, (e) => { if (ev !== 'pointermove' || Math.abs(e.movementX) + Math.abs(e.movementY) > 4) clearTimeout(st.press); });
+      c.addEventListener('contextmenu', (e) => { if (st.pressed) e.preventDefault(); });
+      st.onKey = (e) => { if (e.key === 'Escape' && !modals.length && !menuEl && st.sel.size) { st.sel.clear(); render(); } };
+      document.addEventListener('keydown', st.onKey);
       if (session.initial_password) setHTML($('#d-notice'), html`<div class="notice">You are using the generated initial password. <a href="#/account">Change it in My Account</a>.</div>`);
     },
+    unmount() { document.removeEventListener('keydown', st.onKey); clearTimeout(st.press); },
     async refresh() { const d = await GET('overview'); d.groups ||= []; d.vdev = virtualDevs(d); if (!st.drag) { st.data = d; render(); } await adm.refreshTokens(); },
     acts: {
       add: () => adm.openAdd(),
@@ -1428,12 +1460,18 @@ function Dashboard() {
       filter: (t) => { st.filter = t.dataset.f; render(); },
       type: (t) => { st.type = t.dataset.t; render(); },
       fold: (t) => { const g = t.dataset.gid; st.folded.has(g) ? st.folded.delete(g) : st.folded.add(g); render(); },
-      'open-agent': (t) => { location.hash = '#/device/' + t.dataset.id; },
-      sel: (t) => { t.checked ? st.sel.add(t.dataset.id) : st.sel.delete(t.dataset.id); render(); },
+      'open-agent': (t, e) => {
+        const id = t.dataset.id;
+        if (st.pressed) { st.pressed = null; return; }
+        if (e.ctrlKey || e.metaKey) { if (t.dataset.pick) pick(id); return; }
+        if (e.shiftKey) { if (t.dataset.pick) pickRange(t); return; }
+        if (st.sel.size) { st.sel.clear(); st.anchor = null; render(); return; }
+        location.hash = '#/device/' + id;
+      },
       'sel-group': (t) => {
         const gid = t.dataset.gid;
-        const ids = st.data.agents.filter((a) => (a.group_id || '') === gid && a.status === 'active' && !isLocal(a) && matches(a)).map((a) => a.id);
-        ids.forEach((id) => (t.checked ? st.sel.add(id) : st.sel.delete(id)));
+        const ids = st.data.agents.filter((a) => (a.group_id || '') === gid && canPick(a) && matches(a)).map((a) => a.id);
+        ids.forEach((id) => (t.dataset.on ? st.sel.add(id) : st.sel.delete(id)));
         render();
       },
       approve: (t) => approveModal(st.data.agents.find((a) => a.id === t.dataset.id), st.data.groups),
@@ -1446,7 +1484,7 @@ function Dashboard() {
       'bulk-check': () => runAction([...st.sel].filter((id) => hasUpdates(st.data.agents.find((a) => a.id === id))), 'updates', 'check', {}, { open: false }),
       'bulk-upgrade': async () => {
         const names = st.data.agents.filter((a) => st.sel.has(a.id)).map((a) => a.name);
-        if (await confirmBox('Upgrade all packages?', `This runs a full package upgrade on ${nOf(names.length, 'device')}:${names.join(', ')}.`, { okText: 'Upgrade all', danger: true })) {
+        if (await confirmBox('Upgrade all packages?', `This runs a full package upgrade on ${nOf(names.length, 'device')}: ${names.join(', ')}.`, { okText: 'Upgrade all', danger: true })) {
           await runAction([...st.sel], 'updates', 'upgrade_all', {}, { open: false });
           st.sel.clear();
         }
@@ -4089,7 +4127,7 @@ function Jobs() {
       const start = Math.min(...b.map((x) => x.created));
       return html`<tr class="click batchrow" data-act="batch" data-id="${j.id}"><td><span class="fold ${shut ? 'shut' : ''}">${icon('down')}</span> <b>${j.actor === 'scheduler' ? 'Scheduled ' : ''}${jobTitle(j)}</b></td>
         <td><b>${b.length} devices</b></td><td class="nowrap">${batchStatus(b)}</td><td class="muted">${j.actor}</td><td class="muted">${when(start)}</td>
-        <td class="muted">${end ? dur(end - start) : '—'}</td></tr>
+        <td class="muted">${end ? jobDur(end - start) : '—'}</td></tr>
         ${shut ? '' : b.filter((x) => !st.active || isActive(x)).map((x) => jobRow(x, true))}`;
     };
     const actors = [...(d.users || []), 'scheduler'];
@@ -4124,7 +4162,7 @@ function Jobs() {
   return {
     interval: 3000,
     mount(el) {
-      el.innerHTML = r(html`${subTabs('activity', 'jobs')}<div class="page-head"><div><h1>Jobs</h1><div class="sub">Everything sent to agents, and what is planned</div></div></div>
+      el.innerHTML = r(html`${subTabs('activity', 'jobs')}<div class="page-head"><div><h1>Jobs</h1><div class="sub">Agent task list</div></div></div>
         <div class="tabs" id="j-tabs"></div>
         <div id="j-jobs"><div class="row" style="margin-bottom:14px;gap:14px;flex-wrap:wrap">
         <div class="chips"><button class="chip on" data-act="f" data-v="0">All</button><button class="chip" data-act="f" data-v="1">Active</button></div>

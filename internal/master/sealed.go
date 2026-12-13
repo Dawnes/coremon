@@ -3,6 +3,7 @@ package master
 // The sealed agent API: requests and replies are encrypted and signed.
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -140,7 +141,7 @@ func (s *Server) handleSealed(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		release()
-		resp, err := s.pollCore(r.Context(), env.Agent, req)
+		resp, err := s.pollCore(context.WithValue(r.Context(), connKeyCtx{}, env.Key), env.Agent, req)
 		if err != nil {
 			if r.Context().Err() == nil {
 				writeAPIError(w, err)
