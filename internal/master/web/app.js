@@ -107,6 +107,8 @@ function dur(s) {
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
 }
+const jobDur = (s) => (s < 1 ? '<1s' : s < 60 ? `${Math.round(s)}s` : dur(s));
+const nOf = (n, w) => `${n} ${n === 1 ? w : w + 's'}`;
 function bytes(n) {
   if (!n) return '—';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -332,6 +334,11 @@ function confirmBox(title, body, { okText = 'Confirm', danger = false } = {}) {
   });
 }
 document.addEventListener('keydown', (e) => {
+  if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !modals.length && !e.target.closest?.('input, textarea, select, [contenteditable]')) {
+    const box = $('#view input[type="search"]');
+    if (box) { e.preventDefault(); box.focus(); box.select(); }
+    return;
+  }
   if (e.key !== 'Escape') return;
   if (menuEl) closeMenu(); else closeModal();
 });
@@ -432,7 +439,7 @@ function jobParams(j) {
   if (j.type !== 'action' || !j.params) return '';
   try {
     const p = typeof j.params === 'string' ? JSON.parse(j.params) : j.params;
-    if (p.packages) return `${p.packages.length} package(s): ${p.packages.join(', ')}`;
+    if (p.packages) return `${nOf(p.packages.length, 'package')}:${p.packages.join(', ')}`;
     const s = JSON.stringify(p);
     return s === '{}' ? '' : s;
   } catch { return ''; }
@@ -469,7 +476,7 @@ function openJob(id) {
         offset = d.offset;
         if (atBottom) term.scrollTop = term.scrollHeight;
       }
-      const t = j.finished ? `finished ${fmtDate(j.finished, true)} · took ${dur(j.finished - (j.started || j.created))}` : j.started ? `started ${fmtDate(j.started, true)}` : `queued ${fmtDate(j.created, true)} - waiting for agent`;
+      const t = j.finished ? `finished ${fmtDate(j.finished, true)} · took ${jobDur(j.finished - (j.started || j.created))}` : j.started ? `started ${fmtDate(j.started, true)}` : `queued ${fmtDate(j.created, true)} - waiting for agent`;
       $('#jm-time', m.el).textContent = t;
       $('#jm-err', m.el).textContent = j.error || '';
       if (!term.childElementCount && j.status === 'queued') term.innerHTML = '<span class="dim">Waiting for the agent to pick up this job…</span>';
@@ -861,11 +868,17 @@ function agentDot(a) {
     const L = a.local, p = probeOut(a);
     if (p) return html`<span class="dot unk" title="${unknownText(p)}"></span>`;
     if (!L.checked) return html`<span class="dot pend" title="${L.fails ? 'no answer yet' : 'waiting for the first ping'}"></span>`;
-    return html`<span class="dot ${L.up ? 'on' : 'off'}" title="${L.up ? 'up: answers ping' : 'down since ' + fmtDate(L.since)}"></span>`;
+    return L.up ? upDot(a, 'up: answers ping') : html`<span class="dot off" title="down since ${fmtDate(L.since)}"></span>`;
   }
   if (a.status === 'pending') return html`<span class="dot pend" title="pending approval"></span>`;
   if (a.status === 'report_only') return html`<span class="dot pause" title="${a.report_locked ? 'report locked' : 'report only'}${a.online ? '' : ' · offline'}"></span>`;
-  return html`<span class="dot ${a.online ? 'on' : 'off'}" title="${a.online ? 'online' : 'offline since ' + fmtDate(a.last_seen)}"></span>`;
+  return a.online ? upDot(a, 'online') : html`<span class="dot off" title="offline since ${fmtDate(a.last_seen)}"></span>`;
+}
+// Up but not fine: the dot shows the state's colour, so a green dot never sits next to Problem.
+function upDot(a, word) {
+  const s = devState(a)?.s;
+  const cls = s === 'prob' ? 'prob' : s === 'att' ? 'att' : 'on';
+  return html`<span class="dot ${cls}" title="${word}${cls === 'on' ? '' : ' · ' + STATE[s][0]}"></span>`;
 }
 function osLabel(f) { return f.os_name || [f.os_id, f.os_version].filter(Boolean).join(' ') || 'unknown OS'; }
 function platformLabel(f) { return f?.platform ? [f.platform.name, f.platform.version].filter(Boolean).join(' ') : '—'; }
@@ -906,10 +919,11 @@ function healthBadges(a) {
   if (h?.auto_updates === 'on') out.push(html`<span class="badge info xs" title="Automatic updates (${autoTool(a.facts)}) are on">auto</span>`);
   return out;
 }
+const firstIP = (ips) => (ips || []).find((ip) => ip.includes('.')) || (ips || [])[0] || '';
 function ipLabel(f) {
   const ips = f.ips || [];
   if (!ips.length) return html`<span class="dim">—</span>`;
-  const first = ips.find((ip) => ip.includes('.')) || ips[0];
+  const first = firstIP(ips);
   const more = ips.length - 1;
   return html`<span class="ip" title="${ips.join('\n')}">${first}${more ? html` <span class="dim">+${more}</span>` : ''}</span>`;
 }
@@ -1013,7 +1027,7 @@ async function runAction(ids, feature, action, params, { open = true } = {}) {
   const res = await POST('actions', { agent_ids: ids, feature, action, params });
   (res.errors || []).forEach((e) => toast(e, 'err'));
   if (res.jobs?.length) {
-    toast(`${res.jobs.length} job(s) queued`, 'ok');
+    toast(`${nOf(res.jobs.length, 'job')} queued`, 'ok');
     if (open && res.jobs.length === 1) openJob(res.jobs[0]);
   }
   view?.refresh?.();
@@ -1063,7 +1077,7 @@ async function saveLayout(groupsOrder, lists) {
   await POST('layout', body);
 }
 
-const FILTER_CHIPS = [['all', 'No filter'], ['problem', 'Problem'], ['attention', 'Attention'], ['down', 'Down'], ['reboot', 'Reboot']];
+const FILTER_CHIPS = [['all', 'All'], ['problem', 'Problem'], ['attention', 'Attention'], ['down', 'Down'], ['reboot', 'Reboot']];
 const TYPE_TABS = [['all', 'All'], ['agent', 'Agents'], ['local', 'Agentless'], ['virtual', 'Virtual']];
 const listMem = { overview: {}, devices: {} };
 const typeTabs = (cur) => TYPE_TABS.map(([k, l]) => html`<button class="${cur === k ? 'on' : ''}" data-act="type" data-t="${k}">${l}</button>`);
@@ -1432,7 +1446,7 @@ function Dashboard() {
       'bulk-check': () => runAction([...st.sel].filter((id) => hasUpdates(st.data.agents.find((a) => a.id === id))), 'updates', 'check', {}, { open: false }),
       'bulk-upgrade': async () => {
         const names = st.data.agents.filter((a) => st.sel.has(a.id)).map((a) => a.name);
-        if (await confirmBox('Upgrade all packages?', `This runs a full package upgrade on ${names.length} device(s): ${names.join(', ')}.`, { okText: 'Upgrade all', danger: true })) {
+        if (await confirmBox('Upgrade all packages?', `This runs a full package upgrade on ${nOf(names.length, 'device')}:${names.join(', ')}.`, { okText: 'Upgrade all', danger: true })) {
           await runAction([...st.sel], 'updates', 'upgrade_all', {}, { open: false });
           st.sel.clear();
         }
@@ -1478,7 +1492,7 @@ function DeviceList([, cmd]) {
     ['status', '●', (a) => statusText(a), 'dotcol'],
     ['name', 'Name', (a) => a.name, ''],
     ['state', 'State', (a) => { const ds = devState(a); return ds ? STATE_RANK[ds.s] : -1; }, ''],
-    ['ip', 'IP', (a) => (a.facts.ips || [])[0] || '', 'opt'],
+    ['ip', 'IP', (a) => firstIP(a.facts.ips), 'opt'],
     ['os', 'OS', (a) => (isVirtual(a) ? '~virtual' : isLocal(a) ? '~local' : osShort(a.facts)), 'opt'],
     ['stats', 'Stats', (a) => (isLocal(a) || isVirtual(a) ? -1 : (a.checks?.stats || []).reduce((n, x) => n + (x.s === 'down' ? 10 : 1), 0)), 'opt statcol'],
     ['updates', 'Updates', (a) => a.updates?.total ?? -1, 'num'],
@@ -1557,7 +1571,7 @@ function DeviceList([, cmd]) {
       <td class="nowrap" title="${statusText(a)}${a.below_min ? ` (agent ${a.core_version}, lowest allowed ${a.min_agent})` : ''}">${agentDot(a)}${statusText(a) === 'online' || statusText(a) === '' ? '' : html` <span class="small ${a.maint ? 'c-blue' : a.unreach ? 'c-unr' : statusText(a) === 'unknown' ? 'dim' : a.status === 'pending' || a.status === 'report_only' || a.below_min || statusText(a) === 'waiting' || statusText(a) === 'partly online' || / (service|check)s? down/.test(statusText(a)) ? 'c-amber' : 'c-red'}">${statusText(a)}</span>`}</td>
       <td class="nowrap">${can ? html`<button type="button" class="foldbtn ${open ? 'open' : ''}" data-act="fold" data-id="${a.id}" title="${open ? 'Hide' : 'Show'} its services">${icon('chev')}</button>` : html`<span class="foldsp"></span>`}<a href="${a.upstream ? '#/settings/upstream' : `#/device/${a.id}`}"><b>${a.name}</b></a>${a.ip_conflicts?.length ? html` <span class="badge sec xs" title="${a.ip_conflicts.map((c) => `IP ${c.ip} is also used by ${c.name}`).join('\n')}">IP also used</span>` : ''}</td>
       <td class="nowrap">${isVirtual(a) ? html`<span class="dim">—</span>` : stateBadge(devState(a))}</td>
-      <td class="opt small nowrap">${(f.ips || [])[0] || (isVirtual(a) ? html`<span class="dim">—</span>` : '')}${a.local?.resolved ? html` <span class="dim" title="The address the last check went to">→ ${a.local.resolved}</span>` : ''}</td>
+      <td class="opt small nowrap">${isVirtual(a) ? html`<span class="dim">—</span>` : (f.ips || []).length ? ipLabel(f) : ''}${a.local?.resolved ? html` <span class="dim" title="The address the last check went to">→ ${a.local.resolved}</span>` : ''}</td>
       <td class="opt nowrap" title="${a.below_min || isLocal(a) || isVirtual(a) ? '' : osLabel(f)}">${a.upstream ? html`<span class="dim" title="The internet connection, pinged by the master (Settings → Upstream)">upstream</span>` : isVirtual(a) ? html`<span class="dim" title="Virtual device: not checked">virtual</span>` : isLocal(a) ? html`<span class="dim" title="Monitored by the master with a ping; no agent">agentless</span>` : a.below_min ? html`<span class="dim">—</span>` : clipText(osShort(f), 14)}</td>
       <td class="opt nowrap statcol">${isVirtual(a) ? html`<span class="dim">—</span>` : statLetters(a)}</td>
       <td class="num"><b class="${u?.security ? 'c-red' : u?.total ? 'c-amber' : 'dim'}">${u ? u.total : '—'}</b></td>
@@ -2104,11 +2118,11 @@ function AgentPage([id, tab]) {
         <div class="headinfo"><div class="row">${agentDot(a)}<h1>${a.name}</h1>
           ${a.status === 'report_only' ? roBadge(a) : ''}${a.status === 'pending' ? html`<span class="badge upd">pending approval</span>` : ''}
           <span class="tag">${icon('folder')} ${g ? g.name : 'Ungrouped'}</span>${verPill(a)}</div>
-          <div class="sub" title="${a.below_min ? '' : `${osLabel(f)} · ${f.kernel || ''} · ${f.arch} · ${f.virt}`}">${a.below_min ? html`agent ${a.core_version} · upgrade only · ${a.online ? 'online' : raw('offline, last seen ' + r(when(a.last_seen)))}` : html`${osLabel(f)} · ${f.kernel || ''} · ${f.arch} · ${f.virt} · <span title="${lastReboot(a)}">${a.online ? 'online, up ' + dur(f.uptime_sec) : raw('offline, last seen ' + r(when(a.last_seen)))}</span>`}</div>
+          <div class="sub">${a.below_min ? html`agent ${a.core_version} · upgrade only · ${a.online ? 'online' : raw('offline, last seen ' + r(when(a.last_seen)))}` : html`${[osLabel(f), f.kernel, f.arch, f.virt].filter(Boolean).join(' · ')} · <span title="${lastReboot(a)}">${a.online ? 'online, up ' + dur(f.uptime_sec) : raw('offline, last seen ' + r(when(a.last_seen)))}</span>`}</div>
           ${a.status !== 'pending' ? viaLine(a) : ''}
           ${cdown ? html`<div class="sub"><a href="#" class="c-red" data-act="tab" data-t="services">${checksDownText(cdown)}</a>${cdown.L.svc_fail ? html` · <span class="c-red">${cdown.L.svc_fail.name}: ${cdown.L.svc_fail.error || 'down'}</span>` : cdown.ping ? html` · <span class="c-red">ping: ${cdown.L.ping_info.last_error || 'no answer'}</span>` : ''}</div>` : ''}</div>
         <span class="spacer"></span>
-        ${a.busy ? html`<span class="row muted"><span class="spin"></span>${a.busy} job(s) active</span>` : ''}
+        ${a.busy ? html`<span class="row muted"><span class="spin"></span>${nOf(a.busy, 'job')} active</span>` : ''}
         ${!a.removing && !a.below_min ? html`<button class="btn sm" data-act="ping" title="Check the connection and keys with the agent now; nothing is done on the device">${icon('pulse')} Ping</button>` : ''}
         ${st.data?.console && a.status === 'active' && !a.removing && !a.below_min ? html`<button class="btn sm" data-act="console" ${a.online && !a.agent_report_only && !a.console_disabled ? '' : 'disabled'}
           title="${a.console_disabled ? 'The console is disabled on this device' : a.online ? 'Type commands that run on this device' : 'The device is offline'}">${icon('terminal')} Console</button>` : ''}
@@ -2220,7 +2234,7 @@ function AgentPage([id, tab]) {
     const jobs = st.data.jobs;
     if (!jobs.length) return html`<div class="panel empty">No jobs yet.</div>`;
     return html`<div class="panel"><table class="tbl"><thead><tr><th>Job</th><th>Status</th><th>By</th><th>Created</th><th>Duration</th></tr></thead>
-      <tbody>${jobs.map((j) => html`<tr class="click" data-act="open-job" data-id="${j.id}"><td><b>${jobTitle(j)}</b><div class="dim small">${jobParams(j)}</div></td><td>${statusBadge(j.status)}</td><td class="muted">${j.actor}</td><td class="muted">${when(j.created)}</td><td class="muted">${j.finished ? dur(j.finished - (j.started || j.created)) : '—'}</td></tr>`)}</tbody></table></div>`;
+      <tbody>${jobs.map((j) => html`<tr class="click" data-act="open-job" data-id="${j.id}"><td><b>${jobTitle(j)}</b><div class="dim small">${jobParams(j)}</div></td><td>${statusBadge(j.status)}</td><td class="muted">${j.actor}</td><td class="muted">${when(j.created)}</td><td class="muted">${j.finished ? jobDur(j.finished - (j.started || j.created)) : '—'}</td></tr>`)}</tbody></table></div>`;
   }
   function appsTab(a) {
     let s = null;
@@ -2587,7 +2601,7 @@ function AgentPage([id, tab]) {
       install: async () => {
         const pk = [...st.sel];
         if (!pk.length) return;
-        if (await confirmBox(`Install ${pk.length} update(s) on ${a().name}?`, pk.join(', '), { okText: 'Install' })) {
+        if (await confirmBox(`Install ${nOf(pk.length, 'update')} on${a().name}?`, pk.join(', '), { okText: 'Install' })) {
           await runAction([id], 'updates', 'install', { packages: pk });
           st.sel.clear();
         }
@@ -2595,7 +2609,7 @@ function AgentPage([id, tab]) {
       'upgrade-all': async () => {
         const s = upd();
         const extra = s?.removals?.length ? ` It will also REMOVE: ${s.removals.join(', ')}.` : '';
-        if (await confirmBox(`Upgrade all packages on ${a().name}?`, `${s?.total || 0} package(s) will be upgraded.${extra}`, { okText: 'Upgrade all', danger: true })) {
+        if (await confirmBox(`Upgrade all packages on ${a().name}?`, `${nOf(s?.total || 0, 'package')} will be upgraded.${extra}`, { okText: 'Upgrade all', danger: true })) {
           await runAction([id], 'updates', 'upgrade_all', {});
         }
       },
@@ -3842,7 +3856,7 @@ function GroupingPage() {
       'g-delete': async (t) => {
         const gid = t.dataset.gid;
         const n = devices(st.data).filter((a) => a.group_id === gid).length;
-        if (!(await confirmBox(`Delete group ${groupName(gid)}?`, n ? `Its ${n} device(s) move to Ungrouped.` : 'The group is empty.', { okText: 'Delete group', danger: true }))) return;
+        if (!(await confirmBox(`Delete group ${groupName(gid)}?`, n ? `Its ${nOf(n, 'device')} ${n === 1 ? 'moves' : 'move'} to Ungrouped.` : 'The group is empty.', { okText: 'Delete group', danger: true }))) return;
         await POST(`groups/${gid}/delete`); view.refresh();
       },
       'g-move': async (t) => {
@@ -4068,7 +4082,7 @@ function Jobs() {
     const jobRow = (j, sub) => html`<tr class="click ${sub ? 'subrow' : ''}" data-act="open-job" data-id="${j.id}"><td><b>${jobTitle(j)}</b><div class="dim small">${jobParams(j)}${j.error ? html` <span style="color:var(--red)">${j.error}</span>` : ''}</div></td>
         <td>${sysCell(j)}</td>
         <td>${statusBadge(j.status)}</td><td class="muted">${j.actor}</td><td class="muted">${when(j.created)}</td>
-        <td class="muted">${j.finished ? dur(j.finished - (j.started || j.created)) : '—'}</td></tr>`;
+        <td class="muted">${j.finished ? jobDur(j.finished - (j.started || j.created)) : '—'}</td></tr>`;
     const batchRow = (j) => {
       const b = j.batch, shut = !open.has(j.id);
       const end = b.every((x) => x.finished) ? Math.max(...b.map((x) => x.finished)) : 0;
@@ -5726,7 +5740,7 @@ function SettingsIdentity() {
           ${d.next ? html`<div class="keyrow"><span class="klbl">New key</span><code class="mono">sha256//${d.next}</code><span class="dim small">generated ${fmtDate(d.next_at)}</span></div>` : ''}`
         : html`<div class="dim small" style="margin-top:12px">Key fingerprints are shown to administrators only.${d.rotating ? ` A new key was generated ${fmtDate(d.next_at)} and is being handed to the devices.` : ''}</div>`}
         ${canChange() ? html`<div class="row" style="margin-top:14px">
-          ${d.rotating ? html`<span class="muted small">${ready} of ${d.agents.length} device(s) have the new key.</span><span class="spacer"></span>
+          ${d.rotating ? html`<span class="muted small">${ready} of ${nOf(d.agents.length, 'device')} have the new key.</span><span class="spacer"></span>
               <button class="btn ghost" data-act="cancel-key">Cancel</button>
               <button class="btn primary" data-act="switch-key">${icon('refresh')} Switch to new key</button>`
             : html`<span class="muted small">Generate a new key if the current one may have leaked. Nothing changes until you switch.</span><span class="spacer"></span>
@@ -5845,7 +5859,7 @@ function SettingsIdentity() {
         }
         await new Promise((resolve) => {
           openModal(html`<h3>Not all devices have the new key</h3>
-            <div class="notice red" style="margin:12px 0 0">These ${missing.length} device(s) have not reported the new key and will <b>lose contact</b> after the switch:
+            <div class="notice red" style="margin:12px 0 0">${missing.length === 1 ? 'This device has' : `These ${missing.length} devices have`} not reported the new key and will <b>lose contact</b> after the switch:
               <ul>${missing.map((a) => html`<li><b>${a.name}</b> — ${a.online ? 'waiting for the new key' : 'offline'}</li>`)}</ul>
               They can be reconnected later with a new install command.</div>
             <div class="actions"><button class="btn primary" data-act="no" autofocus>Cancel</button><button class="btn danger" data-act="yes">Switch anyway</button></div>`, {

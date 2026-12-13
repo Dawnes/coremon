@@ -95,7 +95,7 @@ func (s *Server) lockIntake(a *Agent, locked bool) {
 	detail := "already report only"
 	if a.Status == StatusActive {
 		a.Status = StatusReportOnly
-		detail = fmt.Sprintf("set to report only, %d queued job(s) cancelled", s.cancelQueued(a, "report only is locked on the device"))
+		detail = "set to report only, " + plural(s.cancelQueued(a, "report only is locked on the device"), "queued job") + " cancelled"
 		s.st.markDirty()
 	}
 	s.audit.writeAgent("agent", "", "agent.report_locked", a, "report-only locked on the device: "+detail)
@@ -236,7 +236,7 @@ func (s *Server) enrollCore(req proto.EnrollRequest, ip, agentKey string) (*prot
 
 func (s *Server) flushEnrolls(now time.Time) {
 	for ip, n := range s.enrolls.flush(now) {
-		s.audit.write("agent", ip, "enroll.rejected", "", fmt.Sprintf("%d more rejected registration attempt(s) from this address in %d minutes", n, int(enrollWindow/time.Minute)))
+		s.audit.write("agent", ip, "enroll.rejected", "", fmt.Sprintf("%s from this address in %d minutes", plural(n, "more rejected registration attempt"), int(enrollWindow/time.Minute)))
 	}
 }
 

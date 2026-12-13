@@ -156,7 +156,7 @@ func TestReportOnly(t *testing.T) {
 		t.Fatalf("allow changes must tell the agent: %+v", back)
 	}
 	e := s.audit.list("a_1", "", 10)
-	if len(e) < 2 || e[0].Action != "agent.allow_changes" || e[1].Action != "agent.report_only" || !strings.Contains(e[1].Detail, "1 queued job(s) cancelled") {
+	if len(e) < 2 || e[0].Action != "agent.allow_changes" || e[1].Action != "agent.report_only" || !strings.Contains(e[1].Detail, "1 queued job cancelled") {
 		t.Errorf("audit: %+v", e)
 	}
 }

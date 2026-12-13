@@ -873,7 +873,7 @@ func (s *Server) fetchRecords(ctx context.Context, need map[string]string) error
 	}
 	wg.Wait()
 	if failed > 0 {
-		return fmt.Errorf("%d record(s) could not be fetched, e.g. %w", failed, firstErr)
+		return fmt.Errorf("%s could not be fetched, e.g. %w", plural(failed, "record"), firstErr)
 	}
 	return nil
 }

@@ -351,7 +351,7 @@ func (s *Server) handleAgentUpdate(w http.ResponseWriter, r *http.Request) {
 
 			n := s.cancelQueued(a, "device set to report only")
 			j = s.syncMode(a, actor(r))
-			s.audit.writeJob(actor(r), clientIP(r), "agent.report_only", a, fmt.Sprintf("%d queued job(s) cancelled", n), j)
+			s.audit.writeJob(actor(r), clientIP(r), "agent.report_only", a, plural(n, "queued job")+" cancelled", j)
 		case !*req.ReportOnly && a.Status != StatusActive:
 			if a.ReportLock {
 				http.Error(w, "report only is locked on the device itself (report_only_locked in its agent.json); remove the lock there first", http.StatusConflict)
@@ -935,7 +935,7 @@ func (s *Server) handleGroupDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.st.st.Groups = groups
 	s.st.markDirty()
-	s.audit.write(actor(r), clientIP(r), "group.deleted", g.Name, fmt.Sprintf("%d device(s) moved to Ungrouped", moved))
+	s.audit.write(actor(r), clientIP(r), "group.deleted", g.Name, plural(moved, "device")+" moved to Ungrouped")
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

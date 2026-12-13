@@ -147,7 +147,7 @@ select.sm { height: 30px; padding: 0 8px; font-size: 12.5px; }
 .page-head .spacer { flex: 1; }
 
 .syshead .headinfo { flex: 1 1 0; min-width: 240px; }
-.syshead .headinfo .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.syshead .headinfo .sub { overflow-wrap: anywhere; }
 .syshead > .btn { flex-shrink: 0; }
 
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); backdrop-filter: var(--glass); box-shadow: 0 10px 40px -20px rgba(0, 0, 0, 0.6); }
@@ -232,7 +232,7 @@ input[type=checkbox] { accent-color: var(--cyan); width: 16px; height: 16px; cur
   box-shadow: var(--shadow-xs); transition: background .12s, border-color .12s, color .12s, opacity .12s;
 }
 .btn:hover:not(:disabled) { background: var(--accent); }
-.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
 .btn svg { width: 16px; height: 16px; flex: none; }
 .btn.primary { border-color: rgba(74, 222, 128, 0.3); color: #86efac; background: rgba(34, 197, 94, 0.1); }
 .btn.primary:hover:not(:disabled) { background: rgba(34, 197, 94, 0.2); }
@@ -242,6 +242,7 @@ input[type=checkbox] { accent-color: var(--cyan); width: 16px; height: 16px; cur
 .btn.warn:hover:not(:disabled) { background: rgba(251, 191, 36, 0.16); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); box-shadow: none; }
 .btn.ghost:hover:not(:disabled) { color: var(--text); background: var(--accent); }
+.btn.ghost:disabled { opacity: 0.25; }
 .btn.sm { height: 32px; padding: 0 12px; gap: 6px; font-size: 13px; }
 .btn.sm.iconbtn, .iconbtn { padding: 0; width: 32px; }
 
@@ -282,6 +283,7 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 .dot.pause { background: var(--blue); }
 .dot.unk { background: #94a3b8; box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.15); }
 .dot.att { background: var(--amber); box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.15); }
+.dot.prob { background: var(--red); box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.15); }
 .dot.maint { background: var(--blue); box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.25); }
 .dot.unr { background: var(--unr); box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.2); }
 @keyframes pulse { 50% { opacity: 0.45; } }
