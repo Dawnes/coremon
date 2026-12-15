@@ -23,8 +23,8 @@ func TestPortList(t *testing.T) {
 		}
 		seen[p.Port] = true
 	}
-	if len(scanPorts) != 86 {
-		t.Errorf("%d ports, want 86", len(scanPorts))
+	if len(scanPorts) != 50 {
+		t.Errorf("%d ports, want 50", len(scanPorts))
 	}
 	if portLabel(9090) != "9090 (cockpit / prometheus)" || seen[9100] {
 		t.Errorf("labels: %s, 9100 listed %v", portLabel(9090), seen[9100])
@@ -117,13 +117,13 @@ func TestPortScanByProbe(t *testing.T) {
 	}
 
 	res, _ := json.Marshal(proto.PortScanResult{Hosts: []proto.PortHost{
-		{ID: "l_cam", IP: "10.50.0.9", Open: []int{554, 80, 80, 4444}}, // 4444 was not asked for
+		{ID: "l_cam", IP: "10.50.0.9", Open: []int{80, 22, 80, 4444}}, // 4444 was not asked for
 		{ID: "l_nas", Error: "nas.lan is not found in DNS", Open: []int{}},
 		{ID: "l_other", IP: "10.50.0.1", Open: []int{22}},
 	}})
 	s.resultCore("a_p", proto.Result{CommandID: cmds[0].ID, OK: true, Data: res}, "")
 	cam, nas := s.ports.f.Devs["l_cam"], s.ports.f.Devs["l_nas"]
-	if cam == nil || fmt.Sprint(cam.Open) != "[80 554]" || cam.By != "a_p" || nas == nil || nas.Err == "" || s.ports.f.Devs["l_other"] != nil {
+	if cam == nil || fmt.Sprint(cam.Open) != "[22 80]" || cam.By != "a_p" || nas == nil || nas.Err == "" || s.ports.f.Devs["l_other"] != nil {
 		t.Fatalf("stored: %+v %+v %v", cam, nas, s.ports.f.Devs)
 	}
 

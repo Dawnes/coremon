@@ -4559,7 +4559,7 @@ function NetScanPage() {
         <label class="ntitle" for="ns-dh">Detailed scan</label>
         <div class="row" style="gap:14px"><label class="minisw"><input type="checkbox" name="detail" ${s.detail_off ? '' : 'checked'}><span class="track"></span><span class="on">On</span><span class="off">Off</span></label>
           <select id="ns-dh" name="dh" style="width:220px">${st.d.detail_hours.map((v) => html`<option value="${v}" ${v === s.detail_hours ? 'selected' : ''}>every ${v} hours</option>`)}</select></div>
-        <div class="nhint">Tries ${st.d.detail_ports} well-known TCP ports of every address that answered the ping, to show what a device may run. A new address is scanned right after the sweep that found it. Devices checked by an agent are scanned by that agent. The open ports are shown on the device page and in the Matrix.</div>
+        <div class="nhint">Scans devices for open ports to show what they may run.</div>
       </section>
       <section>
         <div class="ntitle">Also count ARP answers</div>

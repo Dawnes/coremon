@@ -34,24 +34,15 @@ type scanPort struct {
 // Each port once; where two things commonly use it, both names.
 var scanPorts = []scanPort{
 	{21, "ftp"}, {22, "ssh"}, {23, "telnet"}, {25, "smtp"}, {53, "dns"}, {80, "http"}, {88, "kerberos"},
-	{110, "pop3"}, {111, "rpcbind"}, {139, "netbios"}, {143, "imap"}, {389, "ldap"}, {443, "https"},
-	{445, "smb"}, {465, "smtps"}, {548, "afp"}, {554, "rtsp"}, {587, "submission"}, {636, "ldaps"},
-	{853, "dns-over-tls"}, {873, "rsync"}, {902, "vmware esxi"}, {990, "ftps"}, {993, "imaps"},
-	{995, "pop3s"}, {1194, "openvpn"}, {1400, "sonos"}, {1433, "mssql"}, {1521, "oracle"},
-	{1723, "pptp"}, {1880, "node-red"}, {1883, "mqtt"}, {2049, "nfs"}, {2375, "docker"},
-	{2376, "docker-tls"}, {3000, "http-alt"}, {3260, "iscsi"}, {3268, "global catalog"},
-	{3306, "mysql / mariadb"}, {3389, "rdp"}, {5000, "synology"}, {5001, "synology-https"},
-	{5055, "overseerr"}, {5432, "postgresql"}, {5672, "amqp"}, {5900, "vnc"}, {5901, "vnc"},
-	{5985, "winrm"}, {5986, "winrm-https"}, {6379, "redis"}, {6443, "kubernetes-api"},
-	{7878, "radarr"}, {8000, "http-alt"}, {8006, "proxmox"}, {8007, "proxmox backup"},
-	{8008, "http-alt"}, {8009, "chromecast"}, {8080, "http-alt"}, {8081, "http-alt"},
-	{8096, "jellyfin / emby"}, {8112, "deluge"}, {8123, "home assistant"}, {8291, "mikrotik winbox"},
-	{8384, "syncthing"}, {8443, "https-alt"}, {8686, "lidarr"}, {8728, "mikrotik api"},
-	{8880, "unifi"}, {8883, "mqtts"}, {8888, "http-alt"}, {8920, "jellyfin-https"},
-	{8989, "sonarr"}, {9000, "http-alt"}, {9090, "cockpit / prometheus"}, {9091, "transmission"},
-	{9092, "kafka"}, {9200, "elasticsearch"}, {9443, "https-alt"}, {9696, "prowlarr"},
-	{10000, "webmin"}, {11211, "memcached"}, {15672, "rabbitmq"}, {22000, "syncthing"},
-	{27017, "mongodb"}, {32400, "plex"}, {37777, "dahua"},
+	{110, "pop3"}, {139, "netbios"}, {143, "imap"}, {389, "ldap"}, {443, "https"}, {445, "smb"},
+	{465, "smtps"}, {636, "ldaps"}, {873, "rsync"}, {990, "ftps"}, {993, "imaps"}, {995, "pop3s"},
+	{1433, "mssql"}, {1521, "oracle"}, {1883, "mqtt"}, {2049, "nfs"}, {2375, "docker"},
+	{2376, "docker-tls"}, {3000, "http-alt"}, {3268, "global catalog"}, {3306, "mysql / mariadb"},
+	{3389, "rdp"}, {5000, "synology"}, {5001, "synology-https"}, {5432, "postgresql"},
+	{5900, "vnc"}, {5901, "vnc"}, {5985, "winrm"}, {5986, "winrm-https"}, {6443, "kubernetes-api"},
+	{8000, "http-alt"}, {8006, "proxmox"}, {8007, "proxmox backup"}, {8008, "http-alt"},
+	{8080, "http-alt"}, {8081, "http-alt"}, {8443, "https-alt"}, {8883, "mqtts"}, {8888, "http-alt"},
+	{9000, "http-alt"}, {9090, "cockpit / prometheus"}, {9443, "https-alt"}, {10000, "webmin"},
 }
 
 var detailHours = []int{3, 12, 24, 48, 168}

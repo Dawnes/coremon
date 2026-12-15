@@ -776,8 +776,8 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]any{"settings": cfg, "hosts": out, "log": netLog, "dhcp_use": dhcpUse, "macs": s.macViews(out, m, own), "status": status, "intervals": netScanIntervals,
-		"detail_hours": detailHours, "detail_ports": len(scanPorts),
-		"limits": map[string]int{"keep_max": maxNetKeep, "subnets_max": maxNetSubnets, "prefix_min": minNetPrefix, "prefix_max": maxNetPrefix}})
+		"detail_hours": detailHours,
+		"limits":       map[string]int{"keep_max": maxNetKeep, "subnets_max": maxNetSubnets, "prefix_min": minNetPrefix, "prefix_max": maxNetPrefix}})
 }
 
 func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
