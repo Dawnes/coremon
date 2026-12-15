@@ -308,7 +308,7 @@ type State struct {
 	LoginsFilled bool `json:"logins_filled,omitempty"`
 }
 
-const maxJobs = 2000
+const maxJobs = 3000
 
 type store struct {
 	mu          sync.Mutex
@@ -456,10 +456,17 @@ func (s *store) jobLogPath(id string) string { return filepath.Join(s.dir, "jobs
 func (s *store) addJob(j *Job) {
 	s.st.Jobs = append(s.st.Jobs, j)
 	if n := len(s.st.Jobs) - maxJobs; n > 0 {
-		for _, old := range s.st.Jobs[:n] {
-			os.Remove(s.jobLogPath(old.ID))
+		// Only finished jobs make room, oldest first: queued and running ones stay.
+		keep := make([]*Job, 0, len(s.st.Jobs))
+		for _, old := range s.st.Jobs {
+			if n > 0 && old.done() {
+				os.Remove(s.jobLogPath(old.ID))
+				n--
+				continue
+			}
+			keep = append(keep, old)
 		}
-		s.st.Jobs = append([]*Job(nil), s.st.Jobs[n:]...)
+		s.st.Jobs = keep
 	}
 	s.markJobs()
 }

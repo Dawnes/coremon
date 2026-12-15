@@ -76,6 +76,7 @@ type agentView struct {
 	Unreach      *devRef                    `json:"unreach,omitempty"`     // down, cut off behind this device (down or in maintenance)
 	Disks        []proto.DiskInfo           `json:"disks,omitempty"`       // agent device page: its filesystems, for a Disk space service
 	Guests       *guestsView                `json:"guests,omitempty"`      // agent device page, Proxmox VE host: its containers and VMs
+	Ports        *portsView                 `json:"ports,omitempty"`       // device page: the detailed scan
 }
 
 func (s *Server) setVia(v *agentView, via string, down, full bool) {
@@ -119,9 +120,13 @@ func (s *Server) view(a *Agent, full bool) agentView {
 			v.Updates = &u
 		}
 	}
-	for _, j := range s.st.st.Jobs {
-		if j.AgentID == a.ID && !j.done() {
-			v.Busy++
+	if s.ovBusy != nil {
+		v.Busy = s.ovBusy[a.ID]
+	} else {
+		for _, j := range s.st.st.Jobs {
+			if j.AgentID == a.ID && !j.done() {
+				v.Busy++
+			}
 		}
 	}
 	if full {
@@ -189,9 +194,24 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			upd = map[string]any{"version": o.Version, "test": o.Path != ""}
 		}
 	}
+	updJSON, _ := json.Marshal(upd)
+	s.ov.serve(w, r, updJSON, s.buildOverview)
+}
+
+// buildOverview: everything of the overview that is the same for every user.
+func (s *Server) buildOverview() []byte {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
-	agents := []agentView{}
+	active := 0
+	s.ovBusy = map[string]int{}
+	for _, j := range s.st.st.Jobs {
+		if !j.done() {
+			active++
+			s.ovBusy[j.AgentID]++
+		}
+	}
+	defer func() { s.ovBusy = nil }()
+	agents := make([]agentView, 0, len(s.st.st.Agents)+len(s.st.st.Locals))
 	for _, a := range s.st.st.Agents {
 		agents = append(agents, s.view(a, false))
 	}
@@ -199,18 +219,13 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		agents = append(agents, s.localDeviceView(d, false))
 	}
 	s.sortViews(agents)
-	active := 0
-	for _, j := range s.st.st.Jobs {
-		if !j.done() {
-			active++
-		}
-	}
-	writeJSON(w, map[string]any{
+	b, _ := json.Marshal(map[string]any{
 		"agents": agents, "groups": s.st.st.Groups, "active_jobs": active, "server_time": time.Now().Unix(),
 		"settings": s.st.st.Settings, "repo": s.repo.summary(),
 		"virtuals": s.virtualViews(), "upstream": s.upstreamView(), "gateway": s.gateway(),
-		"master_update": upd, "agent_max": maxAgentDevices,
+		"agent_max": maxAgentDevices,
 	})
+	return b
 }
 
 func (s *Server) agentOr404(w http.ResponseWriter, r *http.Request) *Agent {
@@ -243,7 +258,9 @@ func (s *Server) handleAgentGet(w http.ResponseWriter, r *http.Request) {
 		"retries_max": maxSvcRetries, "retries": defaultSvcRetries, "timeout_min": minSvcTimeout, "timeout_max": maxSvcTimeout, "timeout": defaultSvcTimeout,
 		"ping_interval": s.st.st.Local.IntervalSec, "ping_down_after": s.st.st.Local.DownAfter}
 	if d := s.st.st.Locals[r.PathValue("id")]; d != nil {
-		writeJSON(w, map[string]any{"agent": s.localDeviceView(d, true), "jobs": []*Job{}, "repo": s.repo.summary(), "groups": s.st.st.Groups,
+		v := s.localDeviceView(d, true)
+		v.Ports = s.portsFor(nil, d)
+		writeJSON(w, map[string]any{"agent": v, "jobs": []*Job{}, "repo": s.repo.summary(), "groups": s.st.st.Groups,
 			"presets": svcPresets, "svc_methods": svcMethods, "svc_limits": svcLimits})
 		return
 	}
@@ -251,7 +268,11 @@ func (s *Server) handleAgentGet(w http.ResponseWriter, r *http.Request) {
 	if a == nil {
 		return
 	}
-	writeJSON(w, map[string]any{"agent": s.view(a, true), "jobs": s.jobsFor(a.ID, 50, false),
+	v := s.view(a, true)
+	if a.Status != StatusPending && !s.belowMin(a) {
+		v.Ports = s.portsFor(a, nil)
+	}
+	writeJSON(w, map[string]any{"agent": v, "jobs": s.jobsFor(a.ID, 50, false),
 		"repo": s.repo.summary(), "groups": s.st.st.Groups, "console": consoleMode(userFrom(r), s.st.st.Settings) != "",
 		"presets": svcPresets, "svc_methods": svcMethods, "svc_limits": svcLimits})
 }

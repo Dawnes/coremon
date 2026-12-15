@@ -74,6 +74,9 @@ func (s *Server) requireUI(p perm, h http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "your account is read-only", http.StatusForbidden)
 			return
 		}
+		if r.Method != http.MethodGet {
+			defer s.ov.drop() // the next overview shows the change at once
+		}
 		h(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, &uc)))
 	}
 }

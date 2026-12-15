@@ -64,6 +64,7 @@ func testServer(t *testing.T, pub, indexURL, version string) *Server {
 	if u := s.st.userByName(adminName); u != nil {
 		u.MustChange = false
 	}
+	s.ov.off = true
 	return s
 }
 

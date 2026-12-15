@@ -8,7 +8,8 @@ need updates or a reboot, which services are down, and which installed
 applications have known vulnerabilities. Routers, switches and printers can be
 added without an agent: the master pings them and checks their ports.
 
-It can also scan your network for new or vanished devices, send notifications
+It can also scan your network for new or vanished devices and list the
+well-known ports they answer on, send notifications
 through ntfy or Pushover, back itself up, and more.
 
 ## Install the master

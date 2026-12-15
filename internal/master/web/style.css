@@ -336,6 +336,7 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 .card.sel { border-color: rgba(34, 211, 238, 0.85); background-image: linear-gradient(rgba(34, 211, 238, 0.09), rgba(34, 211, 238, 0.09)); box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.6), 0 18px 40px -22px rgba(34, 211, 238, 0.5); }
 .card[data-pick] { -webkit-touch-callout: none; }
 .selhint { margin: -4px 0 10px; }
+.portlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 18px; }
 .card.a-sec { --accent-bar: linear-gradient(90deg, #f87171, #fb923c); }
 .card.a-upd { --accent-bar: linear-gradient(90deg, #fbbf24, #f59e0b); }
 .card.a-ok { --accent-bar: linear-gradient(90deg, #34d399, #22d3ee); }

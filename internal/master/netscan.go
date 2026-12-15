@@ -35,6 +35,8 @@ type NetScanSettings struct {
 	Subnets     []NetSubnet `json:"subnets"`
 	ForgetDays  int         `json:"forget_days"`
 	UseARP      bool        `json:"use_arp"`
+	DetailOff   bool        `json:"detail_off,omitempty"` // the detailed scan (ports.go); on by default
+	DetailHours int         `json:"detail_hours"`
 }
 
 const (
@@ -147,6 +149,9 @@ func (n *NetScanSettings) normalize() {
 	n.ForgetDays = clamp(n.ForgetDays, 1, maxNetForget)
 	if n.Subnets == nil {
 		n.Subnets = []NetSubnet{}
+	}
+	if !containsInt(detailHours, n.DetailHours) {
+		n.DetailHours = defaultDetailHours
 	}
 }
 
@@ -646,13 +651,14 @@ func (s *Server) netMatches() netMatch {
 
 type netHostView struct {
 	netHost
-	Name     string  `json:"name,omitempty"`
-	NameFrom string  `json:"name_from,omitempty"` // device, master, note, dns, local, vendor
-	Vendor   string  `json:"vendor,omitempty"`
-	Device   *devRef `json:"device,omitempty"`
-	Master   bool    `json:"master,omitempty"`
-	DHCP     bool    `json:"dhcp,omitempty"` // inside a subnet's DHCP range
-	RemoveAt int64   `json:"remove_at"`
+	Name     string   `json:"name,omitempty"`
+	NameFrom string   `json:"name_from,omitempty"` // device, master, note, dns, local, vendor
+	Vendor   string   `json:"vendor,omitempty"`
+	Device   *devRef  `json:"device,omitempty"`
+	Master   bool     `json:"master,omitempty"`
+	DHCP     bool     `json:"dhcp,omitempty"` // inside a subnet's DHCP range
+	RemoveAt int64    `json:"remove_at"`
+	Ports    []string `json:"ports,omitempty"` // open ports from the detailed scan, e.g. "80 (http)"; not for Coremon devices
 }
 
 func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
@@ -763,7 +769,14 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(out, func(i, j int) bool {
 		return ipToU32(net.ParseIP(out[i].IP).To4()) < ipToU32(net.ParseIP(out[j].IP).To4())
 	})
+	open := s.portLabels()
+	for i := range out {
+		if out[i].Device == nil {
+			out[i].Ports = open[out[i].IP]
+		}
+	}
 	writeJSON(w, map[string]any{"settings": cfg, "hosts": out, "log": netLog, "dhcp_use": dhcpUse, "macs": s.macViews(out, m, own), "status": status, "intervals": netScanIntervals,
+		"detail_hours": detailHours, "detail_ports": len(scanPorts),
 		"limits": map[string]int{"keep_max": maxNetKeep, "subnets_max": maxNetSubnets, "prefix_min": minNetPrefix, "prefix_max": maxNetPrefix}})
 }
 
@@ -822,7 +835,15 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 		bad(fmt.Sprintf("forget MAC addresses after 1 to %d days", maxNetForget))
 		return
 	}
-	nu := NetScanSettings{On: req.On, IntervalMin: req.IntervalMin, KeepMin: req.KeepMin, Subnets: subs, ForgetDays: req.ForgetDays, UseARP: req.UseARP}
+	if req.DetailHours == 0 {
+		req.DetailHours = s.netSettings().DetailHours
+	}
+	if !containsInt(detailHours, req.DetailHours) {
+		bad("choose how often to run the detailed scan")
+		return
+	}
+	nu := NetScanSettings{On: req.On, IntervalMin: req.IntervalMin, KeepMin: req.KeepMin, Subnets: subs, ForgetDays: req.ForgetDays, UseARP: req.UseARP,
+		DetailOff: req.DetailOff, DetailHours: req.DetailHours}
 	if nu.Subnets == nil {
 		nu.Subnets = []NetSubnet{}
 	}
@@ -883,6 +904,12 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 	if nu.ForgetDays != old.ForgetDays {
 		changes = append(changes, fmt.Sprintf("forget MAC addresses after %d days", nu.ForgetDays))
 	}
+	if nu.DetailOff != old.DetailOff {
+		changes = append(changes, "detailed scan "+onOff(!nu.DetailOff))
+	}
+	if nu.DetailHours != old.DetailHours {
+		changes = append(changes, fmt.Sprintf("detailed scan every %d hours", nu.DetailHours))
+	}
 	subText := func(xs []NetSubnet) string {
 		var p []string
 		for _, x := range xs {
@@ -905,6 +932,9 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 	}
 	if nu.On && (!old.On || subText(nu.Subnets) != subText(old.Subnets)) {
 		s.kickNetScan()
+	}
+	if nu.On && !nu.DetailOff {
+		s.kickPorts()
 	}
 	if nu.On {
 		select {

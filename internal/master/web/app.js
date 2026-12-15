@@ -432,6 +432,7 @@ function jobTitle(j) {
     case 'probe.clear': return 'clear check list';
     case 'pve.guests': return 'read containers and VMs';
     case 'system.unitlog': return 'fetch log of a failed service';
+    case 'net.ports': return 'detailed scan';
     default: return j.type + (j.action ? ' · ' + j.action : '');
   }
 }
@@ -2343,7 +2344,7 @@ function AgentPage([id, tab]) {
       ['Package manager', PKG_MGR[upd()?.backend] || '—'],
       ['Last upgrade', h?.last_upgrade ? `${fmtDate(h.last_upgrade.time)} (${ago(h.last_upgrade.time)}, ${h.last_upgrade.packages} package${h.last_upgrade.packages === 1 ? '' : 's'}) · by ${upgradedBy(h.last_upgrade.by)}` : h && upd()?.backend === 'apt' ? 'none recorded' : '—'],
     ];
-    return html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>${unitsPanel(a)}${networkPanel(f)}${(() => { const ch = checkHistory(a.checks, st.hr, false, a); return html`${ch}${metricGraphs(a, st.hr, !ch)}`; })()}${agentPanel(a)}${probePanel(a)}`;
+    return html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>${unitsPanel(a)}${networkPanel(f)}${(() => { const ch = checkHistory(a.checks, st.hr, false, a); return html`${ch}${metricGraphs(a, st.hr, !ch)}`; })()}${portsPanel(a)}${agentPanel(a)}${probePanel(a)}`;
   }
   function unitsPanel(a) {
     const fu = failedUnits(a);
@@ -2632,6 +2633,7 @@ function AgentPage([id, tab]) {
       },
       check: () => runAction([id], 'updates', 'check', {}),
       'apps-scan': async () => { await runAction([id], 'apps', 'scan', {}, { open: false }); refresh(); },
+      'ports-scan': () => portsScan(id, refresh),
       cves: (t) => {
         const name = t.dataset.app, v = st.data?.agent?.vulns?.apps?.[name];
         if (v?.cves?.length) openCves(name, v, async () => { await refresh(); return st.data?.agent?.vulns?.apps?.[name]; });
@@ -3309,6 +3311,30 @@ function VirtualPage([id]) {
   };
 }
 
+// Detailed scan (device page): only what answered; nothing is good or bad.
+function portsPanel(a) {
+  const p = a.ports;
+  if (!p) return '';
+  const last = Math.max(0, ...p.hosts.map((h) => h.at));
+  const why = p.off ? 'The detailed scan is switched off (Settings → Network scan)' : p.outside ? 'This device is not in a scanned subnet' : p.by_down ? `${p.by.name} is unavailable` : p.scanning ? 'Scanning…' : 'Try the well-known ports of this device now';
+  const can = !p.off && !p.outside && !p.scanning && !p.by_down;
+  const btn = ifChange(html`<button class="btn sm" data-act="ports-scan" ${can ? '' : 'disabled'} title="${why}">${p.scanning ? html`<span class="spin"></span>` : icon('refresh')} Scan now</button>`);
+  const info = [last ? `Last scan ${r(when(last))}` : '', p.by ? `by ${r(html`<a href="#/device/${p.by.id}">${p.by.name}</a>`)}` : '', p.by_down ? `${r(html`${p.by.name}`)} is unavailable` : '', p.off ? 'switched off' : ''].filter(Boolean).join(' · ');
+  const host = (h) => (h.error ? html`<div class="dim small">Could not scan: ${h.error}</div>`
+    : !h.at ? html`<div class="dim small">Not scanned yet</div>`
+      : !h.open.length ? html`<div class="dim small">No open ports found</div>`
+        : html`<div class="portlist">${h.open.map((o) => html`<div>Port ${o.port}${o.name ? html` <span class="dim">(${o.name})</span>` : ''}</div>`)}</div>`);
+  const body = p.outside ? html`<div class="dim small">Not in a scanned subnet</div>`
+    : p.hosts.length > 1 ? p.hosts.map((h, i) => html`<div style="${i ? 'margin-top:12px' : ''}"><div class="mono small" style="margin-bottom:6px">${h.ip}</div>${host(h)}</div>`)
+      : host(p.hosts[0]);
+  return html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Detailed scan</h2><span class="spacer"></span><span class="muted small">${raw(info)}</span>${btn}</div>${body}</div>`;
+}
+async function portsScan(id, refresh) {
+  const res = await POST(`devices/${id}/ports/scan`);
+  toast(res.started ? 'Detailed scan started' : 'A scan is already running', 'ok');
+  setTimeout(refresh, 800);
+}
+
 function checkHistory(L, h, agentless, dev) {
   if (!L) return '';
   const P = L.ping_info, on = L.ping, svcs = L.services || [];
@@ -3359,7 +3385,7 @@ function LocalPage([id, tab]) {
     return html`
       ${on ? '' : html`<div class="notice blue">${pingNote(L)} Its status comes from its running services: up while at least one is up.${canChange() ? html` ${L.ping_mode === 'paused' ? 'Resume' : 'Add'} the ping on the <a href="#" data-act="tab" data-t="services">Services</a> tab.` : ''}</div>`}
       <div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v}</div></div>`)}</div></div>
-      ${checkHistory(L, st.hr, true)}`;
+      ${checkHistory(L, st.hr, true)}${portsPanel(a)}`;
   }
   function servicesTab(a, L) {
     const head = html`<div class="row" style="margin-bottom:12px"><span class="muted small">The ping and the services are checked ${L.probe ? html`by the agent <b>${L.probe.name}</b>, on its own schedule` : 'from the master'}.</span>
@@ -3419,6 +3445,7 @@ function LocalPage([id, tab]) {
       ...histActs(st.hr),
       ping: sacts['svc-ping'],
       tab: (t) => { st.tab = t.dataset.t; render(); },
+      'ports-scan': () => portsScan(id, refresh),
       'maint-start': () => maintStart(st.data.agent, refresh),
       'maint-end': () => maintEnd(st.data.agent, refresh),
       edit: () => localEditModal(st.data.agent, st.data.groups, refresh),
@@ -4524,9 +4551,15 @@ function NetScanPage() {
         <div class="nhint">Enable this feature.</div>
       </section>
       <section>
-        <label class="ntitle" for="ns-iv">Scan every</label>
+        <label class="ntitle" for="ns-iv">Ping sweep</label>
         <select id="ns-iv" name="iv" data-change="ns-iv" style="width:220px">${st.d.intervals.map((v) => html`<option value="${v}" ${v === s.interval_min ? 'selected' : ''}>${NET_IV[v]}</option>`)}</select>
         <div class="nhint">Every address gets a ping (1 second wait) and, when it misses, a second one later (2 seconds wait).</div>
+      </section>
+      <section>
+        <label class="ntitle" for="ns-dh">Detailed scan</label>
+        <div class="row" style="gap:14px"><label class="minisw"><input type="checkbox" name="detail" ${s.detail_off ? '' : 'checked'}><span class="track"></span><span class="on">On</span><span class="off">Off</span></label>
+          <select id="ns-dh" name="dh" style="width:220px">${st.d.detail_hours.map((v) => html`<option value="${v}" ${v === s.detail_hours ? 'selected' : ''}>every ${v} hours</option>`)}</select></div>
+        <div class="nhint">Tries ${st.d.detail_ports} well-known TCP ports of every address that answered the ping, to show what a device may run. A new address is scanned right after the sweep that found it. Devices checked by an agent are scanned by that agent. The open ports are shown on the device page and in the Matrix.</div>
       </section>
       <section>
         <div class="ntitle">Also count ARP answers</div>
@@ -4599,7 +4632,7 @@ function NetScanPage() {
       save: async (f) => {
         const subnets = [];
         for (let i = 0; i < st.d.limits.subnets_max; i++) if (f[`sub${i}`].value.trim()) subnets.push({ cidr: f[`sub${i}`].value.trim(), on: f[`son${i}`].checked, dhcp_from: f[`dfrom${i}`].value.trim(), dhcp_to: f[`dto${i}`].value.trim() });
-        const res = await POST('network/scan', { on: f.on.checked, interval_min: +f.iv.value, keep_min: KEEP_STEPS[+f.keep.value], forget_days: +f.forget.value, use_arp: f.arp.checked, subnets });
+        const res = await POST('network/scan', { on: f.on.checked, interval_min: +f.iv.value, keep_min: KEEP_STEPS[+f.keep.value], forget_days: +f.forget.value, use_arp: f.arp.checked, detail_off: !f.detail.checked, detail_hours: +f.dh.value, subnets });
         toast(res.settings.on ? 'Saved — the scan starts within a minute' : 'Saved — switched off', 'ok');
         st.built = false;
         view.refresh();
@@ -4831,7 +4864,7 @@ function NetMapPage() {
       const out = n < b.from || n > b.to || n === first || n === last;
       const dh = !out && dhcp && n >= dhcp[0] && n <= dhcp[1];
       const cls = out ? 'out' : !h ? '' : h.up ? 'on' : 'off';
-      const tip = out ? '' : (h ? `${ip}${h.name ? ` · ${h.name}` : ''}${h.vendor && h.vendor !== h.name ? ` · ${h.vendor}` : ''}\n${h.up ? (h.arp ? 'online (found by ARP only, no ping answer)' : 'online') : `recently offline, last seen ${fmtDate(h.last)}\nforgotten ${inText(h.remove_at)}`}` : `${ip} · free`) + (dh ? '\nDHCP' : '');
+      const tip = out ? '' : (h ? `${ip}${h.name ? ` · ${h.name}` : ''}${h.vendor && h.vendor !== h.name ? ` · ${h.vendor}` : ''}\n${h.up ? (h.arp ? 'online (found by ARP only, no ping answer)' : 'online') : `recently offline, last seen ${fmtDate(h.last)}\nforgotten ${inText(h.remove_at)}`}${h.ports?.length ? `\nOpen ports: ${h.ports.join(', ')}` : ''}` : `${ip} · free`) + (dh ? '\nDHCP' : '');
       cells.push(html`<span class="${cls} ${dh ? 'dh' : ''} ${h?.up && h.arp && !out ? 'arp' : ''} ${h?.device ? 'dev' : ''} ${h?.master ? 'me' : ''}" title="${tip}" ${h ? raw(`data-act="nm-go" data-ip="${ip}"`) : ''} ${h && !h.up && !out ? raw(`style="${offColor(h)}"`) : ''}>${out ? '' : i}</span>`);
     }
     const inBlock = [...byIP.values()].filter((h) => { const n = ipNum(h.ip); return n >= b.from && n <= b.to; });

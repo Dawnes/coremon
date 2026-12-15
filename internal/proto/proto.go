@@ -289,6 +289,34 @@ type ProbeReport struct {
 	Results []ProbeResult `json:"results,omitempty"`
 }
 
+// Detailed scan of an agentless device checked by this agent: which of the
+// given TCP ports accept a connection. The master sends the port list each
+// time, so the agent keeps none.
+const CmdPortScan = "net.ports"
+
+type PortScanParams struct {
+	Targets   []PortTarget `json:"targets"`
+	Ports     []int        `json:"ports"`
+	TimeoutMs int          `json:"timeout_ms"` // per connection
+	AtOnce    int          `json:"at_once"`    // connections at the same time
+}
+
+type PortTarget struct {
+	ID      string `json:"id"` // the master's device id
+	Address string `json:"address"`
+}
+
+type PortScanResult struct {
+	Hosts []PortHost `json:"hosts"`
+}
+
+type PortHost struct {
+	ID    string `json:"id"`
+	IP    string `json:"ip,omitempty"` // the address scanned (for a name: what it resolved to)
+	Open  []int  `json:"open"`
+	Error string `json:"error,omitempty"`
+}
+
 type ProbeAck struct {
 	Version string `json:"version"`
 	Checks  int    `json:"checks"`

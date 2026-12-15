@@ -93,6 +93,9 @@ type Server struct {
 	up            upstreamState
 	ntf           notifyState
 	net           netScanState
+	ports         portState
+	ov            ovCache
+	ovBusy        map[string]int // open jobs per agent while the overview is built; guarded by st.mu
 	pinger        pingFunc
 	svcCheck      svcCheckFunc
 	checksDirty   bool              // check results changed; guarded by st.mu
@@ -226,6 +229,7 @@ func New(cfg Config) (*Server, error) {
 	s.archiveHistory(time.Now())
 	s.loadNotify()
 	s.loadNetScan()
+	s.loadPorts()
 
 	pubPath := cfg.SigningKeyPath
 	if pubPath == "" {
@@ -422,6 +426,7 @@ func (s *Server) routes() http.Handler {
 	view("GET /api/ui/network", s.handleNetwork)
 	change("POST /api/ui/network/scan", s.handleNetScanSave)
 	change("POST /api/ui/network/scan/now", s.handleNetScanNow)
+	change("POST /api/ui/devices/{id}/ports/scan", s.handlePortScanNow)
 	change("POST /api/ui/network/vendors/refresh", s.handleOUIRefresh)
 	change("POST /api/ui/network/hosts/{ip}/name", s.handleNetHostNote)
 	change("POST /api/ui/network/macs", s.handleNetMACs)
@@ -571,6 +576,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.osSupportLoop(stop)
 	go s.notifyLoop(stop)
 	go s.netScanLoop(stop)
+	go s.portScanLoop(stop)
 	go s.ouiLoop(stop)
 	handler := s.routes()
 	s.handler = handler

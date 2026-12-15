@@ -330,7 +330,7 @@ func immediate(t string) bool {
 }
 
 func slowImmediate(t string) bool {
-	return t == proto.CmdGuests || t == proto.CmdUnitLog || t == proto.CmdConsole
+	return t == proto.CmdGuests || t == proto.CmdUnitLog || t == proto.CmdConsole || t == proto.CmdPortScan
 }
 
 func (a *Agent) claim(id string) bool {
@@ -478,6 +478,19 @@ func (a *Agent) execute(ctx context.Context, c proto.Command) {
 		if err = json.Unmarshal(c.Params, &p); err == nil {
 			if l, err = unitLog(p.Unit); err == nil {
 				data, _ = json.Marshal(l)
+			}
+		}
+	case proto.CmdPortScan:
+		// Allowed in report-only mode too: it only looks at the network.
+		var p proto.PortScanParams
+		var r *proto.PortScanResult
+		if err = json.Unmarshal(c.Params, &p); err == nil {
+			sctx, cancel := context.WithTimeout(ctx, timeout)
+			r, err = portScan(sctx, p)
+			cancel()
+			if err == nil {
+				data, _ = json.Marshal(r)
+				logf("detailed scan of %d device(s), %d ports each", len(r.Hosts), len(p.Ports))
 			}
 		}
 	case proto.CmdConsole:
