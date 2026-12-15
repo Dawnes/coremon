@@ -93,6 +93,7 @@ func TestPortScanMaster(t *testing.T) {
 func TestPortScanByProbe(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
+	t.Cleanup(s.ports.saving.Wait)
 	now := time.Now()
 	s.st.mu.Lock()
 	s.st.st.NetScan = NetScanSettings{On: true, DetailHours: 24}

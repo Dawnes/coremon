@@ -96,11 +96,12 @@ type portFile struct {
 }
 
 type portState struct {
-	mu   sync.Mutex
-	f    portFile
-	busy map[string]bool // IPs being scanned by the master now
-	kick chan struct{}
-	save sync.Mutex
+	mu     sync.Mutex
+	f      portFile
+	busy   map[string]bool // IPs being scanned by the master now
+	kick   chan struct{}
+	save   sync.Mutex
+	saving sync.WaitGroup // saves started after an agent's results
 }
 
 func (s *Server) portsPath() string { return filepath.Join(s.cfg.DataDir, portsFileName) }
@@ -379,7 +380,8 @@ func (s *Server) portScanAnswered(a *Agent, j *Job, res proto.Result) {
 		asked[h.ID] = false
 	}
 	s.ports.mu.Unlock()
-	go s.savePorts()
+	s.ports.saving.Add(1)
+	go func() { defer s.ports.saving.Done(); s.savePorts() }()
 }
 
 // ---- the device page ----
