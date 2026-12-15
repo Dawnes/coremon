@@ -208,6 +208,8 @@ type Job struct {
 	Timeout  int             `json:"timeout"`
 	Error    string          `json:"error,omitempty"`
 	LogSize  int64           `json:"log_size"`
+	// Unix ms: a job for many devices waits until then (spread, see devlimit.go).
+	NotBefore int64 `json:"not_before,omitempty"`
 }
 
 func (j *Job) done() bool { return j.Status != JobQueued && j.Status != JobRunning }

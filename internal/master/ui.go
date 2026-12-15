@@ -209,7 +209,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"agents": agents, "groups": s.st.st.Groups, "active_jobs": active, "server_time": time.Now().Unix(),
 		"settings": s.st.st.Settings, "repo": s.repo.summary(),
 		"virtuals": s.virtualViews(), "upstream": s.upstreamView(), "gateway": s.gateway(),
-		"master_update": upd,
+		"master_update": upd, "agent_max": maxAgentDevices,
 	})
 }
 
@@ -521,6 +521,8 @@ func (s *Server) handleActions(w http.ResponseWriter, r *http.Request) {
 	defer s.st.mu.Unlock()
 	jobs := []string{}
 	errs := []string{}
+	var batch []spreadJob
+	mutating := false
 	for _, id := range req.AgentIDs {
 		a := s.st.st.Agents[id]
 		if d := s.st.st.Locals[id]; d != nil {
@@ -557,10 +559,13 @@ func (s *Server) handleActions(w http.ResponseWriter, r *http.Request) {
 			errs = append(errs, a.Name+": unknown action "+req.Action)
 			continue
 		}
-		j := s.enqueue(a, &Job{Type: proto.CmdAction, Feature: req.Feature, Action: req.Action, Params: req.Params, Actor: actor(r), Timeout: spec.Timeout})
+		batch = append(batch, spreadJob{a, &Job{Type: proto.CmdAction, Feature: req.Feature, Action: req.Action, Params: req.Params, Actor: actor(r), Timeout: spec.Timeout}})
+		mutating = mutating || spec.Mutating
+	}
+	for _, j := range s.enqueueSpread(batch) {
 		jobs = append(jobs, j.ID)
-		if spec.Mutating {
-			s.audit.writeJob(actor(r), clientIP(r), req.Feature+"."+req.Action, a, string(req.Params), j)
+		if mutating {
+			s.audit.writeJob(actor(r), clientIP(r), req.Feature+"."+req.Action, s.st.st.Agents[j.AgentID], string(req.Params), j)
 		}
 	}
 	writeJSON(w, map[string]any{"jobs": jobs, "errors": errs})
@@ -746,6 +751,13 @@ func (s *Server) handleTokenCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, badHostMsg, http.StatusBadRequest)
 		return
 	}
+	s.st.mu.Lock()
+	full := len(s.st.st.Agents) >= maxAgentDevices
+	s.st.mu.Unlock()
+	if full {
+		http.Error(w, fmt.Sprintf("The limit of %d agent devices is reached.", maxAgentDevices), http.StatusConflict)
+		return
+	}
 	tok := randHex(16)
 	t := &EnrollToken{Hash: sha256hex(tok), Prefix: tok[:6], Note: note,
 		Created: time.Now().Unix(), Expires: time.Now().Add(time.Duration(req.TTLHours) * time.Hour).Unix()}
@@ -774,7 +786,8 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
 	tv := tfaView(s.st.st.Settings, clientIP(r))
-	writeJSON(w, map[string]any{"settings": s.st.st.Settings, "client_ip": tv["client_ip"], "client_trusted": tv["client_trusted"],
+	reg, conn := s.deviceCounts(time.Now().Unix())
+	writeJSON(w, map[string]any{"settings": s.st.st.Settings, "devices": map[string]int{"registered": reg, "connected": conn, "max": maxAgentDevices}, "client_ip": tv["client_ip"], "client_trusted": tv["client_trusted"],
 		"client_never": tv["client_never"], "tfa_never_unused": tv["tfa_never_unused"], "pin": s.currentPin(), "suggested_url": s.derivedURL(r), "index_url": url, "vulns": vs,
 		"os_info": s.osInfoStatus(s.st.st.Settings.OSInfoDays), "os_info_choices": osInfoChoices,
 		"vuln_choices":   vulnChoices,

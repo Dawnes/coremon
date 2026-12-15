@@ -16,3 +16,5 @@ func selfUpdate(ctx context.Context, cl *client, pub string, a *proto.Artifact, 
 func uninstall(opt Options) error {
 	return errors.New("uninstall is only supported on Linux")
 }
+
+func stopService() {}

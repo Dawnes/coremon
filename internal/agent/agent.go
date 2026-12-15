@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -144,6 +146,11 @@ func Run(ctx context.Context, opt Options) (int, error) {
 	a.cl = newSealedClient(a.cfg.MasterURL, a.cfg.MasterKeys, key)
 
 	if err := a.ensureEnrolled(ctx); err != nil {
+		if errors.Is(err, errDeviceLimit) {
+			log.Printf("registration refused: %v; the agent stops and tries again at the next start", err)
+			stopService()
+			return 0, nil
+		}
 		return 1, err
 	}
 	a.cl.setAgentID(a.id.AgentID)
@@ -166,6 +173,17 @@ func Run(ctx context.Context, opt Options) (int, error) {
 		return code, nil
 	}
 }
+
+// The master has its maximum number of devices: the agent stops instead of
+// retrying, and "status" shows why.
+var errDeviceLimit = errors.New("the master has reached its device limit")
+
+type Refused struct {
+	At     int64  `json:"at"`
+	Reason string `json:"reason"`
+}
+
+func refusedPath(stateDir string) string { return filepath.Join(stateDir, "refused.json") }
 
 func (a *Agent) identityPath() string { return filepath.Join(a.opt.StateDir, "identity.json") }
 
@@ -190,8 +208,14 @@ func (a *Agent) ensureEnrolled(ctx context.Context) error {
 			}
 
 			a.dropToken()
+			os.Remove(refusedPath(a.opt.StateDir))
 			log.Printf("enrolled as %s; waiting for approval in the master UI", a.id.AgentID)
 			return nil
+		}
+		var he *httpError
+		if errors.As(err, &he) && he.Status == http.StatusConflict && strings.Contains(he.Body, "device limit") {
+			saveJSON(refusedPath(a.opt.StateDir), Refused{At: time.Now().Unix(), Reason: he.Body}, 0o600)
+			return fmt.Errorf("%w: %s", errDeviceLimit, he.Body)
 		}
 		log.Printf("enrollment failed: %v (retrying in %s)", err, backoff)
 		select {

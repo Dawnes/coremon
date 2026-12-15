@@ -3765,11 +3765,12 @@ function deviceAdmin(st) {
           <button class="btn primary">${icon('plus')} Add device</button>
         </form>` : st.addType === 'agent' ? html`
         <div class="muted small">An agent on the device does all checks: updates, applications, CVEs and system details. Generates a single-use install command. Run it as <b>root</b> on the device (VM, container, bare metal). The agent connects out to the master. No SSH or open ports needed.</div>
+        ${st.data?.agent_max && st.data.agents.filter((a) => !isLocal(a)).length >= st.data.agent_max ? html`<div class="notice red" style="margin-top:14px">The limit of ${st.data.agent_max} agent devices is reached.</div>` : html`
         <form class="row" style="margin-top:14px" data-submit="gen">
           <input type="text" name="note" placeholder="Note (optional), e.g. web-01" maxlength="64" style="width:240px">
           <select name="ttl"><option value="1" selected>valid 1 hour</option><option value="3">valid 3 hours</option></select>
           <button class="btn primary">${icon('plus')} Generate install command</button>
-        </form>
+        </form>`}
         <div id="s-cmd"></div>
         <div id="s-tokens"></div>` : html`
         <div class="muted small">The master checks the device itself; nothing is installed on it.</div>
@@ -5241,7 +5242,9 @@ function SettingsGeneral() {
       const ps = lp.settings, PL = lp.limits, pg = lp.ping || {};
       st.saved = s.retention_days;
       st.savedCh = s.check_history_days;
+      const dv = d.devices;
       el.innerHTML = r(html`${settingsHead('general', 'General', 'General settings for this Coremon system')}
+        ${dv ? html`<div class="dim small" style="margin:-6px 0 12px">${nOf(dv.registered, 'device')} registered · ${dv.connected} connected · out of max ${dv.max}</div>` : ''}
         ${canChange() ? '' : html`<div class="notice blue">Your account is read-only: you can see these settings but not change them.</div>`}
         <div class="setgrid">
         ${block('agents', 'Agents', 'How the master works with its agents', html`

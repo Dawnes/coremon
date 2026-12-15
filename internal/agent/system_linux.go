@@ -46,6 +46,18 @@ func selfUpdate(ctx context.Context, cl *client, pub string, a *proto.Artifact, 
 
 const openrcPath = "/etc/init.d/coremon-agent"
 
+// After a clean exit systemd leaves the agent stopped (Restart=on-failure);
+// supervise-daemon would start it again, so the service is stopped from a
+// detached shell once the agent is gone.
+func stopService() {
+	if !apps.OpenRC() {
+		return
+	}
+	cmd := exec.Command("/bin/sh", "-c", "sleep 3; rc-service coremon-agent stop >/dev/null 2>&1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	_ = cmd.Start()
+}
+
 func uninstall(opt Options) error {
 	if apps.OpenRC() {
 		_ = exec.Command("rc-update", "del", "coremon-agent", "default").Run()

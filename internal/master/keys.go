@@ -153,7 +153,7 @@ func (s *Server) syncPins(a *Agent, actor string) *Job {
 		return nil
 	}
 	p, _ := json.Marshal(proto.PinParams{Pins: want})
-	return s.enqueue(a, &Job{Type: proto.CmdSetPins, Params: p, Actor: actor, Timeout: 60})
+	return s.enqueueAt(a, &Job{Type: proto.CmdSetPins, Params: p, Actor: actor, Timeout: 60}, s.pinBurst.at(time.Now()))
 }
 
 type agentKeys struct {

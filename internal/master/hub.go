@@ -195,6 +195,14 @@ func (s *Server) enrollCore(req proto.EnrollRequest, ip, agentKey string) (*prot
 		}
 		return nil, &apiError{http.StatusForbidden, "invalid or expired enrollment token"}
 	}
+	// The token is kept: it works once a place is free again.
+	if len(s.st.st.Agents) >= maxAgentDevices {
+		if first, earlier := s.limitLog.refused(now); first {
+			s.limitRefusedLine(earlier)
+			s.audit.write("agent", ip, "enroll.limit", cleanText(req.Facts.Hostname, 64), deviceLimitMsg)
+		}
+		return nil, &apiError{http.StatusConflict, deviceLimitMsg}
+	}
 
 	if ip != "" {
 		for _, p := range s.st.st.Agents {
@@ -235,6 +243,7 @@ func (s *Server) enrollCore(req proto.EnrollRequest, ip, agentKey string) (*prot
 }
 
 func (s *Server) flushEnrolls(now time.Time) {
+	s.limitRefusedLine(s.limitLog.flush(now))
 	for ip, n := range s.enrolls.flush(now) {
 		s.audit.write("agent", ip, "enroll.rejected", "", fmt.Sprintf("%s from this address in %d minutes", plural(n, "more rejected registration attempt"), int(enrollWindow/time.Minute)))
 	}
@@ -377,7 +386,7 @@ func dropsConnKey(j *Job, conn string) bool {
 
 func (s *Server) keyJobHeld(agentID, conn string) bool {
 	for _, j := range s.st.st.Jobs {
-		if j.AgentID == agentID && j.Status == JobQueued && dropsConnKey(j, conn) {
+		if j.AgentID == agentID && j.Status == JobQueued && j.NotBefore <= time.Now().UnixMilli() && dropsConnKey(j, conn) {
 			return true
 		}
 	}
@@ -390,7 +399,7 @@ func (s *Server) takeCommands(agentID string, conn ...string) []proto.Command {
 		return nil
 	}
 	var out []proto.Command
-	now := time.Now().Unix()
+	now, nowMs := time.Now().Unix(), time.Now().UnixMilli()
 	for _, j := range s.st.st.Jobs {
 		if j.AgentID != agentID || j.Status != JobQueued {
 			continue
@@ -398,7 +407,7 @@ func (s *Server) takeCommands(agentID string, conn ...string) []proto.Command {
 		if !jobAllowed(a, j) || (s.belowMin(a) && !upgradeOnlyJob(j.Type)) {
 			continue
 		}
-		if len(conn) > 0 && dropsConnKey(j, conn[0]) {
+		if j.NotBefore > nowMs || (len(conn) > 0 && dropsConnKey(j, conn[0])) {
 			continue
 		}
 		j.Status, j.Started = JobRunning, now
@@ -582,7 +591,7 @@ func (s *Server) requestCore(a *Agent, version, actor string) *Job {
 		return nil
 	}
 	art := e.Artifact
-	return s.enqueue(a, &Job{Type: proto.CmdCoreUpdate, Artifact: &art, Actor: actor, Timeout: 900})
+	return s.enqueueAt(a, &Job{Type: proto.CmdCoreUpdate, Artifact: &art, Actor: actor, Timeout: 900}, s.coreBurst.at(time.Now()))
 }
 
 func (s *Server) schedulerLoop(stop <-chan struct{}) {
@@ -644,11 +653,7 @@ func (s *Server) schedulerTick() {
 		s.st.st.CheckRoundAt = nowU
 		s.st.markAgents()
 	}
-	type roundCheck struct {
-		a *Agent
-		j *Job
-	}
-	var checks []roundCheck
+	var checks []spreadJob
 
 	for _, a := range s.st.st.Agents {
 		if a.Removing || !s.online(a, nowU) {
@@ -691,7 +696,7 @@ func (s *Server) schedulerTick() {
 			if s.openJob(a.ID, proto.CmdAction, f.Name) || s.recentFailure(a.ID, proto.CmdAction, f.Name, 15*time.Minute) {
 				continue
 			}
-			checks = append(checks, roundCheck{a, &Job{Type: proto.CmdAction, Feature: f.Name, Action: "check", Params: json.RawMessage("{}"), Actor: "scheduler", Timeout: spec.Timeout}})
+			checks = append(checks, spreadJob{a, &Job{Type: proto.CmdAction, Feature: f.Name, Action: "check", Params: json.RawMessage("{}"), Actor: "scheduler", Timeout: spec.Timeout}})
 			if first {
 				if s.firstCheck == nil {
 					s.firstCheck = map[string]bool{}
@@ -700,9 +705,7 @@ func (s *Server) schedulerTick() {
 			}
 		}
 	}
-	for _, c := range checks {
-		s.enqueue(c.a, c.j)
-	}
+	s.enqueueSpread(checks)
 	s.probeSyncAll(time.Now())
 
 	for _, j := range s.st.st.Jobs {

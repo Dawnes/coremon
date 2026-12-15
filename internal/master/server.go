@@ -78,6 +78,9 @@ type Server struct {
 	agentRate     rateLimiter
 	intake        intake
 	enrolls       enrollGuard
+	limitLog      limitLog
+	coreBurst     burst
+	pinBurst      burst
 	hashSem       chan struct{}
 	tfa           twoFAState
 	bk            backupState

@@ -131,6 +131,10 @@ func cliStatus(cfgPath, stateDir, version string, w io.Writer) int {
 	} else {
 		fmt.Fprintln(w, "agent ID:     not enrolled yet")
 	}
+	var ref Refused
+	if id.AgentID == "" && loadJSON(refusedPath(stateDir), &ref) == nil && ref.At > 0 {
+		fmt.Fprintf(w, "stopped:      registration refused on %s: %s\n", time.Unix(ref.At, 0).Format("2006-01-02 15:04"), ref.Reason)
+	}
 	switch {
 	case cfg.ReportOnlyLocked:
 		fmt.Fprintf(w, "report only:  yes, locked in %s\n", cfgPath)
