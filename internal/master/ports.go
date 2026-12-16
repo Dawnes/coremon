@@ -9,6 +9,7 @@ package master
 // master never takes over. Results live in ports.json (not in backups).
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -90,9 +91,10 @@ type portState struct {
 	mu     sync.Mutex
 	f      portFile
 	busy   map[string]bool // IPs being scanned by the master now
+	runs   int             // scans of the master running now
 	kick   chan struct{}
 	save   sync.Mutex
-	saving sync.WaitGroup // saves started after an agent's results
+	saving sync.WaitGroup // work started in the background (tests wait for it)
 }
 
 func (s *Server) portsPath() string { return filepath.Join(s.cfg.DataDir, portsFileName) }
@@ -190,16 +192,21 @@ func (s *Server) portScanLoop(stop <-chan struct{}) {
 		case <-t.C:
 		case <-s.ports.kick:
 		}
-		s.portRound(time.Now())
+		s.portRound(time.Now(), "")
 	}
 }
 
-func (s *Server) portRound(now time.Time) {
+// portRound scans what is due. With by (the user who pressed "Detailed scan
+// now") it scans every address and device at once.
+func (s *Server) portRound(now time.Time, by string) {
 	cfg := s.netSettings()
 	if !cfg.On || cfg.DetailOff {
 		return
 	}
 	every := int64(cfg.DetailHours) * 3600
+	if by != "" {
+		every = 0
+	}
 	nets := activeNets(cfg)
 
 	s.st.mu.Lock()
@@ -212,7 +219,7 @@ func (s *Server) portRound(now time.Time) {
 			}
 		}
 	}
-	s.probePortJobs(every, now)
+	s.probePortJobs(every, now, by)
 	s.st.mu.Unlock()
 
 	s.net.mu.Lock()
@@ -254,6 +261,14 @@ var portSem = make(chan struct{}, masterPortsAtOnce)
 
 // scanAddresses scans from the master; the IPs are marked busy by the caller.
 func (s *Server) scanAddresses(ips []string) {
+	s.ports.mu.Lock()
+	s.ports.runs++
+	s.ports.mu.Unlock()
+	defer func() {
+		s.ports.mu.Lock()
+		s.ports.runs--
+		s.ports.mu.Unlock()
+	}()
 	ports := portNumbers()
 	work := make(chan string)
 	var wg sync.WaitGroup
@@ -280,7 +295,7 @@ func (s *Server) scanAddresses(ips []string) {
 
 // probePortJobs asks every agent that checks devices to scan those that are
 // due, in one job per agent. Under s.st.mu.
-func (s *Server) probePortJobs(every int64, now time.Time) {
+func (s *Server) probePortJobs(every int64, now time.Time, by string) {
 	s.ports.mu.Lock()
 	for id, r := range s.ports.f.Devs {
 		if d := s.st.st.Locals[id]; d == nil || d.Probe == "" || d.Probe != r.By {
@@ -299,11 +314,11 @@ func (s *Server) probePortJobs(every int64, now time.Time) {
 	s.ports.mu.Unlock()
 	for agentID, list := range due {
 		a := s.st.st.Agents[agentID]
-		if a == nil || !s.portAgentReady(a, now) || s.recentFailure(a.ID, proto.CmdPortScan, "", portScanRetry) {
+		if a == nil || !s.portAgentReady(a, now) || (by == "" && s.recentFailure(a.ID, proto.CmdPortScan, "", portScanRetry)) {
 			continue
 		}
 		slices.SortFunc(list, func(x, y proto.PortTarget) int { return cmpStr(x.ID, y.ID) })
-		s.enqueuePortScan(a, list[:min(len(list), probe.MaxScanTargets)], "scheduler")
+		s.enqueuePortScan(a, list[:min(len(list), probe.MaxScanTargets)], cmp.Or(by, "scheduler"))
 	}
 }
 
@@ -473,6 +488,37 @@ func portJobHas(j *Job, devID string) bool {
 	return slices.ContainsFunc(p.Targets, func(t proto.PortTarget) bool { return t.ID == devID })
 }
 
+// portStatus for Settings → Network scan: running, and when the newest
+// result came in.
+func (s *Server) portStatus() map[string]any {
+	s.ports.mu.Lock()
+	defer s.ports.mu.Unlock()
+	var last int64
+	for _, r := range s.ports.f.Hosts {
+		last = max(last, r.At)
+	}
+	for _, r := range s.ports.f.Devs {
+		last = max(last, r.At)
+	}
+	return map[string]any{"running": s.ports.runs > 0, "last": last}
+}
+
+func (s *Server) handlePortScanAll(w http.ResponseWriter, r *http.Request) {
+	cfg := s.netSettings()
+	if !cfg.On || cfg.DetailOff {
+		http.Error(w, "the detailed scan is switched off", http.StatusConflict)
+		return
+	}
+	if s.portStatus()["running"].(bool) {
+		writeJSON(w, map[string]any{"started": false})
+		return
+	}
+	s.audit.write(actor(r), clientIP(r), "network.port_scan_now", "", "detailed scan of all devices started by hand")
+	s.ports.saving.Add(1)
+	go func() { defer s.ports.saving.Done(); s.portRound(time.Now(), actor(r)) }()
+	writeJSON(w, map[string]any{"started": true})
+}
+
 func (s *Server) handlePortScanNow(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	s.st.mu.Lock()
@@ -524,7 +570,8 @@ func (s *Server) handlePortScanNow(w http.ResponseWriter, r *http.Request) {
 	s.ports.mu.Unlock()
 	if len(todo) > 0 {
 		s.audit.write(actor(r), clientIP(r), "device.port_scan", name, "detailed scan started by hand")
-		go s.scanAddresses(todo)
+		s.ports.saving.Add(1)
+		go func() { defer s.ports.saving.Done(); s.scanAddresses(todo) }()
 	}
 	writeJSON(w, map[string]any{"started": len(todo) > 0})
 }

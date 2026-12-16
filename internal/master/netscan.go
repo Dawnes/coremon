@@ -593,6 +593,7 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 	s.net.err, s.net.f.Found, s.net.f.TookMS = "", len(answered), time.Since(start).Milliseconds()
 	s.net.mu.Unlock()
 	s.saveNetScan()
+	s.kickPorts() // new addresses get their detailed scan right away
 }
 
 // ---- matching with Coremon's devices ----
@@ -776,8 +777,8 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]any{"settings": cfg, "hosts": out, "log": netLog, "dhcp_use": dhcpUse, "macs": s.macViews(out, m, own), "status": status, "intervals": netScanIntervals,
-		"detail_hours": detailHours,
-		"limits":       map[string]int{"keep_max": maxNetKeep, "subnets_max": maxNetSubnets, "prefix_min": minNetPrefix, "prefix_max": maxNetPrefix}})
+		"detail_hours": detailHours, "detail": s.portStatus(),
+		"limits": map[string]int{"keep_max": maxNetKeep, "subnets_max": maxNetSubnets, "prefix_min": minNetPrefix, "prefix_max": maxNetPrefix}})
 }
 
 func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
@@ -958,6 +959,123 @@ func (s *Server) handleNetScanNow(w http.ResponseWriter, r *http.Request) {
 		s.kickNetScan()
 	}
 	writeJSON(w, map[string]any{"started": !busy})
+}
+
+// Forget and rescan: what was found in one subnet goes (addresses with their
+// resolved names, open ports, its log); names given by hand and the MAC
+// Addresses list stay. Then a fresh sweep, logged as a first scan.
+func (s *Server) handleNetForget(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		CIDR string `json:"cidr"`
+	}
+	if !readJSON(w, r, &req, 1024) {
+		return
+	}
+	cfg := s.netSettings()
+	var n *net.IPNet
+	for _, sn := range cfg.Subnets {
+		if sn.CIDR == req.CIDR && sn.On {
+			n, _ = parseNetSubnet(sn.CIDR)
+		}
+	}
+	if n == nil || !cfg.On {
+		http.Error(w, "only a saved subnet that is switched on, while the network scan is on", http.StatusConflict)
+		return
+	}
+	in := func(ip string) bool { x := net.ParseIP(ip); return x != nil && n.Contains(x) }
+	forgot := 0
+	s.net.mu.Lock()
+	for ip, h := range s.net.f.Hosts {
+		if !in(ip) {
+			continue
+		}
+		forgot++
+		if h.Note != "" {
+			s.net.f.Hosts[ip] = &netHost{IP: ip, Note: h.Note, FirstSeen: h.FirstSeen, LastSeen: h.LastSeen}
+			continue
+		}
+		delete(s.net.f.Hosts, ip)
+	}
+	delete(s.net.f.Log, n.String())
+	s.net.mu.Unlock()
+	s.ports.mu.Lock()
+	for ip := range s.ports.f.Hosts {
+		if in(ip) {
+			delete(s.ports.f.Hosts, ip)
+		}
+	}
+	s.ports.mu.Unlock()
+	s.saveNetScan()
+	s.savePorts()
+	what := fmt.Sprintf("%d addresses", forgot)
+	if forgot == 1 {
+		what = "1 address"
+	}
+	s.audit.write(actor(r), clientIP(r), "network.forget", n.String(), "forgot "+what+" and scanned again")
+	s.kickNetScan()
+	writeJSON(w, map[string]any{"forgot": forgot})
+}
+
+// Remove a subnet: its row is emptied and everything found in it goes,
+// names given by hand and its MAC addresses included (those of Coremon
+// devices stay). Without a subnet set to Scan the network scan switches off.
+func (s *Server) handleNetSubnetRemove(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		CIDR string `json:"cidr"`
+	}
+	if !readJSON(w, r, &req, 1024) {
+		return
+	}
+	s.st.mu.Lock()
+	cfg := &s.st.st.NetScan
+	i := slices.IndexFunc(cfg.Subnets, func(x NetSubnet) bool { return x.CIDR == req.CIDR })
+	n, err := parseNetSubnet(req.CIDR)
+	if i < 0 || err != nil {
+		s.st.mu.Unlock()
+		http.Error(w, "subnet not found", http.StatusNotFound)
+		return
+	}
+	cfg.Subnets = slices.Delete(slices.Clone(cfg.Subnets), i, i+1)
+	off := cfg.On && !slices.ContainsFunc(cfg.Subnets, func(x NetSubnet) bool { return x.On })
+	if off {
+		cfg.On = false
+	}
+	s.st.markDirty()
+	match := s.netMatches()
+	s.st.mu.Unlock()
+
+	in := func(ip string) bool { x := net.ParseIP(ip); return x != nil && n.Contains(x) }
+	hosts, macs := 0, 0
+	s.net.mu.Lock()
+	for ip := range s.net.f.Hosts {
+		if in(ip) {
+			delete(s.net.f.Hosts, ip)
+			hosts++
+		}
+	}
+	for mac, m := range s.net.f.MACs {
+		if in(m.IP) && !macIsDevice(match, m) {
+			delete(s.net.f.MACs, mac)
+			macs++
+		}
+	}
+	delete(s.net.f.Log, n.String())
+	s.net.mu.Unlock()
+	s.ports.mu.Lock()
+	for ip := range s.ports.f.Hosts {
+		if in(ip) {
+			delete(s.ports.f.Hosts, ip)
+		}
+	}
+	s.ports.mu.Unlock()
+	s.saveNetScan()
+	s.savePorts()
+	detail := fmt.Sprintf("removed; forgot %d addresses and %d MAC addresses", hosts, macs)
+	if off {
+		detail += "; network scan switched off (no subnet left to scan)"
+	}
+	s.audit.write(actor(r), clientIP(r), "network.subnet_remove", n.String(), detail)
+	writeJSON(w, map[string]any{"forgot": hosts, "macs": macs, "scan_off": off})
 }
 
 func (s *Server) handleNetHostNote(w http.ResponseWriter, r *http.Request) {

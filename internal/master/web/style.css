@@ -475,7 +475,7 @@ pre.unitlog { margin: 0; max-height: 300px; overflow: auto; padding: 10px 12px; 
 .nsform .ntitle { font-size: 13px; font-weight: 600; color: var(--text); }
 .nsform .nhint { font-size: 12.5px; color: var(--muted); line-height: 1.55; max-width: 760px; }
 .nsubgrid > .dim { justify-self: center; }
-.nsubgrid { display: grid; grid-template-columns: 92px 200px 190px 12px 190px; justify-content: start; gap: 10px 12px; align-items: center; justify-items: start; max-width: 100%; overflow-x: auto; padding-bottom: 2px; }
+.nsubgrid { display: grid; grid-template-columns: 92px 200px 190px 12px 190px auto; justify-content: start; gap: 10px 12px; align-items: center; justify-items: start; max-width: 100%; overflow-x: auto; padding-bottom: 2px; }
 .nsubgrid input[type="text"] { width: 100%; }
 /* Notifications: one tab per notifier, a block slides to the chosen one. */
 .nt-tabs { position: relative; display: inline-grid; grid-template-columns: repeat(var(--n), minmax(130px, 1fr)); padding: 4px; border-radius: 12px; border: 1px solid var(--line-hi); background: rgba(255, 255, 255, 0.03); max-width: 100%; }

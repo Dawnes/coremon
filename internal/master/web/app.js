@@ -4569,10 +4569,12 @@ function NetScanPage() {
       <section>
         <div class="ntitle">Subnets</div>
         <div class="nsubgrid">
-          <span class="nsub-head">Scan / Pause</span><span class="nsub-head">Subnet</span><span class="nsub-head" style="grid-column:span 3">DHCP range (optional)</span>
-          ${subs.map((x, i) => html`<label class="minisw" title="On: scanned. Pause: kept, but not scanned and not listed."><input type="checkbox" name="son${i}" ${x.cidr && x.on ? 'checked' : ''} ${x.cidr ? '' : 'disabled'}><span class="track"></span><span class="on">On</span><span class="off">Pause</span></label>
+          <span class="nsub-head">Scan / Pause</span><span class="nsub-head">Subnet</span><span class="nsub-head" style="grid-column:span 3">DHCP range (optional)</span><span></span>
+          ${subs.map((x, i) => html`<label class="minisw" title="Scan: scanned. Pause: kept, but not scanned and not listed."><input type="checkbox" name="son${i}" ${x.cidr && x.on ? 'checked' : ''} ${x.cidr ? '' : 'disabled'}><span class="track"></span><span class="on">Scan</span><span class="off">Pause</span></label>
             <input type="text" name="sub${i}" value="${x.cidr}" placeholder="${i ? '' : 'e.g. 192.168.1.0/24'}" spellcheck="false" autocomplete="off">
-            <input type="text" name="dfrom${i}" value="${x.dhcp_from || ''}" placeholder="${i ? '' : 'from, e.g. 192.168.1.100'}" spellcheck="false" autocomplete="off"><span class="dim">–</span><input type="text" name="dto${i}" value="${x.dhcp_to || ''}" placeholder="${i ? '' : 'to, e.g. 192.168.1.199'}" spellcheck="false" autocomplete="off">`)}
+            <input type="text" name="dfrom${i}" value="${x.dhcp_from || ''}" placeholder="${i ? '' : 'from, e.g. 192.168.1.100'}" spellcheck="false" autocomplete="off"><span class="dim">–</span><input type="text" name="dto${i}" value="${x.dhcp_to || ''}" placeholder="${i ? '' : 'to, e.g. 192.168.1.199'}" spellcheck="false" autocomplete="off">
+            ${x.cidr ? html`<span class="row nsub-acts" style="gap:8px;flex-wrap:nowrap"><button type="button" class="btn sm" data-act="ns-forget" data-cidr="${x.cidr}" ${s.on && x.on ? '' : 'disabled'} title="${s.on && x.on ? 'Forget everything found in this subnet and scan it again' : 'Only while the scan is on and this subnet is set to Scan'}">${icon('refresh')} Forget and rescan</button>
+              <button type="button" class="btn danger sm" data-act="ns-remove" data-cidr="${x.cidr}" data-i="${i}" title="Remove this subnet and forget everything found in it">${icon('trash')} Remove</button></span>` : html`<span></span>`}`)}
         </div>
         <div class="nhint">Up to ${L.subnets_max} private IPv4 subnets (10.x, 172.16–31.x or 192.168.x), /${L.prefix_min} to /${L.prefix_max}. A /24 is 254 pings. Pause a subnet to keep it without scanning it. Removing a subnet forgets everything found in it. The DHCP range is marked on the List and the Matrix.</div>
       </section>
@@ -4606,9 +4608,11 @@ function NetScanPage() {
     st.built = true;
   }
   function status() {
-    const d = st.d, s = d.status;
+    const d = st.d, s = d.status, D = d.detail || {}, detailOn = d.settings.on && !d.settings.detail_off;
     setHTML($('#ns-status'), html`<div class="row" style="gap:12px;align-items:baseline"><div>${netStatusLine(d)}</div><span class="spacer"></span>
-        <button class="btn sm" data-act="ns-now" ${d.settings.on && !s.scanning ? '' : 'disabled'} title="${d.settings.on ? 'Scan the subnets now' : 'Switch the scan on first'}">${icon('refresh')} Scan now</button></div>
+        <button class="btn sm" data-act="ns-now" ${d.settings.on && !s.scanning ? '' : 'disabled'} title="${d.settings.on ? 'Ping the subnets now' : 'Switch the scan on first'}">${icon('refresh')} Ping sweep now</button>
+        <button class="btn sm" data-act="ns-ports" ${detailOn && !D.running ? '' : 'disabled'} title="${detailOn ? 'Scan the open ports of every device now' : 'Switch the scan and the detailed scan on first'}">${D.running ? html`<span class="spin"></span>` : icon('refresh')} Detailed scan now</button></div>
+      <div style="margin-top:8px">${!detailOn ? html`<span class="dim">Detailed scan switched off.</span>` : D.running ? html`<span class="spin"></span> <b>Detailed scan running…</b>` : D.last ? html`Last detailed scan ${when(D.last)}` : html`<span class="dim">No detailed scan yet.</span>`}</div>
       <div class="dim small" style="margin-top:10px">Vendor list: ${s.oui_off ? 'switched off (Settings → General → Lookups)' : s.oui_at ? `${s.oui_count.toLocaleString()} vendors, downloaded ${fmtDate(s.oui_at)} from the IEEE` : s.oui_error ? html`<span class="c-red">${s.oui_error}</span>` : 'downloaded from the IEEE once the scan is on'}${s.oui_at && s.oui_error ? html` · <span class="c-red">last try failed: ${s.oui_error}</span>` : ''}.</div>`);
   }
   return {
@@ -4628,7 +4632,37 @@ function NetScanPage() {
     acts: {
       'ns-on': (t) => { const l = t.closest('.bigswitch'); l.classList.toggle('on', t.checked); l.querySelector('.state').textContent = t.checked ? 'On' : 'Off'; },
       'ns-iv': (t) => keepShow(t.form),
-      'ns-now': async () => { await POST('network/scan/now', {}); toast('Scan started', 'ok'); setTimeout(() => view.refresh(), 800); },
+      'ns-now': async () => { await POST('network/scan/now', {}); toast('Ping sweep started', 'ok'); setTimeout(() => view.refresh(), 800); },
+      'ns-ports': async () => {
+        const res = await POST('network/ports/now', {});
+        toast(res.started ? 'Detailed scan started' : 'A detailed scan is already running', 'ok');
+        setTimeout(() => view.refresh(), 800);
+      },
+      'ns-remove': async (t) => {
+        const cidr = t.dataset.cidr, i = +t.dataset.i, f = t.form;
+        if (!(await confirmBox(`Remove ${cidr} and forget everything found in it?`, 'This includes names you gave addresses and its MAC addresses. This cannot be undone.', { okText: 'Remove subnet', danger: true }))) return;
+        const res = await POST('network/subnets/remove', { cidr });
+        // Only this row is emptied: other unsaved changes stay in the form.
+        for (const n of [`sub${i}`, `dfrom${i}`, `dto${i}`]) f[n].value = '';
+        f[`son${i}`].checked = false;
+        f[`son${i}`].disabled = true;
+        t.closest('.nsub-acts').replaceWith(document.createElement('span'));
+        if (res.scan_off) {
+          f.on.checked = false;
+          const l = f.on.closest('.bigswitch');
+          l.classList.remove('on');
+          l.querySelector('.state').textContent = 'Off';
+        }
+        toast(`${cidr} removed`, 'ok');
+        view.refresh();
+      },
+      'ns-forget': async (t) => {
+        const cidr = t.dataset.cidr;
+        if (!(await confirmBox(`Forget everything found in ${cidr} and scan it again?`, 'Its addresses, their resolved names, open ports and its log are forgotten. Names you gave addresses and the MAC Addresses list stay. A fresh ping sweep starts right away.', { okText: 'Forget and rescan', danger: true }))) return;
+        const res = await POST('network/forget', { cidr });
+        toast(`${cidr}: ${res.forgot === 1 ? '1 address' : `${res.forgot} addresses`} forgotten, scanning again`, 'ok');
+        setTimeout(() => view.refresh(), 800);
+      },
       save: async (f) => {
         const subnets = [];
         for (let i = 0; i < st.d.limits.subnets_max; i++) if (f[`sub${i}`].value.trim()) subnets.push({ cidr: f[`sub${i}`].value.trim(), on: f[`son${i}`].checked, dhcp_from: f[`dfrom${i}`].value.trim(), dhcp_to: f[`dto${i}`].value.trim() });

@@ -100,9 +100,9 @@ func TestPortScanByProbe(t *testing.T) {
 	s.st.st.Agents["a_p"] = &Agent{ID: "a_p", Name: "probe-1", Status: StatusActive, LastSeen: now.Unix(), ProbeCap: true, ProbeOn: true}
 	s.st.st.Locals["l_cam"] = &LocalDevice{ID: "l_cam", Name: "cam", Checks: Checks{Address: "10.50.0.9", Probe: "a_p"}}
 	s.st.st.Locals["l_nas"] = &LocalDevice{ID: "l_nas", Name: "nas", Checks: Checks{Address: "nas.lan", Probe: "a_p"}}
-	s.probePortJobs(24*3600, now)
+	s.probePortJobs(24*3600, now, "")
 	cmds := s.takeCommands("a_p")
-	s.probePortJobs(24*3600, now) // one job at a time per agent
+	s.probePortJobs(24*3600, now, "") // one job at a time per agent
 	s.st.mu.Unlock()
 	if len(cmds) != 1 || cmds[0].Type != proto.CmdPortScan {
 		t.Fatalf("commands: %+v", cmds)
@@ -133,7 +133,7 @@ func TestPortScanByProbe(t *testing.T) {
 	down := s.portsFor(nil, s.st.st.Locals["l_cam"])
 	// Another agent now checks it: the old result is dropped.
 	s.st.st.Locals["l_cam"].Probe = "a_q"
-	s.probePortJobs(24*3600, now)
+	s.probePortJobs(24*3600, now, "")
 	s.st.mu.Unlock()
 	if v.By == nil || v.By.ID != "a_p" || v.ByDown || len(v.Hosts) != 1 || len(v.Hosts[0].Open) != 2 || !down.ByDown {
 		t.Errorf("views: %+v / %+v", v, down)
@@ -150,7 +150,7 @@ func TestPortScanByProbe(t *testing.T) {
 	s.st.st.NetScan.Subnets = []NetSubnet{{CIDR: "10.50.0.0/24", On: true}}
 	s.st.st.Locals["l_cam"].Probe = "a_p"
 	s.st.mu.Unlock()
-	s.portRound(now)
+	s.portRound(now, "")
 	if s.ports.f.Hosts["10.50.0.9"] != nil {
 		t.Error("the master scanned a device its agent scans")
 	}
@@ -233,5 +233,120 @@ func TestJobTrimKeepsOpen(t *testing.T) {
 	s.enqueue(a, &Job{Type: proto.CmdAction, Feature: "updates", Action: "check"})
 	if len(s.st.st.Jobs) != maxJobs+1 {
 		t.Errorf("a queued job was dropped: %d", len(s.st.st.Jobs))
+	}
+}
+
+func TestNetForgetAndScanAll(t *testing.T) {
+	pub, _ := keys(t)
+	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
+	t.Cleanup(s.ports.saving.Wait)
+	now := time.Now()
+	s.st.mu.Lock()
+	s.st.st.NetScan = NetScanSettings{On: true, DetailHours: 24, IntervalMin: 60, Subnets: []NetSubnet{{CIDR: "10.20.0.0/24", On: true}, {CIDR: "10.30.0.0/24", On: false}}}
+	s.st.st.Agents["a_p"] = &Agent{ID: "a_p", Name: "probe-1", Status: StatusActive, LastSeen: now.Unix(), ProbeCap: true, ProbeOn: true}
+	s.st.st.Locals["l_cam"] = &LocalDevice{ID: "l_cam", Name: "cam", Checks: Checks{Address: "10.50.0.9", Probe: "a_p"}}
+	s.st.mu.Unlock()
+	s.net.mu.Lock()
+	s.net.f.Hosts["10.20.0.5"] = &netHost{IP: "10.20.0.5", DNS: "old-name.lan", MAC: "aa:bb:cc:00:00:05", Up: true, LastSeen: now.Unix()}
+	s.net.f.Hosts["10.20.0.6"] = &netHost{IP: "10.20.0.6", DNS: "stale.lan", Note: "printer", Up: true, LastSeen: now.Unix()}
+	s.net.f.Hosts["10.30.0.7"] = &netHost{IP: "10.30.0.7", DNS: "other.lan", Up: true, LastSeen: now.Unix()}
+	s.net.f.Log = map[string][]netEvent{"10.20.0.0/24": {{At: 1, Kind: "first", Count: 2}}, "10.30.0.0/24": {{At: 1, Kind: "first", Count: 1}}}
+	s.net.mu.Unlock()
+	s.ports.f.Hosts["10.20.0.5"] = &portScan{At: now.Unix(), Open: []int{22}}
+	s.ports.f.Hosts["10.30.0.7"] = &portScan{At: now.Unix(), Open: []int{80}}
+	s.ports.f.Devs["l_cam"] = &portScan{At: now.Unix(), By: "a_p", Open: []int{80}}
+
+	srv := httptest.NewTLSServer(s.routes())
+	defer srv.Close()
+	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
+	c := newUIClient(t, srv.URL)
+	if code, _ := c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`); code != 200 {
+		t.Fatal("login")
+	}
+	if code, _ := c.do("POST", "/api/ui/network/forget", `{"cidr":"10.30.0.0/24"}`); code != 409 {
+		t.Errorf("paused subnet: %d", code)
+	}
+	if code, b := c.do("POST", "/api/ui/network/forget", `{"cidr":"10.20.0.0/24"}`); code != 200 || !strings.Contains(b, `"forgot":2`) {
+		t.Fatalf("forget: %d %s", code, b)
+	}
+	h5, h6, h7 := s.net.f.Hosts["10.20.0.5"], s.net.f.Hosts["10.20.0.6"], s.net.f.Hosts["10.30.0.7"]
+	if h5 != nil || h6 == nil || h6.Note != "printer" || h6.DNS != "" || h6.Up || h7 == nil || h7.DNS != "other.lan" {
+		t.Fatalf("hosts after forget: %+v %+v %+v", h5, h6, h7)
+	}
+	if _, ok := s.net.f.Log["10.20.0.0/24"]; ok || s.net.f.Log["10.30.0.0/24"] == nil {
+		t.Errorf("log: %v", s.net.f.Log)
+	}
+	if s.ports.f.Hosts["10.20.0.5"] != nil || s.ports.f.Hosts["10.30.0.7"] == nil {
+		t.Errorf("ports: %v", s.ports.f.Hosts)
+	}
+	if e := s.audit.list("", "", 1); len(e) == 0 || e[0].Action != "network.forget" {
+		t.Errorf("audit: %+v", e)
+	}
+
+	// "Detailed scan now": also devices that are not due, by their agent.
+	s.portRound(now, "admin")
+	s.st.mu.Lock()
+	j := s.openJobOf("a_p", proto.CmdPortScan)
+	s.st.mu.Unlock()
+	if j == nil || j.Actor != "admin" {
+		t.Fatalf("agent job for a device that was not due: %+v", j)
+	}
+	if code, b := c.do("POST", "/api/ui/network/ports/now", ""); code != 200 || !strings.Contains(b, `"started":true`) {
+		t.Errorf("scan all: %d %s", code, b)
+	}
+	if _, b := c.do("GET", "/api/ui/network", ""); !strings.Contains(b, `"detail":{`) {
+		t.Errorf("status missing: %s", b)
+	}
+}
+
+func TestNetSubnetRemove(t *testing.T) {
+	pub, _ := keys(t)
+	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
+	now := time.Now().Unix()
+	s.st.mu.Lock()
+	s.st.st.NetScan = NetScanSettings{On: true, DetailHours: 24, IntervalMin: 60, Subnets: []NetSubnet{{CIDR: "10.20.0.0/24", On: true}, {CIDR: "10.30.0.0/24", On: false}}}
+	s.st.st.Agents["a_1"] = &Agent{ID: "a_1", Name: "web", Status: StatusActive, Facts: proto.Facts{IPs: []string{"10.20.0.9"}}}
+	s.st.mu.Unlock()
+	s.net.mu.Lock()
+	s.net.f.Hosts["10.20.0.5"] = &netHost{IP: "10.20.0.5", Note: "printer", MAC: "aa:bb:cc:00:00:05", Up: true, LastSeen: now}
+	s.net.f.Hosts["10.30.0.7"] = &netHost{IP: "10.30.0.7", Up: true, LastSeen: now}
+	s.net.f.MACs = map[string]*netMAC{
+		"aa:bb:cc:00:00:05": {MAC: "aa:bb:cc:00:00:05", IP: "10.20.0.5", Known: true, Name: "printer"},
+		"aa:bb:cc:00:00:09": {MAC: "aa:bb:cc:00:00:09", IP: "10.20.0.9"}, // a Coremon device's
+		"aa:bb:cc:00:00:07": {MAC: "aa:bb:cc:00:00:07", IP: "10.30.0.7"},
+	}
+	s.net.f.Log = map[string][]netEvent{"10.20.0.0/24": {{At: 1, Kind: "first"}}}
+	s.net.mu.Unlock()
+	s.ports.f.Hosts["10.20.0.5"] = &portScan{At: now, Open: []int{631}}
+
+	srv := httptest.NewTLSServer(s.routes())
+	defer srv.Close()
+	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
+	c := newUIClient(t, srv.URL)
+	if code, _ := c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`); code != 200 {
+		t.Fatal("login")
+	}
+	if code, _ := c.do("POST", "/api/ui/network/subnets/remove", `{"cidr":"10.99.0.0/24"}`); code != 404 {
+		t.Errorf("unknown subnet: %d", code)
+	}
+	code, b := c.do("POST", "/api/ui/network/subnets/remove", `{"cidr":"10.20.0.0/24"}`)
+	if code != 200 || !strings.Contains(b, `"scan_off":true`) || !strings.Contains(b, `"macs":1`) {
+		t.Fatalf("remove: %d %s", code, b)
+	}
+	cfg := s.netSettings()
+	if cfg.On || len(cfg.Subnets) != 1 || cfg.Subnets[0].CIDR != "10.30.0.0/24" {
+		t.Errorf("settings: %+v", cfg)
+	}
+	if s.net.f.Hosts["10.20.0.5"] != nil || s.net.f.Hosts["10.30.0.7"] == nil || s.net.f.Log["10.20.0.0/24"] != nil {
+		t.Errorf("hosts or log left: %v %v", s.net.f.Hosts, s.net.f.Log)
+	}
+	if s.net.f.MACs["aa:bb:cc:00:00:05"] != nil || s.net.f.MACs["aa:bb:cc:00:00:09"] == nil || s.net.f.MACs["aa:bb:cc:00:00:07"] == nil {
+		t.Errorf("MACs: %v", s.net.f.MACs)
+	}
+	if s.ports.f.Hosts["10.20.0.5"] != nil {
+		t.Error("open ports left")
+	}
+	if e := s.audit.list("", "", 1); len(e) == 0 || e[0].Action != "network.subnet_remove" || !strings.Contains(e[0].Detail, "switched off") {
+		t.Errorf("audit: %+v", e)
 	}
 }
