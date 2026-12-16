@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -432,9 +433,26 @@ func (s *Server) describe(slot int, name string) *slotView {
 
 // ---- schedule ----
 
-func nextBackupAfter(schedule string, t time.Time, loc *time.Location) time.Time {
+const defaultBackupAt = "01:00"
+
+// backupTimes: every half hour of the day.
+var backupTimes = func() []string {
+	out := make([]string, 0, 48)
+	for m := 0; m < 24*60; m += 30 {
+		out = append(out, fmt.Sprintf("%02d:%02d", m/60, m%60))
+	}
+	return out
+}()
+
+func validBackupAt(at string) bool { return slices.Contains(backupTimes, at) }
+
+func nextBackupAfter(schedule, at string, t time.Time, loc *time.Location) time.Time {
+	if !validBackupAt(at) {
+		at = defaultBackupAt
+	}
+	hh, mm := int(at[0]-'0')*10+int(at[1]-'0'), int(at[3]-'0')*10+int(at[4]-'0')
 	t = t.In(loc)
-	day := time.Date(t.Year(), t.Month(), t.Day(), 1, 0, 0, 0, loc)
+	day := time.Date(t.Year(), t.Month(), t.Day(), hh, mm, 0, 0, loc)
 	for i := 0; i < 400; i++ {
 		c := day.AddDate(0, 0, i)
 		if !c.After(t) {
@@ -456,10 +474,26 @@ func nextBackupAfter(schedule string, t time.Time, loc *time.Location) time.Time
 	return time.Time{}
 }
 
-func (s *Server) backupSchedule() string {
+func (s *Server) backupSchedule() (schedule, at string) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
-	return s.st.st.Settings.BackupSchedule
+	return s.st.st.Settings.BackupSchedule, s.st.st.Settings.BackupAt
+}
+
+// nextBackup: when the automatic backup runs next (zero when off).
+func (s *Server) nextBackup(now time.Time) time.Time {
+	sched, at := s.backupSchedule()
+	if sched == "off" {
+		return time.Time{}
+	}
+	s.bk.idxMu.Lock()
+	last := s.loadBackupIndex().LastAuto
+	s.bk.idxMu.Unlock()
+	from := now
+	if last > 0 {
+		from = time.Unix(last, 0)
+	}
+	return nextBackupAfter(sched, at, from, s.zoneNow())
 }
 
 func (s *Server) backupLoop(stop <-chan struct{}) {
@@ -476,7 +510,7 @@ func (s *Server) backupLoop(stop <-chan struct{}) {
 }
 
 func (s *Server) backupTick(now time.Time) {
-	sched := s.backupSchedule()
+	sched, at := s.backupSchedule()
 	if sched == "off" {
 		return
 	}
@@ -488,7 +522,7 @@ func (s *Server) backupTick(now time.Time) {
 		s.saveBackupIndex(idx)
 	}
 	s.bk.idxMu.Unlock()
-	next := nextBackupAfter(sched, time.Unix(idx.LastAuto, 0), s.zoneNow())
+	next := nextBackupAfter(sched, at, time.Unix(idx.LastAuto, 0), s.zoneNow())
 	if next.IsZero() || now.Before(next) {
 		return
 	}

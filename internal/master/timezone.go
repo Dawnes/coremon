@@ -1,7 +1,7 @@
 package master
 
 // The time zone of the installation (Settings → General): the website shows
-// every time in it, backups run at 01:00 in it and notifications use it for
+// every time in it, backups run at their set time in it and notifications use it for
 // quiet hours and the daily summary. The zone data comes from the host's
 // tzdata package (/usr/share/zoneinfo), which the installer makes sure of.
 

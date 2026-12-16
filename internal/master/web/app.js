@@ -4553,7 +4553,7 @@ function NetScanPage() {
       <section>
         <label class="ntitle" for="ns-iv">Ping sweep</label>
         <select id="ns-iv" name="iv" data-change="ns-iv" style="width:220px">${st.d.intervals.map((v) => html`<option value="${v}" ${v === s.interval_min ? 'selected' : ''}>${NET_IV[v]}</option>`)}</select>
-        <div class="nhint">Every address gets a ping (1 second wait) and, when it misses, a second one later (2 seconds wait).</div>
+        <div class="nhint">Every address gets a ping.</div>
       </section>
       <section>
         <label class="ntitle" for="ns-dh">Detailed scan</label>
@@ -4667,7 +4667,7 @@ function NetScanPage() {
         const subnets = [];
         for (let i = 0; i < st.d.limits.subnets_max; i++) if (f[`sub${i}`].value.trim()) subnets.push({ cidr: f[`sub${i}`].value.trim(), on: f[`son${i}`].checked, dhcp_from: f[`dfrom${i}`].value.trim(), dhcp_to: f[`dto${i}`].value.trim() });
         const res = await POST('network/scan', { on: f.on.checked, interval_min: +f.iv.value, keep_min: KEEP_STEPS[+f.keep.value], forget_days: +f.forget.value, use_arp: f.arp.checked, detail_off: !f.detail.checked, detail_hours: +f.dh.value, subnets });
-        toast(res.settings.on ? 'Saved — the scan starts within a minute' : 'Saved — switched off', 'ok');
+        toast(!res.settings.on ? 'Saved — switched off' : res.sweep ? 'Saved — a ping sweep starts now' : 'Saved', 'ok');
         st.built = false;
         view.refresh();
       },
@@ -4860,7 +4860,7 @@ function NetMapPage() {
   function logText(e) {
     const nm = e.name ? ` (${logName(e.name)})` : e.vendor ? html` <span class="dim">(${logName(e.vendor)})</span>` : '';
     switch (e.kind) {
-      case 'first': return `First scan: ${e.count} address${e.count === 1 ? '' : 'es'} found`;
+      case 'first': return !e.count ? 'First scan: no addresses found' : `First scan: ${e.count} address${e.count === 1 ? '' : 'es'} found`;
       case 'found': return html`Discovered ${e.ip}${nm}`;
       case 'lost': return html`Lost ${e.ip}${nm}`;
       case 'back': return html`Back online ${e.ip}${nm}`;
@@ -5626,8 +5626,14 @@ function SettingsBackups() {
           <button class="btn" data-act="download" ${d.has_2fa ? '' : 'disabled'} title="${d.has_2fa ? 'Create an encrypted backup and download it' : 'Turn on 2FA in My Account first'}">${icon('download')} Download backup now</button>
           ${d.has_2fa ? '' : html`<span class="dim small">Downloading needs 2FA: <a href="#/account">turn it on in My Account</a>.</span>`}
         </div>
-        <label class="field" style="margin-top:16px;max-width:260px">Automatic backup<select data-change="schedule">
-          ${d.schedules.map((x) => html`<option value="${x}" ${x === d.schedule ? 'selected' : ''}>${{ off: 'Off', daily: 'Daily', weekly: 'Weekly (default)', monthly: 'Monthly' }[x]}</option>`)}</select></label>
+        <div class="row" style="margin-top:16px;align-items:flex-end;gap:10px">
+          <label class="field" style="max-width:260px;margin:0">Automatic backup<select data-change="schedule">
+            ${d.schedules.map((x) => html`<option value="${x}" ${x === d.schedule ? 'selected' : ''}>${{ off: 'Off', daily: 'Daily', weekly: 'Weekly (default)', monthly: 'Monthly' }[x]}</option>`)}</select></label>
+          <span style="padding-bottom:9px">at</span>
+          <label class="field" style="margin:0"><select data-change="backup-at" ${d.schedule === 'off' ? 'disabled' : ''} aria-label="Time of the automatic backup" style="width:110px">
+            ${d.times.map((x) => html`<option value="${x}" ${x === d.at ? 'selected' : ''}>${x}</option>`)}</select></label>
+        </div>
+        <div class="dim small" style="margin-top:8px">${d.next ? `Next backup: ${d.next}` : 'No automatic backups.'}</div>
         <div class="notice blue small" style="margin:14px 0 0">For safety, keep backup files secured: store copies in a safe place and protect the encryption password.</div>
       </div>
       <div class="panel panel-pad"><h2>Restore</h2>
@@ -5684,6 +5690,10 @@ function SettingsBackups() {
       schedule: async (t) => {
         st.d = await POST('backups/schedule', { schedule: t.value });
         toast(t.value === 'off' ? 'Automatic backup off' : `Automatic backup: ${t.value}`, 'ok'); render();
+      },
+      'backup-at': async (t) => {
+        st.d = await POST('backups/schedule', { at: t.value });
+        toast(`Automatic backup at ${t.value}`, 'ok'); render();
       },
       download: () => {
         const min = st.d.min_password, max = st.d.max_password;

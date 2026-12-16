@@ -26,6 +26,7 @@ type Settings struct {
 	MinAgentVersion    string   `json:"min_agent_version"`
 	VulnDays           int      `json:"vuln_days"`
 	BackupSchedule     string   `json:"backup_schedule"`
+	BackupAt           string   `json:"backup_at,omitempty"` // "HH:MM" in TimeZone, whole or half hours
 	CheckHistDays      int      `json:"check_history_days"`
 	ProbeResultsShown  bool     `json:"probe_results_shown,omitempty"`
 	DevicesHome        string   `json:"devices_home,omitempty"`
@@ -88,6 +89,9 @@ func (s *Settings) normalize() {
 	}
 	if !validSchedule(s.BackupSchedule) {
 		s.BackupSchedule = defaultSchedule
+	}
+	if !validBackupAt(s.BackupAt) {
+		s.BackupAt = defaultBackupAt
 	}
 	if nets, err := parseTrusted(strings.Join(s.TFATrusted, ",")); err != nil {
 		s.TFATrusted = nil

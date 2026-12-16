@@ -931,7 +931,8 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 	if len(changes) > 0 {
 		s.audit.write(actor(r), clientIP(r), "network.scan", "", strings.Join(changes, "; "))
 	}
-	if nu.On && (!old.On || subText(nu.Subnets) != subText(old.Subnets)) {
+	sweep := nu.On && (!old.On || subText(nu.Subnets) != subText(old.Subnets))
+	if sweep {
 		s.kickNetScan()
 	}
 	if nu.On && !nu.DetailOff {
@@ -943,7 +944,7 @@ func (s *Server) handleNetScanSave(w http.ResponseWriter, r *http.Request) {
 		default:
 		}
 	}
-	writeJSON(w, map[string]any{"settings": nu})
+	writeJSON(w, map[string]any{"settings": nu, "sweep": sweep})
 }
 
 func (s *Server) handleNetScanNow(w http.ResponseWriter, r *http.Request) {

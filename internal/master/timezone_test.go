@@ -22,7 +22,7 @@ func TestTimeZone(t *testing.T) {
 		if w != 3600 || s != 7200 || zoneOf("Europe/Amsterdam") != zoneOf("Europe/Amsterdam") {
 			t.Errorf("Amsterdam offsets %d %d", w, s)
 		}
-		got := nextBackupAfter("daily", time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC), l)
+		got := nextBackupAfter("daily", "01:00", time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC), l)
 		if got.In(l).Hour() != 1 || got.UTC().Hour() != 0 {
 			t.Errorf("backup %v", got)
 		}

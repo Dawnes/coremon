@@ -36,8 +36,13 @@ func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 			slots[i] = s.describe(i+1, n)
 		}
 	}
+	sched, at := s.backupSchedule()
+	nextText := ""
+	if next := s.nextBackup(time.Now()); !next.IsZero() {
+		nextText = next.Format("Monday 02-01-2006 15:04")
+	}
 	writeJSON(w, map[string]any{
-		"dir": s.backupDir(), "schedule": s.backupSchedule(), "schedules": backupSchedules,
+		"dir": s.backupDir(), "schedule": sched, "schedules": backupSchedules, "at": at, "times": backupTimes, "next": nextText,
 		"slots": slots, "before": s.describe(0, backupBefore), "has_2fa": userFrom(r).TOTPSecret != "",
 		"min_password": minBackupPW, "max_password": maxBackupPW,
 	})
@@ -76,21 +81,33 @@ func (s *Server) handleBackupDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleBackupSchedule(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Schedule string `json:"schedule"`
+		At       string `json:"at"`
 	}
 	if !readJSON(w, r, &req, 1024) {
 		return
 	}
-	if !validSchedule(req.Schedule) {
-		http.Error(w, "schedule must be off, daily, weekly or monthly", http.StatusBadRequest)
+	s.st.mu.Lock()
+	set := &s.st.st.Settings
+	old, oldAt := set.BackupSchedule, set.BackupAt
+	if req.Schedule == "" {
+		req.Schedule = old
+	}
+	if req.At == "" {
+		req.At = oldAt
+	}
+	if !validSchedule(req.Schedule) || !validBackupAt(req.At) {
+		s.st.mu.Unlock()
+		http.Error(w, "schedule must be off, daily, weekly or monthly, at a whole or half hour", http.StatusBadRequest)
 		return
 	}
-	s.st.mu.Lock()
-	old := s.st.st.Settings.BackupSchedule
-	s.st.st.Settings.BackupSchedule = req.Schedule
+	set.BackupSchedule, set.BackupAt = req.Schedule, req.At
 	s.st.markDirty()
 	s.st.mu.Unlock()
 	if old != req.Schedule {
 		s.audit.write(actor(r), clientIP(r), "backup.schedule", "", old+" → "+req.Schedule)
+	}
+	if oldAt != req.At {
+		s.audit.write(actor(r), clientIP(r), "backup.schedule", "", "time "+oldAt+" → "+req.At)
 	}
 	s.handleBackups(w, r)
 }

@@ -59,14 +59,23 @@ func TestBackupSchedule(t *testing.T) {
 		"monthly": time.Date(2026, 12, 1, 1, 0, 0, 0, loc),
 	}
 	for sched, want := range cases {
-		if got := nextBackupAfter(sched, tue, loc); !got.Equal(want) {
+		if got := nextBackupAfter(sched, "01:00", tue, loc); !got.Equal(want) {
 			t.Errorf("%s: %v, want %v", sched, got, want)
 		}
 	}
+	if got := nextBackupAfter("daily", "23:30", tue, loc); !got.Equal(time.Date(2026, 11, 10, 23, 30, 0, 0, loc)) {
+		t.Errorf("daily at 23:30: %v", got)
+	}
+	if got := nextBackupAfter("daily", "bad", tue, loc); got.Hour() != 1 {
+		t.Errorf("invalid time not 01:00: %v", got)
+	}
+	if len(backupTimes) != 48 || backupTimes[1] != "00:30" || backupTimes[47] != "23:30" || validBackupAt("01:15") {
+		t.Errorf("times: %v", backupTimes)
+	}
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.25")
-	if s.backupSchedule() != "weekly" {
-		t.Fatalf("default schedule %q", s.backupSchedule())
+	if sched, at := s.backupSchedule(); sched != "weekly" || at != "01:00" {
+		t.Fatalf("default schedule %q at %q", sched, at)
 	}
 	s.ensureBackupDir()
 	s.saveBackupIndex(backupIndex{LastAuto: time.Now().Add(-8 * 24 * time.Hour).Unix()})
