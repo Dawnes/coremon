@@ -92,6 +92,7 @@ type Server struct {
 	loc           localState
 	up            upstreamState
 	ntf           notifyState
+	sysm          sysmonState
 	net           netScanState
 	ports         portState
 	ov            ovCache
@@ -228,6 +229,7 @@ func New(cfg Config) (*Server, error) {
 	// files before new results start trimming the oldest slots.
 	s.archiveHistory(time.Now())
 	s.loadNotify()
+	s.loadSysmon()
 	s.loadNetScan()
 	s.loadPorts()
 
@@ -439,6 +441,12 @@ func (s *Server) routes() http.Handler {
 	change("GET /api/ui/notify", s.handleNotifyGet)
 	change("POST /api/ui/notify", s.handleNotifySave)
 	change("POST /api/ui/notify/test", s.handleNotifyTest)
+	change("POST /api/ui/notify/try", s.handleNotifyTry)
+	view("GET /api/ui/severity", s.handleSeverityGet)
+	change("GET /api/ui/system", s.handleSystem)
+	change("POST /api/ui/notify/webhook", s.handleWebhookAdd)
+	change("POST /api/ui/notify/webhook/delete", s.handleWebhookDelete)
+	change("POST /api/ui/severity", s.handleSeveritySave)
 	view("GET /api/ui/notify/log", s.handleNotifyLog)
 	change("POST /api/ui/locals", s.handleLocalCreate)
 	change("POST /api/ui/locals/{id}", s.handleLocalUpdate)
@@ -578,6 +586,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.checksLoop(stop)
 	go s.osSupportLoop(stop)
 	go s.notifyLoop(stop)
+	go s.sysmonLoop(stop)
 	go s.netScanLoop(stop)
 	go s.portScanLoop(stop)
 	go s.ouiLoop(stop)

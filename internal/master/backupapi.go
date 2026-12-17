@@ -50,6 +50,7 @@ func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleBackupRun(w http.ResponseWriter, r *http.Request) {
 	m, err := s.runBackup(false)
+	s.bk.noteResult(err)
 	if err != nil {
 		s.audit.write(actor(r), clientIP(r), "backup.failed", "", err.Error())
 		http.Error(w, "backup failed: "+err.Error(), http.StatusInternalServerError)

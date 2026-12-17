@@ -88,6 +88,9 @@ type backupIndex struct {
 }
 
 type backupState struct {
+	failMu  sync.Mutex
+	failErr string // the last backup failed (empty: it worked); for Settings → System
+	failAt  int64
 	mu      sync.Mutex // one backup or restore at a time
 	idxMu   sync.Mutex
 	pending map[string]*preparedRestore
@@ -527,8 +530,26 @@ func (s *Server) backupTick(now time.Time) {
 		return
 	}
 	if m, err := s.runBackup(true); err != nil {
+		s.bk.noteResult(err)
 		s.audit.write("scheduler", "", "backup.failed", "", err.Error())
 	} else {
+		s.bk.noteResult(nil)
 		s.audit.write("scheduler", "", "backup.created", "", fmt.Sprintf("%s backup into slot 1 (%d users, %d devices)", sched, m.Users, m.Systems))
 	}
+}
+
+func (b *backupState) noteResult(err error) {
+	b.failMu.Lock()
+	defer b.failMu.Unlock()
+	if err == nil {
+		b.failErr, b.failAt = "", 0
+		return
+	}
+	b.failErr, b.failAt = err.Error(), time.Now().Unix()
+}
+
+func (b *backupState) lastFailure() (string, int64) {
+	b.failMu.Lock()
+	defer b.failMu.Unlock()
+	return b.failErr, b.failAt
 }

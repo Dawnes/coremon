@@ -1,10 +1,13 @@
 package master
 
-// Notifications: every 10 seconds (fully every 5 minutes) a snapshot of what
-// matters is compared with the previous one; a change becomes a message or
-// an item of the daily summary. Only changes count: what is already wrong at
-// start or after maintenance sends nothing, and a recovery is only sent when
-// its failure was.
+// Notifications: every 10 seconds the state of what can send a message (an
+// agent's contact, an agentless device's ping) is compared with the previous
+// one. A change to down opens an incident that goes down the router rules;
+// each matching rule sends after its wait time, reminds while it stays down
+// and sends the recovery. Only changes count: what is already down at start
+// or after maintenance sends nothing, and a device in maintenance is never
+// part of it. Quiet hours hold messages until they end, and drop what has
+// recovered by then.
 
 import (
 	"encoding/json"
@@ -12,7 +15,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -21,44 +23,44 @@ import (
 const (
 	notifyFileName = "notify.json"
 	notifyTick     = 10 * time.Second
-	notifyFullTick = 5 * time.Minute
+	notifyFullTick = 5 * time.Minute // updates are counted this often
 	notifyGrace    = 2 * time.Minute // after start: agents first report again
 	notifyKeep     = 24 * time.Hour
 	notifyRetry    = time.Minute
 	notifyLogMax   = 200
+	notifyHeldMax  = 500
 )
 
 type notifyMsg struct {
 	Seq    int64    `json:"seq"`
 	Target string   `json:"target"`
 	Event  string   `json:"event"`
+	Rule   string   `json:"rule,omitempty"`
+	Key    string   `json:"key,omitempty"`  // the incident: event:device
+	Kind   string   `json:"kind,omitempty"` // down, remind or up
+	Sev    int      `json:"sev,omitempty"`
 	At     int64    `json:"at"`
 	Title  string   `json:"title"`
 	Body   string   `json:"body"`
 	Prio   int      `json:"prio"`
 	Tags   []string `json:"tags,omitempty"`
 	Click  string   `json:"click,omitempty"`
+
+	Dev     string `json:"dev,omitempty"` // for webhooks
+	DevName string `json:"dev_name,omitempty"`
+	Group   string `json:"group,omitempty"`
+	Since   int64  `json:"since,omitempty"`
 }
 
 type notifyLogEntry struct {
 	At     int64  `json:"at"`
 	Target string `json:"target"`
 	Event  string `json:"event"`
+	Rule   string `json:"rule,omitempty"`
 	Title  string `json:"title"`
-	Status string `json:"status"` // sent, delayed, failed, quiet, dropped, held
+	Body   string `json:"body,omitempty"`
+	Status string `json:"status"` // sent, delayed, failed, quiet, dropped, held, unrouted, logged
 	Error  string `json:"error,omitempty"`
-}
-
-type sumItem struct {
-	Kind  string   `json:"kind"`
-	Dev   string   `json:"dev,omitempty"`
-	Name  string   `json:"name,omitempty"`
-	Count int      `json:"count,omitempty"`
-	CVE   string   `json:"cve,omitempty"`
-	App   string   `json:"app,omitempty"`
-	Devs  []string `json:"devs,omitempty"`
-	Text  string   `json:"text,omitempty"`
-	At    int64    `json:"at"`
 }
 
 type ntfOutage struct {
@@ -69,46 +71,45 @@ type ntfOutage struct {
 }
 
 type notifyFile struct {
-	Seq      int64                 `json:"seq"`
-	Queue    []notifyMsg           `json:"queue"`
-	Summary  map[string]*sumItem   `json:"summary"`
-	Log      []notifyLogEntry      `json:"log"`
-	LastSlot int64                 `json:"last_slot"` // the last daily summary slot handled
-	Outage   map[string]*ntfOutage `json:"outage,omitempty"`
+	Seq    int64                 `json:"seq"`
+	Queue  []notifyMsg           `json:"queue"`
+	Held   []notifyMsg           `json:"held,omitempty"` // waiting for the quiet hours to end
+	Log    []notifyLogEntry      `json:"log"`
+	Outage map[string]*ntfOutage `json:"outage,omitempty"`
+	Report int64                 `json:"report,omitempty"` // the last daily report slot handled
 }
 
-type ntfSvc struct {
-	Name, Why string
-	Down      bool
-	Since     int64
+type ntfCond struct {
+	Event, Dev, Name, GroupID, Group, Why, Behind string
+	Down, Known                                   bool
+	Since                                         int64
+	Sev                                           int
+	Items                                         []ntfItem // services, disks and memory that are down
+	Count                                         int       // updates waiting
 }
 
-type ntfDev struct {
-	Name, Group, Why, Behind string
-	Down, Unknown            bool
-	Since                    int64
-	Svcs                     map[string]ntfSvc
-	Security                 int
-	Reboot                   bool
-	OS                       string            // "" fine, else the support state (soon/expired and the date)
-	osText                   string            // the OS support line for the summary
-	CVEs                     map[string]string // CVE → application
+type ntfItem struct {
+	ID, Name, Why string
 }
 
-type ntfSnap struct {
-	full            bool
-	devs            map[string]*ntfDev
-	upName, upState string
-	upAnswer, upTot int
-	upSince         int64
-	pending         map[string]string
-	master, core    string
+type ntfTrack struct {
+	Rule      string
+	Due       int64
+	Sent      bool
+	Reminders int
+	Next      int64
 }
 
-type ntfEvent struct {
-	Kind, Dev, Title, Body string
-	Tags                   []string
-	Click                  string
+type ntfIncident struct {
+	Since  int64
+	Tracks []*ntfTrack
+	SentTo map[string]bool
+	Seen   map[string]string // items already in a message: ID → name
+}
+
+type ntfHeld struct {
+	n, prio int
+	rule    string
 }
 
 type notifyState struct {
@@ -116,11 +117,10 @@ type notifyState struct {
 	f        notifyFile
 	dirty    bool
 	path     string
-	prev     *ntfSnap
-	prevFull *ntfSnap
-	notified map[string]bool
+	prev     map[string]*ntfCond
+	inc      map[string]*ntfIncident
 	sends    map[string][]int64
-	held     map[string]int
+	held     map[string]*ntfHeld // endpoint|incident: messages over the limit
 	started  time.Time
 	lastFull time.Time
 	nextTry  map[string]time.Time
@@ -130,7 +130,7 @@ type notifyState struct {
 func (s *Server) loadNotify() {
 	n := &s.ntf
 	n.path = filepath.Join(s.cfg.DataDir, notifyFileName)
-	n.notified, n.sends, n.held, n.nextTry = map[string]bool{}, map[string][]int64{}, map[string]int{}, map[string]time.Time{}
+	n.inc, n.sends, n.held, n.nextTry = map[string]*ntfIncident{}, map[string][]int64{}, map[string]*ntfHeld{}, map[string]time.Time{}
 	n.started = time.Now()
 	if n.send == nil {
 		n.send = sendTarget
@@ -140,9 +140,6 @@ func (s *Server) loadNotify() {
 			log.Printf("notify: %s: %v (starting empty)", n.path, err)
 			n.f = notifyFile{}
 		}
-	}
-	if n.f.Summary == nil {
-		n.f.Summary = map[string]*sumItem{}
 	}
 	if n.f.Outage == nil {
 		n.f.Outage = map[string]*ntfOutage{}
@@ -187,37 +184,40 @@ func (s *Server) notifyLoop(stop <-chan struct{}) {
 	}
 }
 
-func (s *Server) notifyTickOnce(now time.Time) {
-	n := &s.ntf
-	full := n.lastFull.IsZero() || now.Sub(n.lastFull) >= notifyFullTick
-	s.st.mu.Lock()
+func (s *Server) notifyCfg() NotifySettings {
 	cfg := s.st.st.Notify
 	cfg.TZ = s.st.st.Settings.TimeZone
-	cfg.Targets = nil
+	cfg.Targets, cfg.Rules = nil, nil
 	for _, t := range s.st.st.Notify.Targets {
 		c := *t
 		cfg.Targets = append(cfg.Targets, &c)
 	}
-	snap := s.notifySnap(full, now)
+	for _, r := range s.st.st.Notify.Rules {
+		c := *r
+		cfg.Rules = append(cfg.Rules, &c)
+	}
+	return cfg
+}
+
+func (s *Server) notifyTickOnce(now time.Time) {
+	n := &s.ntf
+	s.st.mu.Lock()
+	cfg := s.notifyCfg()
+	full := n.lastFull.IsZero() || now.Sub(n.lastFull) >= notifyFullTick
+	conds := s.notifyConds(now, full)
 	s.st.mu.Unlock()
 	if full {
 		n.lastFull = now
 	}
 
 	n.mu.Lock()
-	evs, items := n.diff(snap, &cfg, now)
-	on := cfg.anyOn()
-	if on {
-		for _, it := range items {
-			n.addSummary(it)
-		}
-		for _, e := range evs {
-			n.emit(&cfg, e, now)
-		}
-		n.releaseHeld(&cfg, snap, now)
-		n.summary(&cfg, now)
+	if cfg.anyOn() {
+		n.route(&cfg, conds, now)
 	} else {
-		n.f.LastSlot = summarySlot(&cfg, now)
+		n.prev, n.inc = conds, map[string]*ntfIncident{}
+		if len(n.f.Held) > 0 {
+			n.f.Held, n.dirty = nil, true
+		}
 	}
 	n.mu.Unlock()
 	s.deliver(&cfg, now)
@@ -226,7 +226,7 @@ func (s *Server) notifyTickOnce(now time.Time) {
 	n.mu.Unlock()
 }
 
-// ---- the snapshot ----
+// ---- what can send a message ----
 
 func clockText(cfg *NotifySettings, at int64) string {
 	t := time.Unix(at, 0).In(cfg.loc())
@@ -236,325 +236,285 @@ func clockText(cfg *NotifySettings, at int64) string {
 	return t.Format("15:04")
 }
 
-func (s *Server) notifySnap(full bool, now time.Time) *ntfSnap {
-	ts := now.Unix()
-	cfg := &NotifySettings{TZ: s.st.st.Settings.TimeZone}
-	sn := &ntfSnap{full: full, devs: map[string]*ntfDev{}, pending: map[string]string{}}
-	group := func(id string) string {
-		if g := s.st.group(id); g != nil {
-			return g.Name
-		}
-		return ""
+func (s *Server) sevOf(event string, own map[string]int, groupID string) int {
+	if v := own[event]; v != 0 {
+		return v
 	}
-	for _, a := range s.st.st.Agents {
-		if a.Status == StatusPending {
-			name := a.Name
-			if a.Facts.Hostname != "" && a.Facts.Hostname != name {
-				name += " (" + a.Facts.Hostname + ")"
-			}
-			if a.EnrollIP != "" {
-				name += ", from " + a.EnrollIP
-			}
-			sn.pending[a.ID] = name
-			continue
-		}
-		if a.Maint != nil || a.Removing {
-			continue
-		}
-		on := s.online(a, ts)
-		d := &ntfDev{Name: a.Name, Group: group(a.GroupID), Svcs: map[string]ntfSvc{}}
-		if !on {
-			d.Down, d.Since = true, a.LastSeen
-			d.Why = "No contact from its agent since " + clockText(cfg, a.LastSeen) + "."
-			if b := s.blockedBy(a.ID, ts); b != nil {
-				d.Behind = b.Name
-			}
-		}
-		if agentHasChecks(a) {
-			lv := s.checksView(a.Checks, true, !on)
-			ntfServices(d, lv, a.Checks.Services)
-		}
-		if full && !s.belowMin(a) {
-			var u updatesSummary
-			if raw, ok := a.State["updates"]; ok && json.Unmarshal(raw, &u) == nil {
-				d.Security, d.Reboot = u.Security, u.RebootRequired
-			}
-			d.CVEs = map[string]string{}
-			if vv := s.vulnsFor(a, true); vv != nil {
-				if u.SecurityFromCVE {
-					d.Security = min(vv.fixPkgs, u.Total)
-				}
-				for app, av := range vv.Apps {
-					for _, c := range av.CVEs {
-						if c.red() {
-							d.CVEs[c.ID] = app
-						}
-					}
-				}
-			}
-			if d.OS != "" {
-				d.OS, d.osText = "down", "OS support for "+releaseName(a.Facts)+" is ending"
-				if o := s.supportFor(a.Facts.OSID, a.Facts.OSVersion, now); o != nil && o.End != "" {
-					if o.Status == "expired" {
-						d.OS, d.osText = "expired "+o.End, "OS support for "+releaseName(a.Facts)+" ended on "+o.End
-					} else {
-						d.OS, d.osText = "soon "+o.End, "OS support for "+releaseName(a.Facts)+" ends on "+o.End
-					}
-				}
-			}
-		} else {
-			d.OS = ""
-		}
-		sn.devs[a.ID] = d
+	if g := s.st.group(groupID); g != nil && g.Sev[event] != 0 {
+		return g.Sev[event]
 	}
-	for _, l := range s.st.st.Locals {
-		if l.Maint != nil {
+	if d := notifyEventDefOf(event); d != nil {
+		return d.Sev
+	}
+	return sevCritical
+}
+
+// ---- routing ----
+
+func (n *notifyState) route(cfg *NotifySettings, conds map[string]*ntfCond, at time.Time) {
+	baseline := n.prev == nil || at.Sub(n.started) < notifyGrace
+	for key, c := range conds {
+		p := n.prev[key]
+		if !c.Known && p != nil {
+			c.Down, c.Since, c.Why, c.Behind, c.Items, c.Count = p.Down, p.Since, p.Why, p.Behind, p.Items, p.Count
+		}
+		if baseline || p == nil {
 			continue
 		}
-		lv := s.checksView(&l.Checks, true, false)
-		d := &ntfDev{Name: l.Name, Group: group(l.GroupID), Svcs: map[string]ntfSvc{}}
+		inc := n.inc[key]
 		switch {
-		case !lv.Checked:
-			d.Unknown = true
-		case !lv.Up:
-			d.Down, d.Since = true, lv.Since
-			switch {
-			case lv.Ping && lv.LastError != "":
-				d.Why = fmt.Sprintf("Ping failed %d times: %s.", lv.Fails, strings.TrimSuffix(lv.LastError, "."))
-			case lv.Ping:
-				d.Why = fmt.Sprintf("Ping failed %d times.", lv.Fails)
-			case lv.SvcFail != nil:
-				d.Why = "All services are down; " + lv.SvcFail.Name + ": " + failText(lv.SvcFail.Step, lv.SvcFail.Error)
-			default:
-				d.Why = "All services are down."
-			}
-			if b := s.blockedBy(l.ID, ts); b != nil {
-				d.Behind = b.Name
-			}
+		case c.Down && !p.Down:
+			n.open(cfg, key, c, at)
+		case !c.Down && p.Down && inc != nil:
+			n.recovered(cfg, key, c, inc, at)
+			delete(n.inc, key)
+		case c.Down && inc != nil:
+			n.also(cfg, key, c, inc, at)
+			n.progress(cfg, key, c, inc, at)
 		}
-		ntfServices(d, lv, l.Checks.Services)
-		sn.devs[l.ID] = d
 	}
-	for _, v := range s.st.st.Virtuals {
-		if v.Special != "" || v.Checks == nil || len(v.Checks.Services) == 0 {
-			continue
+	for key := range n.inc {
+		if conds[key] == nil {
+			delete(n.inc, key) // gone, or in maintenance
 		}
-		d := &ntfDev{Name: v.Name, Group: group(v.GroupID), Svcs: map[string]ntfSvc{}}
-		ntfServices(d, s.checksView(v.Checks, true, false), v.Checks.Services)
-		sn.devs[v.ID] = d
 	}
-	if u := s.upstreamView(); u.Enabled {
-		sn.upName, sn.upState, sn.upAnswer, sn.upTot, sn.upSince = u.Name, u.State, u.Answer, u.Total, u.Since
-	}
-	sn.master, sn.core = s.repo.masterLatest(), s.repo.coreLatest()
-	return sn
-}
-
-func failText(step, err string) string {
-	err = strings.TrimSuffix(strings.TrimSpace(err), ".")
-	switch {
-	case step != "" && err != "":
-		return "failed at " + step + ": " + err + "."
-	case step != "":
-		return "failed at " + step + "."
-	case err != "":
-		return err + "."
-	}
-	return "no answer."
-}
-
-func ntfServices(d *ntfDev, lv *localView, svcs []*Service) {
-	for i, sv := range svcs {
-		if sv.Paused || i >= len(lv.Services) {
-			continue
-		}
-		v := lv.Services[i]
-		if sv.isOSSupport() {
-			if v.Checked && !v.Up {
-				d.OS = "down"
-			}
-			continue
-		}
-		if !v.Checked {
-			continue
-		}
-		since := v.Since
-		d.Svcs[sv.ID] = ntfSvc{Name: v.Name, Down: !v.Up, Why: failText(v.Failed, v.LastError), Since: since}
+	n.prev = conds
+	n.releaseThrottled(cfg, conds, at)
+	n.releaseQuiet(cfg, conds, at)
+	if !baseline {
+		n.dailyReport(cfg, conds, at)
 	}
 }
 
-// ---- comparing ----
-
-func (n *notifyState) diff(now *ntfSnap, cfg *NotifySettings, at time.Time) ([]ntfEvent, []*sumItem) {
-	prev := n.prev
-	baseline := prev == nil || at.Sub(n.started) < notifyGrace
-	var evs []ntfEvent
-	link := func(path string) string {
-		if cfg.NoLink || cfg.PublicURL == "" {
-			return ""
-		}
-		return cfg.PublicURL + "/#/" + path
-	}
-	grp := func(d *ntfDev) string {
-		if d.Group == "" {
-			return ""
-		}
-		return " Group: " + d.Group + "."
-	}
-	for id, d := range now.devs {
-		var p *ntfDev
-		if prev != nil {
-			p = prev.devs[id]
-		}
-		if p == nil {
-			continue
-		}
-		if d.Unknown {
-			d.Down, d.Behind, d.Why, d.Since = p.Down, p.Behind, p.Why, p.Since
-		}
-		key := "dev:" + id
-		switch {
-		case d.Down && !p.Down && !baseline:
-			if d.Behind != "" && !cfg.AlsoHidden {
-				break
-			}
-			e := ntfEvent{Kind: "device", Dev: id, Title: d.Name + " is down", Body: d.Why + grp(d), Tags: []string{"red_circle"}, Click: link("device/" + id)}
-			if d.Behind != "" {
-				e.Title = d.Name + " is unreachable"
-				e.Body = "It does not answer, and " + d.Behind + ", which it is connected via, is down or in maintenance." + grp(d)
-				e.Tags = []string{"orange_circle"}
-			}
-			evs = append(evs, e)
-			n.notified[key] = true
-		case !d.Down && p.Down:
-			if n.notified[key] {
-				body := "It is answering again."
-				if p.Since > 0 {
-					body = "It was down for " + spanText(at.Unix()-p.Since) + "."
-				}
-				evs = append(evs, ntfEvent{Kind: "device", Dev: id, Title: d.Name + " is up again", Body: body + grp(d), Tags: []string{"green_circle"}, Click: link("device/" + id)})
-			}
-			delete(n.notified, key)
-		}
-		if d.Down || d.Unknown {
-			d.Svcs = p.Svcs
-			continue
-		}
-		for sid, ps := range p.Svcs {
-			sv, ok := d.Svcs[sid]
-			if !ok {
-				d.Svcs[sid] = ps
-				continue
-			}
-			skey := "svc:" + id + ":" + sid
-			switch {
-			case sv.Down && !ps.Down && !baseline:
-				evs = append(evs, ntfEvent{Kind: "service", Dev: id, Title: sv.Name + " on " + d.Name + " is down", Body: upFirst(sv.Why) + grp(d), Tags: []string{"warning"}, Click: link("device/" + id)})
-				n.notified[skey] = true
-			case !sv.Down && ps.Down:
-				if n.notified[skey] {
-					body := "It works again."
-					if ps.Since > 0 {
-						body = "It was down for " + spanText(at.Unix()-ps.Since) + "."
-					}
-					evs = append(evs, ntfEvent{Kind: "service", Dev: id, Title: sv.Name + " on " + d.Name + " is up again", Body: body + grp(d), Tags: []string{"white_check_mark"}, Click: link("device/" + id)})
-				}
-				delete(n.notified, skey)
-			}
-		}
-	}
-	if prev != nil {
-		ps, cs := prev.upState, now.upState
-		if cs == "wait" || cs == "" {
-			now.upState, now.upSince = ps, prev.upSince
-			cs = ps
-		}
-		if cs != ps && ps != "" && ps != "wait" && cs != "off" && ps != "off" {
-			switch {
-			case cs == "ok":
-				if n.notified["up"] {
-					body := "All addresses answer again."
-					if prev.upSince > 0 {
-						body = "It was offline or partly online for " + spanText(at.Unix()-prev.upSince) + "."
-					}
-					evs = append(evs, ntfEvent{Kind: "upstream", Dev: upstreamID, Title: now.upName + " is online again", Body: body, Tags: []string{"globe_with_meridians"}, Click: link("devices/cards")})
-				}
-				delete(n.notified, "up")
-			case !baseline:
-				e := ntfEvent{Kind: "upstream", Dev: upstreamID, Title: now.upName + " is offline", Body: fmt.Sprintf("None of the %d addresses answer.", now.upTot), Tags: []string{"no_entry"}, Click: link("devices/cards")}
-				if cs == "partial" {
-					e.Title, e.Body, e.Tags = now.upName+" is partly online", fmt.Sprintf("%d of %d addresses answer.", now.upAnswer, now.upTot), []string{"warning"}
-				}
-				evs = append(evs, e)
-				n.notified["up"] = true
-			}
-		}
-		if !baseline {
-			ids := make([]string, 0, len(now.pending))
-			for id := range now.pending {
-				if _, was := prev.pending[id]; !was {
-					ids = append(ids, id)
-				}
-			}
-			sort.Strings(ids)
-			for _, id := range ids {
-				evs = append(evs, ntfEvent{Kind: "pending", Title: "New device waiting for approval", Body: now.pending[id] + ". Approve it in Coremon.", Tags: []string{"new"}, Click: link("devices/list")})
-			}
-		}
-	}
-	n.prev = now
-
-	var items []*sumItem
-	if !now.full {
-		if n.prevFull != nil {
-			for id, d := range now.devs {
-				if p := n.prevFull.devs[id]; p != nil {
-					d.Security, d.Reboot, d.OS, d.CVEs, d.osText = p.Security, p.Reboot, p.OS, p.CVEs, p.osText
-				}
-			}
-		}
-		return evs, nil
-	}
-	pf := n.prevFull
-	n.prevFull = now
-	if pf == nil || baseline {
-		return evs, nil
-	}
+func (n *notifyState) open(cfg *NotifySettings, key string, c *ntfCond, at time.Time) {
 	ts := at.Unix()
-	for id, d := range now.devs {
-		p := pf.devs[id]
-		if p == nil {
+	inc := &ntfIncident{Since: c.Since, SentTo: map[string]bool{}, Seen: map[string]string{}}
+	if inc.Since == 0 || inc.Since > ts {
+		inc.Since = ts
+	}
+	matched := false
+	for _, r := range cfg.Rules {
+		if ok, _ := r.matchWhy(c, at, cfg.loc()); !ok {
 			continue
 		}
-		if d.Security > p.Security && d.Security > 0 {
-			items = append(items, &sumItem{Kind: "security", Dev: id, Name: d.Name, Count: d.Security, At: ts})
+		matched = true
+		if !r.Daily {
+			inc.Tracks = append(inc.Tracks, &ntfTrack{Rule: r.ID, Due: ts + int64(r.Wait)*60})
 		}
-		for c, app := range d.CVEs {
-			if _, had := p.CVEs[c]; !had {
-				items = append(items, &sumItem{Kind: "cve", CVE: c, App: app, Devs: []string{id}, At: ts})
-			}
-		}
-		if d.Reboot && !p.Reboot {
-			items = append(items, &sumItem{Kind: "reboot", Dev: id, Name: d.Name, At: ts})
-		}
-		if d.OS != "" && d.OS != p.OS && d.osText != "" {
-			items = append(items, &sumItem{Kind: "os", Dev: id, Name: d.Name, Text: d.osText, At: ts})
+		if r.Stop {
+			break
 		}
 	}
-	if now.master != pf.master && pf.master != "" && now.master != "" {
-		items = append(items, &sumItem{Kind: "release", Name: "master", Text: now.master, At: ts})
+	if !matched {
+		title, _, _ := c.text("down", inc, at, 0, 0)
+		n.logEntry(notifyLogEntry{At: ts, Event: c.Event, Title: title, Status: "unrouted", Error: "no rule takes it"})
+		return
 	}
-	if now.core != pf.core && pf.core != "" && now.core != "" {
-		items = append(items, &sumItem{Kind: "release", Name: "agent", Text: now.core, At: ts})
+	if len(inc.Tracks) == 0 {
+		return // only for the daily report
 	}
-	return evs, items
+	n.inc[key] = inc
+	n.progress(cfg, key, c, inc, at)
 }
 
-func upFirst(s string) string {
-	if s == "" {
-		return s
+func (n *notifyState) progress(cfg *NotifySettings, key string, c *ntfCond, inc *ntfIncident, at time.Time) {
+	ts := at.Unix()
+	for _, t := range inc.Tracks {
+		r := cfg.rule(t.Rule)
+		if r == nil || !r.On {
+			continue
+		}
+		switch {
+		case !t.Sent && ts >= t.Due:
+			t.Sent, t.Next = true, ts+int64(r.Repeat)*60
+			for _, it := range c.Items {
+				inc.Seen[it.ID] = it.Name
+			}
+			var to []RuleSend
+			for _, s := range r.Send {
+				if !inc.SentTo[s.Target] {
+					inc.SentTo[s.Target] = true
+					to = append(to, s)
+				}
+			}
+			n.sendTo(cfg, r, to, key, c, "down", inc, at, 0)
+		case t.Sent && r.Repeat > 0 && t.Reminders < r.RepeatMax && ts >= t.Next:
+			t.Reminders++
+			t.Next = ts + int64(r.Repeat)*60
+			n.sendTo(cfg, r, r.Send, key, c, "remind", inc, at, t.Reminders)
+		}
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+func (n *notifyState) also(cfg *NotifySettings, key string, c *ntfCond, inc *ntfIncident, at time.Time) {
+	var added []ntfItem
+	for _, it := range c.Items {
+		if _, ok := inc.Seen[it.ID]; !ok {
+			added = append(added, it)
+		}
+	}
+	if len(added) == 0 {
+		return
+	}
+	done := map[string]bool{}
+	for _, t := range inc.Tracks {
+		r := cfg.rule(t.Rule)
+		if r == nil || !r.On || !t.Sent {
+			continue
+		}
+		var to []RuleSend
+		for _, s := range r.Send {
+			if !done[s.Target] {
+				done[s.Target] = true
+				to = append(to, s)
+			}
+		}
+		n.sendTo(cfg, r, to, key, c, "also", inc, at, len(added))
+	}
+	if len(done) > 0 {
+		for _, it := range added {
+			inc.Seen[it.ID] = it.Name
+		}
+	}
+}
+
+func (n *notifyState) recovered(cfg *NotifySettings, key string, c *ntfCond, inc *ntfIncident, at time.Time) {
+	done := map[string]bool{}
+	for _, t := range inc.Tracks {
+		r := cfg.rule(t.Rule)
+		if r == nil || !r.On || !t.Sent || !r.Recover {
+			continue
+		}
+		var to []RuleSend
+		for _, s := range r.Send {
+			if !done[s.Target] {
+				done[s.Target] = true
+				to = append(to, s)
+			}
+		}
+		n.sendTo(cfg, r, to, key, c, "up", inc, at, 0)
+	}
+}
+
+func (n *notifyState) sendTo(cfg *NotifySettings, r *NotifyRule, to []RuleSend, key string, c *ntfCond, kind string, inc *ntfIncident, at time.Time, nth int) {
+	title, body, tags := c.text(kind, inc, at, nth, r.RepeatMax)
+	click := ""
+	if !cfg.NoLink && cfg.PublicURL != "" {
+		click = cfg.PublicURL + "/#/device/" + c.Dev
+	}
+	for _, s := range to {
+		t := cfg.target(s.Target)
+		if t == nil || !t.On {
+			continue
+		}
+		m := notifyMsg{Target: t.ID, Event: c.Event, Rule: r.Name, Key: key, Kind: kind, Sev: c.Sev, At: at.Unix(), Title: title, Body: body, Prio: s.Prio, Tags: tags, Click: click,
+			Dev: c.Dev, DevName: c.Name, Group: c.Group, Since: inc.Since}
+		hk := t.ID + "|" + key
+		if !n.allow(cfg, hk, at) {
+			h := n.held[hk]
+			if h == nil {
+				h = &ntfHeld{}
+				n.held[hk] = h
+			}
+			h.n, h.prio, h.rule = h.n+1, max(h.prio, s.Prio), r.Name
+			n.logEntry(notifyLogEntry{At: at.Unix(), Target: t.ID, Event: c.Event, Rule: r.Name, Title: title, Status: "held", Error: fmt.Sprintf("more than %d messages in %d minutes for this device", cfg.ThrottleN, cfg.ThrottleM)})
+			continue
+		}
+		n.put(cfg, m, at)
+	}
+}
+
+func (n *notifyState) put(cfg *NotifySettings, m notifyMsg, at time.Time) {
+	if cfg.holds(m.Sev, at) {
+		if len(n.f.Held) < notifyHeldMax {
+			n.f.Held = append(n.f.Held, m)
+		}
+		n.logEntry(notifyLogEntry{At: at.Unix(), Target: m.Target, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "quiet", Error: "held until the quiet hours end"})
+		return
+	}
+	n.f.Seq++
+	m.Seq = n.f.Seq
+	n.f.Queue = append(n.f.Queue, m)
+	n.dirty = true
+}
+
+func (n *notifyState) allow(cfg *NotifySettings, key string, at time.Time) bool {
+	cut := at.Add(-time.Duration(cfg.ThrottleM) * time.Minute).Unix()
+	keep := n.sends[key][:0]
+	for _, t := range n.sends[key] {
+		if t > cut {
+			keep = append(keep, t)
+		}
+	}
+	n.sends[key] = keep
+	if len(keep) >= cfg.ThrottleN {
+		return false
+	}
+	n.sends[key] = append(keep, at.Unix())
+	return true
+}
+
+func (n *notifyState) releaseThrottled(cfg *NotifySettings, conds map[string]*ntfCond, at time.Time) {
+	for hk, count := range n.held {
+		target, key, _ := strings.Cut(hk, "|")
+		c, t := conds[key], cfg.target(target)
+		if c == nil || t == nil || !t.On {
+			delete(n.held, hk)
+			continue
+		}
+		if !n.allow(cfg, hk, at) {
+			continue
+		}
+		delete(n.held, hk)
+		state := map[bool]string{true: "down", false: "up"}[c.Down]
+		title := c.stateTitle()
+		body := fmt.Sprintf("%d change%s held back in the last %d minutes.", count.n, map[bool]string{true: "", false: "s"}[count.n == 1], cfg.ThrottleM)
+		click := ""
+		if !cfg.NoLink && cfg.PublicURL != "" {
+			click = cfg.PublicURL + "/#/device/" + c.Dev
+		}
+		n.put(cfg, notifyMsg{Target: target, Event: c.Event, Key: key, Kind: state, Sev: c.Sev, Rule: count.rule, At: at.Unix(), Title: title, Body: body, Prio: count.prio, Tags: []string{"repeat"}, Click: click,
+			Dev: c.Dev, DevName: c.Name, Group: c.Group, Since: c.Since}, at)
+	}
+}
+
+func (n *notifyState) releaseQuiet(cfg *NotifySettings, conds map[string]*ntfCond, at time.Time) {
+	if len(n.f.Held) == 0 || cfg.inQuiet(at) {
+		return
+	}
+	held := n.f.Held
+	n.f.Held, n.dirty = nil, true
+	dropped := map[string]bool{}
+	last := map[string]int{}
+	for i, m := range held {
+		if m.Kind == "remind" {
+			last[m.Target+"|"+m.Key] = i
+		}
+	}
+	for i, m := range held {
+		k := m.Target + "|" + m.Key
+		c, t := conds[m.Key], cfg.target(m.Target)
+		why := ""
+		switch {
+		case t == nil || !t.On:
+			why = "the endpoint is off"
+		case m.Kind == "report":
+		case m.Kind != "up" && (c == nil || !c.Down):
+			why = "recovered during the quiet hours"
+			dropped[k] = true
+		case m.Kind == "up" && dropped[k]:
+			why = "recovered during the quiet hours"
+		case m.Kind == "remind" && last[k] != i:
+			why = "a later reminder replaces it"
+		}
+		if why != "" {
+			n.logEntry(notifyLogEntry{At: at.Unix(), Target: m.Target, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "dropped", Error: why})
+			continue
+		}
+		n.f.Seq++
+		m.Seq = n.f.Seq
+		n.f.Queue = append(n.f.Queue, m)
+	}
 }
 
 func spanText(sec int64) string {
@@ -572,227 +532,6 @@ func spanText(sec int64) string {
 }
 
 // ---- sending ----
-
-func (n *notifyState) emit(cfg *NotifySettings, e ntfEvent, at time.Time) {
-	ev := cfg.Events[e.Kind]
-	if !ev.On {
-		return
-	}
-	if e.Dev != "" && !n.allow(cfg, e.Dev, at) {
-		n.held[e.Dev]++
-		n.logEntry(notifyLogEntry{At: at.Unix(), Event: e.Kind, Title: e.Title, Status: "held", Error: fmt.Sprintf("more than %d messages in %d minutes for this device", cfg.ThrottleN, cfg.ThrottleM)})
-		return
-	}
-	n.queue(cfg, e.Kind, e.Title, e.Body, ev.Prio, e.Tags, e.Click, at)
-}
-
-func (n *notifyState) allow(cfg *NotifySettings, dev string, at time.Time) bool {
-	cut := at.Add(-time.Duration(cfg.ThrottleM) * time.Minute).Unix()
-	keep := n.sends[dev][:0]
-	for _, t := range n.sends[dev] {
-		if t > cut {
-			keep = append(keep, t)
-		}
-	}
-	n.sends[dev] = keep
-	if len(keep) >= cfg.ThrottleN {
-		return false
-	}
-	n.sends[dev] = append(keep, at.Unix())
-	return true
-}
-
-func (n *notifyState) queue(cfg *NotifySettings, event, title, body string, prio int, tags []string, click string, at time.Time) {
-	if prio < 5 && cfg.inQuiet(at) {
-		n.logEntry(notifyLogEntry{At: at.Unix(), Event: event, Title: title, Status: "quiet"})
-		return
-	}
-	for _, t := range cfg.Targets {
-		if !t.On {
-			continue
-		}
-		n.f.Seq++
-		n.f.Queue = append(n.f.Queue, notifyMsg{Seq: n.f.Seq, Target: t.ID, Event: event, At: at.Unix(), Title: title, Body: body, Prio: prio, Tags: tags, Click: click})
-	}
-	n.dirty = true
-}
-
-func (n *notifyState) releaseHeld(cfg *NotifySettings, snap *ntfSnap, at time.Time) {
-	for dev, count := range n.held {
-		if !n.allow(cfg, dev, at) {
-			continue
-		}
-		delete(n.held, dev)
-		changes := fmt.Sprintf("%d change%s held back in the last %d minutes.", count, map[bool]string{true: "", false: "s"}[count == 1], cfg.ThrottleM)
-		if dev == upstreamID {
-			state := map[string]string{"ok": "online", "partial": "partly online", "down": "offline"}[snap.upState]
-			n.queue(cfg, "upstream", snap.upName+" is now "+state, changes, cfg.Events["upstream"].Prio, []string{"repeat"}, "", at)
-			continue
-		}
-		d := snap.devs[dev]
-		if d == nil {
-			continue
-		}
-		title, kind := d.Name+" is up", "device"
-		if d.Down {
-			title = d.Name + " is still down"
-		} else {
-			var down []string
-			for _, sv := range d.Svcs {
-				if sv.Down {
-					down = append(down, sv.Name)
-				}
-			}
-			sort.Strings(down)
-			if len(down) > 0 {
-				title, kind = d.Name+": down "+strings.Join(down, ", "), "service"
-			}
-		}
-		click := ""
-		if !cfg.NoLink && cfg.PublicURL != "" {
-			click = cfg.PublicURL + "/#/device/" + dev
-		}
-		n.queue(cfg, kind, title, changes, cfg.Events[kind].Prio, []string{"repeat"}, click, at)
-	}
-}
-
-func (n *notifyState) addSummary(it *sumItem) {
-	var key string
-	switch it.Kind {
-	case "cve":
-		key = "cve:" + it.CVE
-		if old := n.f.Summary[key]; old != nil {
-			for _, d := range old.Devs {
-				if d != it.Devs[0] {
-					it.Devs = append(it.Devs, d)
-				}
-			}
-		}
-	case "release":
-		key = "release:" + it.Name
-	default:
-		key = it.Kind + ":" + it.Dev
-	}
-	n.f.Summary[key] = it
-	n.dirty = true
-}
-
-func summarySlot(cfg *NotifySettings, now time.Time) int64 {
-	lt := now.In(cfg.loc())
-	m := minuteOf(cfg.SummaryAt)
-	slot := time.Date(lt.Year(), lt.Month(), lt.Day(), m/60, m%60, 0, 0, lt.Location())
-	if slot.After(lt) {
-		slot = slot.AddDate(0, 0, -1)
-	}
-	return slot.Unix()
-}
-
-func (n *notifyState) summary(cfg *NotifySettings, at time.Time) {
-	slot := summarySlot(cfg, at)
-	if n.f.LastSlot == 0 {
-		n.f.LastSlot, n.dirty = slot, true
-		return
-	}
-	if slot <= n.f.LastSlot || cfg.inQuiet(at) {
-		return
-	}
-	n.f.LastSlot, n.dirty = slot, true
-	cur := n.prevFull
-	var sec, reboot, osl, rel []string
-	type cveLine struct {
-		id, app string
-		n       int
-	}
-	var cves []cveLine
-	prio := 0
-	use := func(kind string) bool {
-		ev := cfg.Events[kind]
-		if ev.On && ev.Prio > prio {
-			prio = ev.Prio
-		}
-		return ev.On
-	}
-	keys := make([]string, 0, len(n.f.Summary))
-	for k := range n.f.Summary {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		it := n.f.Summary[k]
-		var d *ntfDev
-		if cur != nil && it.Dev != "" {
-			d = cur.devs[it.Dev]
-		}
-		switch it.Kind {
-		case "security":
-			if d != nil && d.Security > 0 && use("security") {
-				sec = append(sec, fmt.Sprintf("%s (%d)", d.Name, d.Security))
-			}
-		case "reboot":
-			if d != nil && d.Reboot && use("reboot") {
-				reboot = append(reboot, d.Name)
-			}
-		case "os":
-			if d != nil && d.OS != "" && use("os") {
-				osl = append(osl, d.Name+": "+it.Text)
-			}
-		case "cve":
-			still := 0
-			for _, id := range it.Devs {
-				if cur != nil {
-					if dd := cur.devs[id]; dd != nil {
-						if _, ok := dd.CVEs[it.CVE]; ok {
-							still++
-						}
-					}
-				}
-			}
-			if still > 0 && use("cve") {
-				cves = append(cves, cveLine{it.CVE, it.App, still})
-			}
-		case "release":
-			if use("release") {
-				rel = append(rel, it.Name+" "+it.Text)
-			}
-		}
-	}
-	n.f.Summary = map[string]*sumItem{}
-	var lines []string
-	if len(sec) > 0 {
-		lines = append(lines, "Security updates: "+strings.Join(sec, ", "))
-	}
-	if len(cves) > 0 {
-		sort.Slice(cves, func(i, j int) bool {
-			return cves[i].n > cves[j].n || (cves[i].n == cves[j].n && cves[i].id > cves[j].id)
-		})
-		var parts []string
-		for i, c := range cves {
-			if i == 8 {
-				parts = append(parts, fmt.Sprintf("and %d more", len(cves)-8))
-				break
-			}
-			parts = append(parts, fmt.Sprintf("%s (%s on %d device%s)", c.id, c.app, c.n, map[bool]string{true: "", false: "s"}[c.n == 1]))
-		}
-		lines = append(lines, "New serious CVEs: "+strings.Join(parts, ", "))
-	}
-	if len(reboot) > 0 {
-		lines = append(lines, "Reboot required: "+strings.Join(reboot, ", "))
-	}
-	if len(osl) > 0 {
-		lines = append(lines, "OS support: "+strings.Join(osl, "; "))
-	}
-	if len(rel) > 0 {
-		lines = append(lines, "New release: "+strings.Join(rel, ", "))
-	}
-	if len(lines) == 0 {
-		return
-	}
-	click := ""
-	if !cfg.NoLink && cfg.PublicURL != "" {
-		click = cfg.PublicURL + "/#/devices/cards"
-	}
-	n.queue(cfg, "summary", "Coremon daily summary", strings.Join(lines, "\n"), prio, []string{"memo"}, click, at)
-}
 
 func (s *Server) deliver(cfg *NotifySettings, at time.Time) {
 	n := &s.ntf
@@ -825,7 +564,17 @@ func (s *Server) deliver(cfg *NotifySettings, at time.Time) {
 			send := n.send
 			n.mu.Unlock()
 
-			perm, err := send(t, *m)
+			var perm bool
+			var err error
+			if t.Type == notifyLog {
+				n.mu.Lock()
+				n.remove(m.Seq)
+				n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "logged"})
+				n.dirty = true
+				n.mu.Unlock()
+				continue
+			}
+			perm, err = send(t, *m)
 
 			n.mu.Lock()
 			o := n.f.Outage[t.ID]
@@ -838,14 +587,14 @@ func (s *Server) deliver(cfg *NotifySettings, at time.Time) {
 					o.OK = true
 					st = "delayed"
 				}
-				n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Title: m.Title, Status: st})
+				n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: st})
 			case perm:
 				n.remove(m.Seq)
-				n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Title: m.Title, Status: "failed", Error: err.Error()})
+				n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "failed", Error: err.Error()})
 			default:
 				if o == nil {
 					n.f.Outage[t.ID] = &ntfOutage{From: at.Unix()}
-					n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Title: m.Title, Status: "failed", Error: err.Error() + " (kept, retried every minute for up to 24 hours)"})
+					n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "failed", Error: err.Error() + " (kept, retried every minute for up to 24 hours)"})
 				}
 				n.nextTry[t.ID] = at.Add(notifyRetry)
 			}
@@ -887,7 +636,7 @@ func (n *notifyState) expire(id string, at time.Time) {
 	keep := n.f.Queue[:0]
 	for _, m := range n.f.Queue {
 		if m.Target == id && m.At < cut {
-			n.logEntry(notifyLogEntry{At: at.Unix(), Target: id, Event: m.Event, Title: m.Title, Status: "dropped", Error: "could not be delivered for 24 hours"})
+			n.logEntry(notifyLogEntry{At: at.Unix(), Target: id, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "dropped", Error: "could not be delivered for 24 hours"})
 			if o := n.f.Outage[id]; o != nil {
 				o.Dropped++
 			}
@@ -907,7 +656,7 @@ func (n *notifyState) outageNote(cfg *NotifySettings, t *NotifyTarget, at time.T
 	if o.Late == 0 && o.Dropped == 0 {
 		return
 	}
-	body := fmt.Sprintf("The %s server could not be reached from %s to %s.", serviceName(t.Type), clockText(cfg, o.From), clockText(cfg, at.Unix()))
+	body := fmt.Sprintf("The %s could not be reached from %s to %s.", map[bool]string{true: targetName(t), false: targetName(t) + " server"}[t.Type == notifyWebhook], clockText(cfg, o.From), clockText(cfg, at.Unix()))
 	if o.Late > 0 {
 		body += fmt.Sprintf(" %d message%s arrived late.", o.Late, map[bool]string{true: "", false: "s"}[o.Late == 1])
 	}
@@ -925,6 +674,8 @@ func serviceName(typ string) string {
 		return "ntfy"
 	case notifyPushover:
 		return "Pushover"
+	case notifyLog:
+		return "Log only"
 	}
 	return typ
 }
@@ -938,6 +689,8 @@ func sendTarget(t *NotifyTarget, m notifyMsg) (bool, error) {
 		return ntfySend(t, m)
 	case notifyPushover:
 		return pushoverSend(t, m)
+	case notifyWebhook:
+		return webhookSend(t, m)
 	}
 	return true, fmt.Errorf("unknown notifier %q", t.Type)
 }

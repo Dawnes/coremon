@@ -13,14 +13,15 @@ import (
 )
 
 type VirtualDevice struct {
-	ID      string  `json:"id"`
-	Name    string  `json:"name"`
-	GroupID string  `json:"group_id"`
-	Order   int     `json:"order"`
-	AddedAt int64   `json:"added_at"`
-	Via     string  `json:"via,omitempty"`
-	Special string  `json:"special,omitempty"`
-	Checks  *Checks `json:"checks,omitempty"`
+	ID      string         `json:"id"`
+	Name    string         `json:"name"`
+	GroupID string         `json:"group_id"`
+	Order   int            `json:"order"`
+	AddedAt int64          `json:"added_at"`
+	Via     string         `json:"via,omitempty"`
+	Special string         `json:"special,omitempty"`
+	Checks  *Checks        `json:"checks,omitempty"`
+	Sev     map[string]int `json:"sev,omitempty"` // notification severity per event; none: the group's
 }
 
 const (

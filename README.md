@@ -9,8 +9,8 @@ applications have known vulnerabilities. Routers, switches and printers can be
 added without an agent: the master pings them and checks their ports.
 
 It can also scan your network for new or vanished devices and list the
-well-known ports they answer on, send notifications
-through ntfy or Pushover, back itself up, and more.
+well-known ports they answer on, route notifications by event, severity
+and time of day to ntfy or Pushover, back itself up, and more.
 
 ## Install the master
 

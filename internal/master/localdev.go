@@ -25,8 +25,9 @@ type LocalDevice struct {
 	Order   int    `json:"order"`
 	AddedAt int64  `json:"added_at"`
 	Checks
-	Maint *Maintenance `json:"maint,omitempty"`
-	Via   string       `json:"via,omitempty"`
+	Maint *Maintenance   `json:"maint,omitempty"`
+	Via   string         `json:"via,omitempty"`
+	Sev   map[string]int `json:"sev,omitempty"` // notification severity per event; none: the group's
 }
 
 const (

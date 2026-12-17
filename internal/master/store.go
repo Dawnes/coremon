@@ -122,8 +122,9 @@ func clamp(v, lo, hi int) int {
 }
 
 type Group struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID   string         `json:"id"`
+	Name string         `json:"name"`
+	Sev  map[string]int `json:"sev,omitempty"` // notification severity per event; none: the event's default
 }
 
 const (
@@ -147,6 +148,7 @@ type Agent struct {
 	Checks       *Checks          `json:"checks,omitempty"`
 	Via          string           `json:"via,omitempty"`
 	IgnoredUnits []string         `json:"ignored_units,omitempty"`
+	Sev          map[string]int   `json:"sev,omitempty"` // notification severity per event; none: the group's
 	Disks        []proto.DiskInfo `json:"-"`
 
 	Guests      *guestState                `json:"-"` // Proxmox VE host: its containers and VMs (latest list)

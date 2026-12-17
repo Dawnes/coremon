@@ -55,6 +55,7 @@ const ICONS = {
   pulse: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   send: '<path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4 18-7Z"/>',
   terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',
   network: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/>',
@@ -565,7 +566,7 @@ const SUBNAV = {
   network: () => [['list', 'List'], ['matrix', 'Matrix'], ['macs', 'MAC Addresses']],
   about: () => [['about', 'About'], ['license', 'License']],
   activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
-  settings: () => [['general', 'General'], ['upstream', 'Upstream'], ...(canChange() ? [['network', 'Network scan'], ['notifications', 'Notifications']] : []), ...(canChange() ? [['users', 'Users']] : []), ['identity', 'Identity'], ...(canChange() ? [['backups', 'Backups']] : []), ['updates', 'Updates']],
+  settings: () => [['general', 'General'], ['upstream', 'Upstream'], ...(canChange() ? [['network', 'Network scan'], ['notifications', 'Notifications']] : []), ...(canChange() ? [['users', 'Users']] : []), ['identity', 'Identity'], ...(canChange() ? [['backups', 'Backups'], ['system', 'System']] : []), ['updates', 'Updates']],
 };
 const crumbs = (name) => html`<div class="crumbs"><a href="#/devices/${backSub()}">${icon('back')}${SUBNAV.devices().find(([k]) => k === backSub())[1]}</a><span class="sep">›</span><span class="cur">${name}</span></div>`;
 function currentRoute() {
@@ -630,7 +631,7 @@ function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   const [section, sub] = currentRoute();
   const subViews = {
-    settings: { general: SettingsGeneral, upstream: SettingsUpstream, network: NetScanPage, notifications: SettingsNotify, updates: SettingsUpdates, users: SettingsUsers, backups: SettingsBackups, identity: SettingsIdentity },
+    settings: { general: SettingsGeneral, upstream: SettingsUpstream, network: NetScanPage, notifications: SettingsNotify, updates: SettingsUpdates, users: SettingsUsers, backups: SettingsBackups, system: SettingsSystem, identity: SettingsIdentity },
     activity: { jobs: Jobs, probes: RemoteProbes, notifications: NotifyLog, audit: Audit },
     devices: { cards: Dashboard, list: DeviceList, grouping: GroupingPage, apps: AppList, map: MapPage },
     network: { list: NetListPage, matrix: NetMapPage, macs: NetMacPage },
@@ -2709,12 +2710,29 @@ function conflictNotice(a) {
   return html`<div class="notice red">${c.map((x, i) => html`${i ? html`<br>` : ''}IP ${x.ip} is also used by <a href="#/device/${x.id}"><b>${x.name}</b></a>.`)}
     A device should be monitored once, with one type of monitoring: remove one of them.</div>`;
 }
-async function localEditModal(a, groups, done) {
-  const isNew = !a;
+function sevBlock(sv, gid) {
+  const evs = (sv?.events || []).filter((e) => e.kinds.includes(sv.kind));
+  if (!evs.length) return '';
+  const g = sv.groups.find((x) => x.id === gid);
+  const line = (e) => {
+    const inh = g?.sev[e.key] || e.sev, own = sv.sev?.[e.key] || 0;
+    const items = [[0, `Inherit: ${SEV_NAMES[inh]} (${g?.sev[e.key] ? `group ${g.name}` : 'default'})`], ...SEV_NAMES.slice(1).map((n, i) => [i + 1, n])];
+    return html`<span class="small">${e.title}</span><select name="sev-${e.key}" aria-label="${e.title}">${items.map(([v, l]) => html`<option value="${v}" ${v === own ? 'selected' : ''}>${l}</option>`)}</select>`;
+  };
+  return html`<div class="field">Notification severity<div class="sevgrid">${evs.map(line)}</div></div>
+    <div class="dim small">Router rules in Settings → Notifications pick messages by severity. Inherit follows the group, or else the event's default.</div>`;
+}
+async function sevSave(sv, id, f) {
+  for (const e of (sv?.events || []).filter((x) => x.kinds.includes(sv.kind))) {
+    const el = f[`sev-${e.key}`];
+    if (el && +el.value !== (sv.sev?.[e.key] || 0)) await POST('severity', { id, event: e.key, sev: +el.value });
+  }
+}async function localEditModal(a, groups, done) {  const isNew = !a;
   let pa = { agents: [], max: 200 };
   try { pa = await GET('probe-agents'); } catch { /* only Master can be chosen */ }
   const ov = await GET('overview');
   const cur = a?.local.probe?.id || '';
+  const sv = isNew ? null : await GET(`severity?id=${a.id}`).catch(() => null);
   openModal(html`<h3>${isNew ? 'Add an agentless device' : `Edit ${a.name}`}</h3>
     <form class="form" data-submit="save">
       <label class="field">Name<input type="text" name="name" value="${a?.name || ''}" maxlength="64" placeholder="e.g. printer-hall" required ${isNew ? raw('autofocus') : ''}></label>
@@ -2726,6 +2744,7 @@ async function localEditModal(a, groups, done) {
       <div class="field">Connected via${pick('via', viaItems(ov, a?.id), a?.via?.id || '')}</div>
       <div class="dim small">${VIA_HINT}</div>
       <label class="field">Group<select name="group">${groupOptions(groups, a?.group_id || '')}</select></label>
+      ${sevBlock(sv, a?.group_id || '')}
       <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">${isNew ? html`${icon('plus')} Add device` : 'Save'}</button></div>
     </form>`, {
     acts: {
@@ -2733,6 +2752,7 @@ async function localEditModal(a, groups, done) {
       save: async (f) => {
         const body = { name: f.name.value, address: f.address.value.trim(), group_id: f.group.value, probe: f.probe.value, via: f.via.value };
         const res = await POST(isNew ? 'locals' : `locals/${a.id}`, body);
+        if (!isNew) await sevSave(sv, a.id, f);
         closeModal();
         toast(isNew ? `${res.name} added` : 'Saved', 'ok');
         done?.(res);
@@ -2740,30 +2760,34 @@ async function localEditModal(a, groups, done) {
     },
   });
 }
-function agentEditModal(ov, ag, done) {
+async function agentEditModal(ov, ag, done) {
+  const sv = await GET(`severity?id=${ag.id}`).catch(() => null);
   openModal(html`<h3>Edit ${ag.name}</h3><form class="form" data-submit="save">
     <label class="field">Display name<input type="text" name="name" value="${ag.name}" maxlength="64" autofocus required></label>
     <div class="dim small">Host name on the device: ${ag.facts?.hostname || '—'}. Only the name shown in Coremon changes.</div>
     <div class="field">Connected via${pick('via', viaItems(ov, ag.id), ag.via?.id || '')}</div>
     <div class="dim small">${VIA_HINT}</div>
     <label class="field">Group<select name="group">${groupOptions(ov.groups || [], ag.group_id || '')}</select></label>
+    ${sevBlock(sv, ag.group_id || '')}
     <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">Save</button></div></form>`, {
     acts: {
       cancel: () => closeModal(),
-      save: async (f) => { await POST('agents/' + ag.id, { name: f.name.value, via: f.via.value, group_id: f.group.value }); closeModal(); toast('Saved', 'ok'); done?.(); },
+      save: async (f) => { await POST('agents/' + ag.id, { name: f.name.value, via: f.via.value, group_id: f.group.value }); await sevSave(sv, ag.id, f); closeModal(); toast('Saved', 'ok'); done?.(); },
     },
   });
 }
-function virtualEditModal(ov, v, done) {
+async function virtualEditModal(ov, v, done) {
+  const sv = await GET(`severity?id=${v.id}`).catch(() => null);
   openModal(html`<h3>Edit ${v.name}</h3><form class="form" data-submit="save">
     <label class="field">Name<input type="text" name="name" value="${v.name}" maxlength="64" autofocus required></label>
     <div class="field">Connected via${pick('via', viaItems(ov, v.id), v.via?.id || '')}</div>
     <div class="dim small">A virtual device is not checked: it passes on the state of the devices above it.</div>
     <label class="field">Group<select name="group">${groupOptions(ov.groups, v.group_id || '')}</select></label>
+    ${sevBlock(sv, v.group_id || '')}
     <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">Save</button></div></form>`, {
     acts: {
       cancel: () => closeModal(),
-      save: async (f) => { await POST(`virtuals/${v.id}`, { name: f.name.value, via: f.via.value, group_id: f.group.value }); closeModal(); toast('Saved', 'ok'); done?.(); },
+      save: async (f) => { await POST(`virtuals/${v.id}`, { name: f.name.value, via: f.via.value, group_id: f.group.value }); await sevSave(sv, v.id, f); closeModal(); toast('Saved', 'ok'); done?.(); },
     },
   });
 }
@@ -3870,7 +3894,7 @@ function deviceAdmin(st) {
 }
 
 function GroupingPage() {
-  const st = { data: null };
+  const st = { data: null, sev: null };
   const groupName = (gid) => st.data.groups.find((g) => g.id === gid)?.name || '';
   const devices = (d) => [...d.agents, ...(d.virtuals || []).filter((v) => !v.special).map((v) => ({ ...v, monitor: 'virtual' }))];
   function render() {
@@ -3885,12 +3909,13 @@ function GroupingPage() {
     };
     const nums = (c) => c.map((n, i) => html`<td class="num ${i === 3 ? '' : n ? '' : 'dim'}">${i === 3 ? html`<b>${n}</b>` : n}</td>`);
     const last = d.groups.length - 1;
-    setHTML($('#g-table'), html`<div class="panel scrollx"><table class="tbl"><thead><tr><th>Group</th><th class="num">Agent</th><th class="num">Agentless</th><th class="num">Virtual</th><th class="num">Total</th>${ifChange(html`<th class="w1"></th>`)}</tr></thead><tbody>
-      ${d.groups.map((g, i) => html`<tr><td><b>${g.name}</b></td>${nums(counts(g.id))}
+    const own = (gid) => Object.keys(st.sev?.groups.find((x) => x.id === gid)?.sev || {}).length;
+    const sevCell = (gid) => html`<td class="small">${own(gid) ? html`<span title="This group has its own notification severities">${icon('bell')} own</span>` : html`<span class="dim">default</span>`}</td>`;    setHTML($('#g-table'), html`<div class="panel scrollx"><table class="tbl"><thead><tr><th>Group</th><th class="num">Agent</th><th class="num">Agentless</th><th class="num">Virtual</th><th class="num">Total</th><th class="small" title="Notification severity of the group's devices">Severity</th>${ifChange(html`<th class="w1"></th>`)}</tr></thead><tbody>
+      ${d.groups.map((g, i) => html`<tr><td><b>${g.name}</b></td>${nums(counts(g.id))}${sevCell(g.id)}
         ${ifChange(html`<td class="w1"><div class="row" style="flex-wrap:nowrap;gap:4px">
           <button class="btn ghost sm iconbtn" data-act="g-move" data-gid="${g.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} title="Move up">${icon('up')}</button><button class="btn ghost sm iconbtn" data-act="g-move" data-gid="${g.id}" data-dir="1" ${i === last ? 'disabled' : ''} title="Move down">${icon('down')}</button>
-          <button class="btn ghost sm" data-act="g-rename" data-gid="${g.id}">${icon('edit')} Rename</button><button class="btn danger sm" data-act="g-delete" data-gid="${g.id}" title="Delete group">${icon('trash')}</button></div></td>`)}</tr>`)}
-      <tr><td class="dim">Ungrouped</td>${nums(counts(''))}${ifChange(html`<td class="dim small w1">always last</td>`)}</tr></tbody></table></div>
+          <button class="btn ghost sm" data-act="g-sev" data-gid="${g.id}">${icon('bell')} Severity…</button><button class="btn ghost sm" data-act="g-rename" data-gid="${g.id}">${icon('edit')} Rename</button><button class="btn danger sm" data-act="g-delete" data-gid="${g.id}" title="Delete group">${icon('trash')}</button></div></td>`)}</tr>`)}
+      <tr><td class="dim">Ungrouped</td>${nums(counts(''))}<td class="small dim">default</td>${ifChange(html`<td class="dim small w1">always last</td>`)}</tr></tbody></table></div>
       ${d.groups.length ? '' : html`<div class="muted small" style="margin-top:10px">No groups yet. All devices are shown together.</div>`}`);
   }
   return {
@@ -3901,15 +3926,33 @@ function GroupingPage() {
           <input type="text" name="name" placeholder="New group name, e.g. Production" maxlength="48" style="width:260px" required>
           <button class="btn primary">${icon('plus')} Create group</button></form>`)}
         <div id="g-table"></div>
-        <div class="dim small" style="margin-top:10px">A device belongs to at most one group; choose it with Edit on the device's page, or drag it on Devices → Cards with the layout unlocked.</div>`);
+        <div class="dim small" style="margin-top:10px">A device belongs to at most one group; choose it with Edit on the device's page, or drag it on Devices → Cards with the layout unlocked.</div>
+        <div class="dim small">Severity: the notification severity of the group's devices, for the router in Settings → Notifications. A device can set its own with Edit.</div>`);
     },
     async refresh() {
-      const d = await GET('overview');
+      const [d, sv] = await Promise.all([GET('overview'), GET('severity').catch(() => null)]);
       d.groups ||= [];
       st.data = d;
+      st.sev = sv;
       render();
     },
     acts: {
+      'g-sev': (t) => {
+        const gid = t.dataset.gid, g = st.sev.groups.find((x) => x.id === gid);
+        const line = (e) => html`<span class="small">${e.title}</span><select name="sev-${e.key}" aria-label="${e.title}">${[[0, `Default (${SEV_NAMES[e.sev]})`], ...SEV_NAMES.slice(1).map((n, j) => [j + 1, n])].map(([o, l]) => html`<option value="${o}" ${o === (g.sev[e.key] || 0) ? 'selected' : ''}>${l}</option>`)}</select>`;
+        openModal(html`<h3>Notification severity · ${g.name}</h3><form class="form" data-submit="save">
+          <div class="sevgrid">${st.sev.events.map(line)}</div>
+          <div class="dim small">For the devices in this group, for the router in Settings → Notifications. A device can set its own with Edit.</div>
+          <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">Save</button></div></form>`, {
+          acts: {
+            cancel: () => closeModal(),
+            save: async (f) => {
+              for (const e of st.sev.events) if (+f[`sev-${e.key}`].value !== (g.sev[e.key] || 0)) await POST('severity', { id: gid, event: e.key, sev: +f[`sev-${e.key}`].value });
+              closeModal(); toast('Saved', 'ok'); view.refresh();
+            },
+          },
+        });
+      },
       'g-create': async (f) => { await POST('groups', { name: f.name.value }); toast(`Group ${f.name.value} created`, 'ok'); f.reset(); view.refresh(); },
       'g-rename': (t) => {
         const gid = t.dataset.gid;
@@ -4993,13 +5036,19 @@ function SettingsUpstream() {
 }
 
 const NOTIFY_PRIO = [[1, 'Min'], [2, 'Low'], [3, 'Default'], [4, 'High'], [5, 'Urgent']];
-const NOTIFY_EVENT = { device: 'Device', service: 'Service', upstream: 'Upstream', pending: 'New device', summary: 'Daily summary', outage: 'Delay note' };
-const NOTIFIER = { ntfy: 'ntfy', pushover: 'Pushover' };
+const NOTIFY_EVENT = { agent: 'Agent disconnected', ping: 'Ping timeout', service: 'Service down', resource: 'Disk or memory alert', updates: 'Updates available', security: 'Critical updates available', reboot: 'Reboot required', report: 'Daily report', test: 'Test message', outage: 'Delay note' };
+const NOTIFIER = { ntfy: 'ntfy', pushover: 'Pushover', log: 'Log only' };
+const SEV_NAMES = ['', 'Info', 'Warning', 'Critical', 'Emergency'];
+const NT_DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
+const ntMinutes = (m) => (m < 60 ? `${m} min` : `${m / 60} hour${m === 60 ? '' : 's'}`);
 function SettingsNotify() {
-  const st = { d: null, test: {}, tab: '' };
+  const st = { d: null, test: {}, tab: '', pane: 'router', rules: [], quiet: [], tried: null };
   const target = (id) => st.d.targets.find((t) => t.id === id);
   const form = () => $('#nt form');
   const fld = (id, name) => form()?.elements[`${id}-${name}`];
+  const tName = (t) => (t.type === 'webhook' ? t.name || 'Webhook' : NOTIFIER[t.type]);
+  const tById = (id) => { const t = st.d.targets.find((x) => x.id === id); return t ? tName(t) : id; };
+  const dirty = () => { const f = form(); if (f) dirtyForms.add(f); };
   const randTopic = () => {
     const a = new Uint8Array(14);
     crypto.getRandomValues(a);
@@ -5018,8 +5067,8 @@ function SettingsNotify() {
   function status(id) {
     const t = target(id), box = $(`#st-${id}`);
     if (!box) return;
-    const name = NOTIFIER[t.type], parts = [], test = st.test[id];
-    if (t.outage) parts.push(html`<div class="notice red small" style="margin:0">The ${name} server can't be reached since ${fmtDate(t.outage.from)}. ${t.waiting} message${t.waiting === 1 ? '' : 's'} waiting; retried every minute for up to 24 hours.</div>`);
+    const name = t.type === 'webhook' ? `webhook ${tName(t)}` : `${tName(t)} server`, parts = [], test = st.test[id];
+    if (t.outage) parts.push(html`<div class="notice red small" style="margin:0">The ${name} can't be reached since ${fmtDate(t.outage.from)}. ${t.waiting} message${t.waiting === 1 ? '' : 's'} waiting; retried every minute for up to 24 hours.</div>`);
     else if (t.waiting) parts.push(html`<div class="dim small">${t.waiting} message${t.waiting === 1 ? '' : 's'} waiting to be sent.</div>`);
     if (test) parts.push(test.ok ? html`<span class="c-green small">${icon('check')} Test message delivered ${fmtDate(test.at, true)}</span>` : html`<div class="notice red small" style="margin:0">Test failed: ${test.error}</div>`);
     const on = fld(id, 'on')?.checked ?? t.on;
@@ -5041,10 +5090,17 @@ function SettingsNotify() {
     document.querySelectorAll('#nt-tabs .nt-tab').forEach((b) => { const on = b.dataset.id === id; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
     document.querySelectorAll('#nt .nt-target').forEach((p) => { p.hidden = p.dataset.id !== id; });
   }
+  const PANES = [['router', 'Router'], ['endpoints', 'Endpoints'], ['options', 'Options']];
+  function showPane(id) {
+    st.pane = id;
+    $('#nt-top')?.style.setProperty('--i', PANES.findIndex(([p]) => p === id));
+    document.querySelectorAll('#nt-top .nt-tab').forEach((b) => { const on = b.dataset.id === id; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+    document.querySelectorAll('#nt .nt-pane').forEach((p) => { p.hidden = p.dataset.pane !== id; });
+  }
   const testRow = (id) => html`<div class="row" style="gap:10px;align-items:center;margin-top:4px"><button type="button" class="btn" data-act="test" data-id="${id}">${icon('send')} Send test message</button><span id="st-${id}" style="flex:1"></span></div>`;
   const linkBox = (t) => html`<label class="checkrow" style="margin-top:6px"><input type="checkbox" name="${t.id}-link" ${t.no_link ? '' : 'checked'}> Show a link to Coremon in the message</label>`;
   const head = (t, sub) => html`<div class="row" style="justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px">
-    <div><h2 style="margin:0">${NOTIFIER[t.type]}</h2><div class="muted small">${sub}</div></div>${sw(t.id, t.on)}</div>`;
+    <div><h2 style="margin:0">${tName(t)}</h2><div class="muted small">${sub}</div></div>${sw(t.id, t.on)}</div>`;
   function ntfyPanel(t) {
     return html`<div class="panel panel-pad nt-target ${t.on ? 'is-on' : ''}" data-id="${t.id}" role="tabpanel">
       ${head(t, 'Push messages to the ntfy app on your phone or desktop')}
@@ -5075,52 +5131,321 @@ function SettingsNotify() {
       ${testRow(t.id)}
     </div>`;
   }
+
+  function logPanel(t) {
+    return html`<div class="panel panel-pad nt-target ${t.on ? 'is-on' : ''}" data-id="${t.id}" role="tabpanel">
+      ${head(t, 'Writes to Activity → Notifications only; nothing leaves the master')}
+      <div class="dim small">Acts like a real endpoint, quiet hours and the limit included, so the log shows what a phone would have received and when. Handy for trying rules, or to keep a record of minor events.</div>
+      ${testRow(t.id)}
+    </div>`;
+  }
+
+  const whRow = (id, h) => html`<div class="row wh-h" data-id="${id}" style="gap:8px">
+    <input type="text" data-k="n" value="${h?.name || ''}" placeholder="Header name, e.g. Authorization" spellcheck="false" autocomplete="off" maxlength="64" style="width:240px" aria-label="Header name">
+    <input type="password" data-k="v" placeholder="${h?.set ? 'set — enter a new one to replace it' : 'Value'}" autocomplete="off" spellcheck="false" maxlength="1024" style="flex:1;min-width:180px" aria-label="Header value"></div>`;
+  function webhookPanel(t) {
+    const hs = t.headers || [];
+    return html`<div class="panel panel-pad nt-target ${t.on ? 'is-on' : ''}" data-id="${t.id}" role="tabpanel">
+      ${head(t, 'A JSON message posted to an address: Home Assistant, Node-RED, n8n or your own script')}
+      <div class="grid2" style="gap:12px">
+        <label class="field">Name<input type="text" name="${t.id}-name" value="${t.name || ''}" maxlength="32" required spellcheck="false" autocomplete="off"></label>
+        <label class="field">Address<input type="text" name="${t.id}-url" value="${t.url || ''}" placeholder="http://homeassistant.local:8123/api/webhook/…" spellcheck="false" autocomplete="off"></label>
+      </div>
+      <label class="checkrow"><input type="checkbox" name="${t.id}-insecure" ${t.insecure ? 'checked' : ''}> Accept a self-signed certificate</label>
+      <div class="field" style="margin-top:8px">Extra headers (optional)<div class="stack" style="gap:6px" id="wh-hs-${t.id}">${hs.map((h) => whRow(t.id, h))}${hs.length < 5 ? whRow(t.id) : ''}</div>
+        ${hs.length < 4 ? html`<div><button type="button" class="btn sm ghost" data-act="wh-hrow" data-id="${t.id}" style="margin-top:4px">${icon('plus')} Header</button></div>` : ''}</div>
+      <div class="dim small">For example <span class="mono">Authorization: Bearer …</span>. Values are kept on the master and never shown again; leave a value empty to keep it. Clear the name to remove a header.</div>
+      <div class="grid2" style="gap:12px;margin-top:8px">${secret(t.id, 'secret', 'Signing secret (optional)', t.secret_set, '8 to 128 characters')}
+        ${t.secret_set ? html`<label class="checkrow" style="align-self:end"><input type="checkbox" name="${t.id}-secret_clear"> Remove the signing secret</label>` : ''}</div>
+      <div class="dim small">With a secret, every message carries <span class="mono">X-Coremon-Signature: sha256=…</span>, the HMAC-SHA256 of the body, so the receiver can check it comes from this master.</div>
+      ${linkBox(t)}
+      <details class="small" style="margin-top:8px"><summary>How to use it</summary><div class="stack" style="gap:6px;margin-top:6px">
+        <div><b>Home Assistant:</b> make an automation with the trigger <i>Webhook</i>, copy its address here (the webhook ID in it is the secret) and keep <i>Only accessible from the local network</i> on when the master is on your network. The message is in <span class="mono">trigger.json</span>; a condition such as <span class="mono">{{ trigger.json.kind == 'down' and trigger.json.severity == 'critical' }}</span> picks what matters.</div>
+        <div><b>Node-RED:</b> an <i>http in</i> node (POST) with an <i>http response</i> node; the message is in <span class="mono">msg.payload</span>. <b>n8n:</b> a <i>Webhook</i> node (POST); use its production address. The same works with Zapier, Make, IFTTT and anything else that takes an HTTP POST with JSON.</div>
+        <div>The body: <span class="mono">source, kind</span> (down, also, remind, up, report, test, note), <span class="mono">event, event_name, severity, priority, priority_name, device {id, name, group}, title, body, since, at, rule, link</span>. A 2xx answer counts as delivered; 5xx and network errors are retried every minute for up to 24 hours; other answers fail at once.</div>
+      </div></details>
+      ${testRow(t.id)}
+      <div class="row" style="justify-content:flex-end;margin-top:6px"><button type="button" class="btn sm danger ghost" data-act="wh-del" data-id="${t.id}">${icon('trash')} Delete webhook</button></div>
+    </div>`;
+  }
+
+  // ---- router ----
+  const evName = (k) => st.d.events.find((e) => e.key === k)?.title || k;
+  const opts = (list, cur) => list.map(([v, l]) => html`<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${l}</option>`);
+  const chip = (cls, label, act, data, extra = '') => html`<span class="nt-chip ${cls}">${label}${extra}<button type="button" data-act="${act}" ${raw(data)} title="Remove" aria-label="Remove">×</button></span>`;
+  const addSel = (change, ph, items) => (items.length ? html`<select class="nt-add" data-change="${change}"><option value="">${ph}</option>${opts(items, '')}</select>` : '');
+  const scopeOf = (r) => (r.groups?.length || r.devices?.length || r._scope === 'only' ? 'only' : 'all');
+  const evDef = (k) => st.d.events.find((e) => e.key === k);
+  const fitsRule = (r, x) => r.events.some((e) => evDef(e)?.kinds.includes(x.kind));
+  function ruleCard(r, i) {
+    const d = st.d, last = st.rules.length - 1;
+    const scope = scopeOf(r);
+    const devs = d.devices.filter((x) => fitsRule(r, x));
+    const gName = (id) => (id === '' ? 'Ungrouped' : d.groups.find((g) => g.id === id)?.name || 'removed group');
+    const dName = (id) => d.devices.find((x) => x.id === id)?.name || 'removed device';
+    const timed = !!r.from;
+    const days = r.days?.length ? r.days : NT_DAYS.map(([v]) => v);
+    return html`<div class="panel nt-rule ${r.on ? 'is-on' : ''}" data-i="${i}">
+      <div class="nt-rule-head">
+        <span class="nt-grip" draggable="true" data-drag="rule" data-i="${i}" title="Drag to change the order">${icon('grip')}</span>
+        <span class="muted small" style="width:18px">${i + 1}</span>
+        <input type="text" class="nt-name" value="${r.name}" maxlength="48" data-change="r-name" aria-label="Rule name">
+        <label class="minisw" style="width:auto"><input type="checkbox" data-change="r-on" ${r.on ? 'checked' : ''}><span class="track"></span><span class="on">On</span><span class="off">Off</span></label>
+        <span style="flex:1"></span>
+        <button type="button" class="btn ghost sm iconbtn" data-act="r-move" data-dir="-1" ${i === 0 ? 'disabled' : ''} title="Move up">${icon('up')}</button>
+        <button type="button" class="btn ghost sm iconbtn" data-act="r-move" data-dir="1" ${i === last ? 'disabled' : ''} title="Move down">${icon('down')}</button>
+        <button type="button" class="btn danger sm iconbtn" data-act="r-del" title="Delete rule">${icon('trash')}</button>
+      </div>
+      <div class="nt-cap">If</div>
+      <div class="nt-row"><span class="k">When</span><div class="nt-chips">
+        ${r.events.map((e) => chip('ev', evName(e), 'r-ev-del', `data-v="${e}"`))}
+        ${addSel('r-ev-add', '+ Event', d.events.filter((e) => !r.events.includes(e.key)).map((e) => [e.key, e.title]))}
+        ${r.events.length ? '' : html`<span class="c-red small">add an event</span>`}</div></div>
+      <div class="nt-row"><span class="k">Severity</span><div><select data-change="r-sev">${opts(SEV_NAMES.slice(1).map((s, j) => [j + 1, j === 3 ? 'Emergency' : `${s} or higher`]), r.min_sev)}</select></div></div>
+      <div class="nt-row"><span class="k">Devices</span><div class="nt-chips">
+        <select data-change="r-scope">${opts([['all', 'All devices'], ['only', 'Only these']], scope)}</select>
+        ${scope === 'only' ? html`${r.groups.map((g) => chip('grp', html`${icon('group')}${gName(g)}`, 'r-g-del', `data-v="${g}"`))}
+          ${r.devices.map((x) => chip('', dName(x), 'r-d-del', `data-v="${x}"`))}
+          ${addSel('r-g-add', '+ Group', [...d.groups.map((g) => [g.id, g.name]), ['~', 'Ungrouped']].filter(([v]) => !r.groups.includes(v === '~' ? '' : v)))}
+          ${addSel('r-d-add', '+ Device', devs.filter((x) => !r.devices.includes(x.id)).map((x) => [x.id, x.name]))}
+          ${r.groups.length || r.devices.length ? '' : html`<span class="c-red small">add a group or device</span>`}` : ''}</div></div>
+      <div class="nt-row"><span class="k">Time</span><div class="nt-chips">
+        <select data-change="r-timed">${opts([['', 'All day'], ['1', 'Between']], timed ? '1' : '')}</select>
+        ${timed ? html`<input type="time" value="${r.from}" data-change="r-from" style="width:120px" aria-label="From"><span class="muted small">and</span><input type="time" value="${r.to}" data-change="r-to" style="width:120px" aria-label="To">` : ''}
+        <span class="nt-days">${NT_DAYS.map(([v, l]) => html`<label><input type="checkbox" data-change="r-day" data-v="${v}" ${days.includes(v) ? 'checked' : ''}><span>${l}</span></label>`)}</span></div></div>
+      <div class="nt-cap then">Then</div>
+      <div class="nt-row"><span class="k">Wait</span><div class="nt-chips">
+        <select data-change="r-wait">${opts([...d.waits.map((m) => [String(m), m ? `still down after ${ntMinutes(m)}` : 'Send right away']), ['daily', 'Add to daily report']], r.daily ? 'daily' : String(r.wait))}</select>
+        ${r.daily ? (st.repOn ? html`<span class="muted small">Listed in the daily report while still open at ${st.repAt}.</span>` : html`<span class="c-amber small">The daily report is off</span>`) : html`<span class="muted small">Back within the wait: nothing is sent.</span>`}</div></div>
+      ${r.daily ? '' : html`<div class="nt-row"><span class="k">Reminders</span><div class="nt-chips">
+        <select data-change="r-repeat">${opts(d.repeats.map((m) => [m, m ? `every ${ntMinutes(m)}` : 'Off']), r.repeat)}</select>
+        ${r.repeat ? html`<span class="muted small">at most</span><select data-change="r-repeat-max">${opts(Array.from({ length: d.limits.repeat_max }, (_, j) => [j + 1, `${j + 1}×`]), r.repeat_max || 5)}</select>` : ''}
+        <label class="minisw" style="width:auto;margin-left:10px"><input type="checkbox" data-change="r-recover" ${r.recover ? 'checked' : ''}><span class="track"></span><span class="on">Send recovery</span><span class="off">No recovery</span></label></div></div>`}
+      <div class="nt-row"><span class="k">Send to</span><div class="nt-chips">
+        ${r.send.map((s) => chip('ep', tById(s.target), 'r-send-del', `data-v="${s.target}"`,
+          html` <select data-change="r-prio" data-v="${s.target}" aria-label="Priority">${opts(NOTIFY_PRIO, s.prio)}</select>`))}
+        ${addSel('r-send-add', '+ Endpoint', d.targets.filter((t) => !r.send.some((s) => s.target === t.id)).map((t) => [t.id, tName(t)]))}
+        ${r.send.length ? '' : html`<span class="c-red small">add an endpoint</span>`}</div></div>
+      <div class="nt-row"><span class="k">Next</span><div><select data-change="r-stop">${opts([['1', 'Stop here'], ['', 'Continue with the next rule']], r.stop ? '1' : '')}</select></div></div>
+    </div>`;
+  }
+  function renderRules() {
+    const box = $('#nt-rules');
+    if (!box) return;
+    setHTML(box, html`${st.rules.length ? st.rules.map(ruleCard) : html`<div class="panel empty">No rules yet: nothing is sent. Add a rule, or drag an event or endpoint onto the button below.</div>`}`);
+    const full = st.rules.length >= st.d.limits.rules;
+    $('#nt-add').disabled = full;
+    tryDevices();
+  }
+  function tryDevices() {
+    const sel = $('#nt-try-dev');
+    if (!sel || sel.options.length) return;
+    const KINDS = [['agent', 'Agent devices'], ['local', 'Agentless devices'], ['virtual', 'Virtual devices']];
+    setHTML(sel, html`${KINDS.map(([k, l]) => { const list = st.d.devices.filter((x) => x.kind === k); return list.length ? html`<optgroup label="${l}">${list.map((x) => html`<option value="${x.id}">${x.name}</option>`)}</optgroup>` : ''; })}`);
+    tryEvents();
+  }
+  function tryEvents() {
+    const dev = st.d.devices.find((x) => x.id === $('#nt-try-dev')?.value), sel = $('#nt-try-ev');
+    if (!sel) return;
+    const cur = sel.value;
+    setHTML(sel, html`${st.d.events.filter((e) => dev && e.kinds.includes(dev.kind)).map((e) => html`<option value="${e.key}" ${e.key === cur ? 'selected' : ''}>${e.title}</option>`)}`);
+  }
+  const newRule = () => ({ name: `Rule ${st.rules.length + 1}`, on: true, events: st.d.events.map((e) => e.key), min_sev: 1, groups: [], devices: [], from: '', to: '', days: [],
+    recover: true, wait: 0, repeat: 0, repeat_max: 5, send: [], stop: false });
+  const ruleOf = (t) => st.rules[+t.closest('.nt-rule').dataset.i];
+  const edit = (fn, again = true) => (t) => { fn(ruleOf(t), t); dirty(); if (again) renderRules(); };
+  const cleanRules = () => st.rules.map((x) => {
+    const { _scope, ...r } = x;
+    if (scopeOf(x) === 'only' && !r.groups.length && !r.devices.length) throw new Error(`Rule ${r.name}: add a group or device, or choose All devices`);
+    return r;
+  });
+  const cleanQuiet = () => st.quiet.map((q) => {
+    if (!q.days.length) throw new Error('Every quiet-hours schedule needs at least one day');
+    return { days: q.days, from: q.from, to: q.to };
+  });
+  const quietOn = (q, day, m) => {
+    const on = (d) => q.days.includes((d + 7) % 7);
+    if (!q.from) return on(day);
+    const [f, t] = [q.from, q.to].map((v) => +v.slice(0, 2) * 60 + +v.slice(3));
+    return f < t ? on(day) && m >= f && m < t : (on(day) && m >= f) || (on(day - 1) && m < t);
+  };
+  function weekBar() {
+    const box = $('#nt-week');
+    if (!box) return;
+    const on = $('#nt form')?.quiet?.checked;
+    const rows = NT_DAYS.map(([d, l]) => html`<div class="nt-wk-day">${l}</div><div class="nt-wk-bar">${Array.from({ length: 48 }, (_, i) => {
+      const q = on && st.quiet.some((x) => x.days.length && quietOn(x, d, i * 30));
+      return html`<span class="${q ? 'q' : ''}"></span>`;
+    })}</div>`);
+    setHTML(box, html`<div class="nt-week">${rows}<div></div><div class="nt-wk-scale"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div></div>`);
+  }
+  function renderQuiet() {
+    const box = $('#nt-quiet');
+    if (!box) return;
+    setHTML(box, html`${st.quiet.map((q, i) => html`<div class="nt-qrow" data-q="${i}">
+        <span class="nt-days">${NT_DAYS.map(([v, l]) => html`<label><input type="checkbox" data-change="q-day" data-v="${v}" ${q.days.includes(v) ? 'checked' : ''}><span>${l}</span></label>`)}</span>
+        <select data-change="q-timed" aria-label="When">${opts([['', 'All day'], ['1', 'Between']], q.from ? '1' : '')}</select>
+        ${q.from ? html`<span class="row" style="gap:6px;flex-wrap:nowrap;align-items:center"><input type="time" value="${q.from}" data-change="q-from" style="width:120px" aria-label="From"><span class="muted small">and</span><input type="time" value="${q.to}" data-change="q-to" style="width:120px" aria-label="To"></span>` : ''}
+        <button type="button" class="btn ghost sm iconbtn" data-act="q-del" title="Remove schedule">${icon('trash')}</button></div>`)}
+      ${st.quiet.length ? '' : html`<div class="dim small">No schedules: no quiet hours on any day.</div>`}
+      ${st.quiet.length < 7 ? html`<div><button type="button" class="btn sm" data-act="q-add">${icon('plus')} Add schedule</button></div>` : ''}`);
+    weekBar();
+  }
+  const qOf = (t) => st.quiet[+t.closest('.nt-qrow').dataset.q];
+  const qedit = (fn, again = true) => (t) => { fn(qOf(t), t); dirty(); if (again) renderQuiet(); else weekBar(); };
+  function dropOn(r, kind, v) {
+    if (kind === 'ev' && !r.events.includes(v)) r.events.push(v);
+    if (kind === 'ep' && !r.send.some((s) => s.target === v)) r.send.push({ target: v, prio: 3 });
+  }
+  function renderTry() {
+    const box = $('#nt-try-out'), x = st.tried;
+    if (!box) return;
+    if (!x) { setHTML(box, ''); return; }
+    if (x.error) { setHTML(box, html`<div class="c-red small">${x.error}</div>`); return; }
+    setHTML(box, html`<div class="small" style="margin-top:8px">${NOTIFY_EVENT[x.event]} with severity <b>${SEV_NAMES[x.sev]}</b>:</div>
+      <ol class="nt-steps">${x.steps.map((s) => html`<li class="${s.match ? 'c-green' : 'dim'}">${s.match ? icon('check') : '×'} ${s.name}${s.why ? html` <span class="muted">— ${s.why}</span>` : ''}</li>`)}</ol>
+      <div class="small">${x.sends.length ? html`Sends to ${x.sends.map((s, i) => html`${i ? ', ' : ''}<b>${tById(s.target)}</b> (${NOTIFY_PRIO.find(([v]) => v === s.prio)?.[1]}${s.daily ? ', in the daily report' : s.wait ? `, after ${ntMinutes(s.wait)}` : ''}${s.on ? '' : ', but it is off'})`)}.` : 'Nothing is sent.'}
+        ${x.held ? html` <span class="c-amber">Held until the quiet hours end (quiet: ${x.quiet}).</span>` : ''}</div>`);
+  }
+
   function build() {
     const d = st.d;
-    const ev = (e) => html`<div class="nt-ev"><label class="checkrow"><input type="checkbox" name="ev-${e.key}" ${e.on ? 'checked' : ''}> ${e.title}</label>
-      <select name="prio-${e.key}">${NOTIFY_PRIO.map(([v, l]) => html`<option value="${v}" ${e.prio === v ? 'selected' : ''}>${l}</option>`)}</select></div>`;
+    st.rules = structuredClone(d.rules).map((r) => ({ ...r, groups: r.groups || [], devices: r.devices || [], days: r.days || [], from: r.from || '', to: r.to || '', send: r.send || [] }));
+    st.repOn = d.report;
+    st.repAt = d.report_at;
+    st.quiet = structuredClone(d.quiet_sched).map((q) => ({ days: q.days || [], from: q.from || '', to: q.to || '' }));
     setHTML($('#nt'), html`<form class="form" data-submit="save"><div class="stack">
-      <div><div class="nt-tabs" id="nt-tabs" role="tablist" style="--n:${d.targets.length};--i:0"><span class="nt-slider"></span>
-        ${d.targets.map((t) => html`<button type="button" class="nt-tab" role="tab" data-act="nt-tab" data-id="${t.id}"><span class="nt-dot"></span>${NOTIFIER[t.type]}</button>`)}</div></div>
-      ${d.targets.map((t) => (t.type === 'pushover' ? pushoverPanel(t) : ntfyPanel(t)))}
-      <div class="panel panel-pad">
-        <h2 style="margin:0 0 4px">Send right away when</h2>
-        <div class="nt-evs">${d.events.filter((e) => !e.summary).map(ev)}</div>
-        <h2 style="margin:16px 0 4px">In the daily summary</h2>
-        <div class="muted small" style="margin-bottom:4px">One message a day with what is new and still true, at the highest priority of what it holds. Nothing new: no message.</div>
-        <div class="nt-evs">${d.events.filter((e) => e.summary).map(ev)}</div>
-        <label class="field" style="margin-top:10px">Send the summary at<input type="time" name="summary_at" value="${d.summary_at}" required style="width:130px"></label>
+      <div><div class="nt-tabs" id="nt-top" role="tablist" style="--n:${PANES.length};--i:0"><span class="nt-slider"></span>
+        ${PANES.map(([id, l]) => html`<button type="button" class="nt-tab" role="tab" data-act="nt-pane" data-id="${id}">${l}</button>`)}</div></div>
+
+      <div class="nt-pane stack" data-pane="endpoints">
+        <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><div class="nt-tabs" id="nt-tabs" role="tablist" style="--n:${d.targets.length};--i:0"><span class="nt-slider"></span>
+          ${d.targets.map((t) => html`<button type="button" class="nt-tab" role="tab" data-act="nt-tab" data-id="${t.id}"><span class="nt-dot"></span>${tName(t)}</button>`)}</div>
+          ${d.targets.filter((t) => t.type === 'webhook').length < 5 ? html`<button type="button" class="btn sm" data-act="wh-add" title="Add a webhook endpoint (at most 5)">${icon('plus')} Webhook</button>` : ''}</div>
+        ${d.targets.map((t) => (t.type === 'pushover' ? pushoverPanel(t) : t.type === 'log' ? logPanel(t) : t.type === 'webhook' ? webhookPanel(t) : ntfyPanel(t)))}
       </div>
-      <div class="panel panel-pad">
-        <h2 style="margin:0 0 8px">Options</h2>
-        <label class="checkrow"><input type="checkbox" name="also_hidden" ${d.also_hidden ? 'checked' : ''}> Also for devices that are unreachable behind a device that is down</label>
-        <div class="dim small">Off: only the device that is down sends a message. Devices in maintenance never send anything.</div>
-        <label class="field" style="margin-top:10px">Public address of Coremon<input type="text" name="public_url" value="${d.public_url || ''}" placeholder="https://coremon.example.org" spellcheck="false" autocomplete="off" style="max-width:420px"></label>
-        <label class="checkrow"><input type="checkbox" name="link" ${d.no_link ? '' : 'checked'}> Messages link to the device in Coremon</label>
-        <div class="dim small">The address your phone can open Coremon on. Without one, or with this off, no message has a link; each notifier can also leave it out.</div>
-        <label class="checkrow" style="margin-top:12px"><input type="checkbox" name="quiet" ${d.quiet ? 'checked' : ''}> Quiet hours: only Urgent messages</label>
-        <div class="row" style="gap:8px;align-items:center"><span class="muted small">from</span><input type="time" name="quiet_from" value="${d.quiet_from}" style="width:130px"><span class="muted small">to</span><input type="time" name="quiet_to" value="${d.quiet_to}" style="width:130px"></div>
-        <div class="dim small">Other messages in that time are not sent (Activity → Notifications lists them); a daily summary that falls in it is sent when the quiet hours end.</div>
-        <div class="field" style="margin-top:12px">Per device at most<div class="row" style="gap:8px;align-items:center">
-          <input type="number" name="throttle_n" value="${d.throttle_n}" min="1" max="${d.limits.throttle_n}" step="1" required style="width:80px"><span class="muted">messages in</span>
-          <input type="number" name="throttle_min" value="${d.throttle_min}" min="1" max="${d.limits.throttle_min}" step="1" required style="width:90px"><span class="muted">minutes</span></div></div>
-        <div class="dim small">For a device that keeps going down and up. Further changes wait; when there is room again, one message says how things stand.</div>
-        <div class="dim small" style="margin-top:12px">Times are in the time zone of Settings › General: ${d.tz} (${zoneAbbr()}).</div>
+
+      <div class="nt-pane stack" data-pane="router">
+        <div class="panel panel-pad">
+          <div class="nt-palette"><span class="muted small nt-pl">Events</span><span class="nt-pchips">${d.events.map((e) => html`<span class="nt-chip ev" draggable="true" data-drag="ev" data-v="${e.key}" title="Drag onto a rule">${icon('grip')}${e.title}</span>`)}</span></div>
+          <div class="nt-palette" style="margin-top:6px"><span class="muted small nt-pl">Endpoints</span><span class="nt-pchips">${d.targets.map((t) => html`<span class="nt-chip ep" draggable="true" data-drag="ep" data-v="${t.id}" title="Drag onto a rule">${icon('grip')}${tName(t)}${t.on ? '' : html` <span class="dim">(off)</span>`}</span>`)}</span></div>
+          <div class="dim small" style="margin-top:6px">An event goes down the rules from top to bottom. Every rule that takes it sends to its endpoints, until a rule says Stop here. Devices in maintenance send nothing.</div>
+        </div>
+        <div id="nt-rules" class="stack"></div>
+        <div><button type="button" class="btn nt-drop" id="nt-add" data-act="r-add">${icon('plus')} Add rule</button></div>
+        <div class="panel panel-pad">
+          <h2 style="margin:0 0 6px">Try it</h2>
+          <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="nt-try-dev" aria-label="Device" style="width:240px" data-change="try-dev"></select>
+            <select id="nt-try-ev" aria-label="Event"></select>
+            <select id="nt-try-day" aria-label="Day">${opts(NT_DAYS, new Date().getDay())}</select>
+            <input type="time" id="nt-try-time" value="${new Date().toTimeString().slice(0, 5)}" style="width:120px" aria-label="Time">
+            <button type="button" class="btn" data-act="r-try">${icon('play')} Try</button></div>
+          <div class="dim small" style="margin-top:4px">Shows what the rules above would do when this event happens on this device at that time, with your changes, before you save. Nothing is sent.</div>
+          <div id="nt-try-out"></div>
+        </div>
+      </div>
+
+      <div class="nt-pane stack" data-pane="options">
+        <div class="panel panel-pad">
+          <h2 style="margin:0 0 8px">Quiet hours</h2>
+          <label class="checkrow"><input type="checkbox" name="quiet" data-change="q-on" ${d.quiet ? 'checked' : ''}> Hold messages in the quiet hours</label>
+          <div id="nt-quiet" class="stack" style="gap:8px;margin-top:6px"></div>
+          <div id="nt-week" style="margin-top:10px"></div>
+          <div class="dim small">The last step after the router: messages in quiet hours wait and are sent when the quiet hours end. What has recovered by then is not sent at all. A time window past midnight belongs to the day it starts on. Schedules may overlap: quiet always wins.</div>
+          <label class="checkrow" style="margin-top:8px"><input type="checkbox" name="quiet_emergency" ${d.quiet_all ? '' : 'checked'}> Emergency ignores the quiet hours</label>
+        </div>
+        <div class="panel panel-pad">
+          <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px"><h2 style="margin:0">Daily report</h2>
+            <label class="minisw" style="width:auto"><input type="checkbox" name="report" data-change="rep-on" ${d.report ? 'checked' : ''}><span class="track"></span><span class="on">On</span><span class="off">Off</span></label></div>
+          <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap">
+            <span class="muted small">Sent at</span><select name="report_at" data-change="rep-at" aria-label="Report time">${opts(Array.from({ length: 48 }, (_, j) => { const t = `${String(j >> 1).padStart(2, '0')}:${j & 1 ? '30' : '00'}`; return [t, t]; }), d.report_at)}</select>
+            <span class="muted small">on</span><span class="nt-days" id="nt-rep-days">${NT_DAYS.map(([v, l]) => html`<label><input type="checkbox" name="report_day" value="${v}" ${!d.report_days?.length || d.report_days.includes(v) ? 'checked' : ''}><span>${l}</span></label>`)}</span></div>
+          <label class="checkrow" style="margin-top:8px"><input type="checkbox" name="report_empty" ${d.report_silent ? '' : 'checked'}> Send "Nothing to report" when nothing is open</label>
+          <div class="dim small">One message per endpoint at priority Low, with what the rules set to "Add to daily report" take and is still open at that moment, whenever it started. What is solved by then is not listed. Quiet hours apply.</div>
+        </div>
+        <div class="panel panel-pad">
+          <h2 style="margin:0 0 8px">Limit</h2>
+          <div class="field">Per device and endpoint at most<div class="row" style="gap:8px;align-items:center">
+            <input type="number" name="throttle_n" value="${d.throttle_n}" min="1" max="${d.limits.throttle_n}" step="1" required style="width:80px"><span class="muted">messages in</span>
+            <input type="number" name="throttle_min" value="${d.throttle_min}" min="1" max="${d.limits.throttle_min}" step="1" required style="width:90px"><span class="muted">minutes</span></div></div>
+          <div class="dim small">For a device that keeps going down and up. Further messages wait; when there is room again, one message says how things stand.</div>
+        </div>
+        <div class="panel panel-pad">
+          <h2 style="margin:0 0 8px">Link</h2>
+          <label class="field">Public address of Coremon<input type="text" name="public_url" value="${d.public_url || ''}" placeholder="https://coremon.example.org" spellcheck="false" autocomplete="off" style="max-width:420px"></label>
+          <label class="checkrow"><input type="checkbox" name="link" ${d.no_link ? '' : 'checked'}> Messages link to the device in Coremon</label>
+          <div class="dim small">The address your phone can open Coremon on. Without one, or with this off, no message has a link; each endpoint can also leave it out.</div>
+        </div>
+        <div class="dim small">Times are in the time zone of Settings › General: ${d.tz} (${zoneAbbr()}).</div>
       </div>
       <div><button class="btn primary">Save</button></div>
     </div></form>`);
+    showPane(st.pane);
     showTab(st.tab && target(st.tab) ? st.tab : d.targets[0].id); // a save keeps the tab; a visit opens the first
     statusAll();
+    renderRules();
+    renderQuiet();
+    renderTry();
   }
   const val = (id, name) => fld(id, name)?.value ?? '';
-  const targetBody = (id) => (id === 'pushover'
+  const whHeaders = (id) => [...document.querySelectorAll(`.wh-h[data-id="${id}"]`)].map((r) => ({ name: r.querySelector('[data-k=n]').value.trim(), value: r.querySelector('[data-k=v]').value }))
+    .filter((h) => h.name || h.value);
+  const targetBody = (id) => (id === 'log' ? { id, on: fld(id, 'on').checked } : target(id)?.type === 'webhook'
+    ? { id, on: fld(id, 'on').checked, no_link: !fld(id, 'link').checked, name: val(id, 'name').trim(), url: val(id, 'url').trim(), insecure: fld(id, 'insecure').checked,
+      headers: whHeaders(id), secret: val(id, 'secret'), secret_clear: !!fld(id, 'secret_clear')?.checked }
+    : id === 'pushover'
     ? { id, on: fld(id, 'on').checked, no_link: !fld(id, 'link').checked, app_token: val(id, 'app_token').trim(), user_key: val(id, 'user_key').trim(), devices: val(id, 'devices').trim() }
     : { id, on: fld(id, 'on').checked, no_link: !fld(id, 'link').checked, server: val(id, 'server').trim(), topic: val(id, 'topic').trim(), auth: val(id, 'auth'),
       token: val(id, 'token'), user: val(id, 'user').trim(), password: val(id, 'password') });
+  function dragging(el) {
+    let src = null;
+    el.addEventListener('dragstart', (e) => {
+      const g = e.target.closest?.('[data-drag]');
+      if (!g) return;
+      src = { kind: g.dataset.drag, v: g.dataset.v, i: +g.dataset.i };
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', g.dataset.drag);
+      if (src.kind === 'rule') e.dataTransfer.setDragImage(g.closest('.nt-rule'), 20, 20);
+    });
+    const zone = (e) => e.target.closest?.('.nt-rule, .nt-drop');
+    el.addEventListener('dragover', (e) => {
+      const z = src && zone(e);
+      if (!z || (src.kind === 'rule' && !z.classList.contains('nt-rule'))) return;
+      e.preventDefault();
+      document.querySelectorAll('#nt .drop').forEach((x) => x !== z && x.classList.remove('drop'));
+      z.classList.add('drop');
+    });
+    el.addEventListener('dragleave', (e) => { const z = zone(e); if (z && !z.contains(e.relatedTarget)) z.classList.remove('drop'); });
+    el.addEventListener('dragend', () => { src = null; document.querySelectorAll('#nt .drop').forEach((x) => x.classList.remove('drop')); });
+    el.addEventListener('drop', (e) => {
+      const z = src && zone(e);
+      if (!z) return;
+      e.preventDefault();
+      const s = src;
+      src = null;
+      if (z.classList.contains('nt-drop')) {
+        if (st.rules.length >= st.d.limits.rules) return;
+        const r = newRule();
+        if (s.kind === 'ev') r.events = [s.v];
+        dropOn(r, s.kind, s.v);
+        st.rules.push(r);
+      } else {
+        const to = +z.dataset.i;
+        if (s.kind === 'rule') {
+          const [r] = st.rules.splice(s.i, 1);
+          st.rules.splice(to, 0, r);
+        } else dropOn(st.rules[to], s.kind, s.v);
+      }
+      dirty();
+      renderRules();
+    });
+  }
   return {
     interval: 15000,
     mount(el) {
       el.innerHTML = r(html`${settingsTabs('notifications')}<div class="page-head"><div><h1>Notifications</h1><div class="sub">Messages when something needs your attention</div></div></div><div id="nt"></div>`);
+      dragging(el);
     },
     async refresh() {
       const d = await GET('notify');
@@ -5132,8 +5457,80 @@ function SettingsNotify() {
     acts: {
       onoff: (t) => { const l = t.closest('.bigswitch'); l.classList.toggle('on', t.checked); l.querySelector('.state').textContent = t.checked ? 'On' : 'Off'; t.closest('.nt-target')?.classList.toggle('is-on', t.checked); status(t.dataset.id); dot(t.dataset.id); },
       'nt-tab': (b) => showTab(b.dataset.id),
+      'nt-pane': (b) => showPane(b.dataset.id),
       auth: (t) => setHTML($('#nt-auth'), authFields(t.value, target('ntfy'))),
-      'gen-topic': () => { fld('ntfy', 'topic').value = randTopic(); dirtyForms.add(form()); },
+      'gen-topic': () => { fld('ntfy', 'topic').value = randTopic(); dirty(); },
+      'r-add': () => { st.rules.push(newRule()); dirty(); renderRules(); },
+      'r-del': edit((r) => { st.rules.splice(st.rules.indexOf(r), 1); }),
+      'r-move': edit((r, t) => { const i = st.rules.indexOf(r), j = i + +t.dataset.dir; if (j >= 0 && j < st.rules.length) [st.rules[i], st.rules[j]] = [st.rules[j], st.rules[i]]; }),
+      'r-name': edit((r, t) => { r.name = t.value.trim(); }, false),
+      'r-on': edit((r, t) => { r.on = t.checked; t.closest('.nt-rule').classList.toggle('is-on', t.checked); }, false),
+      'r-ev-add': edit((r, t) => { if (t.value) r.events.push(t.value); }),
+      'r-ev-del': edit((r, t) => { r.events = r.events.filter((e) => e !== t.dataset.v); }),
+      'r-sev': edit((r, t) => { r.min_sev = +t.value; }, false),
+      'r-scope': edit((r, t) => { r._scope = t.value; if (t.value === 'all') { r.groups = []; r.devices = []; } }),
+      'try-dev': () => tryEvents(),
+      'q-on': () => weekBar(),
+      'wh-hrow': (b) => {
+        const box = $(`#wh-hs-${b.dataset.id}`);
+        if (box.querySelectorAll('.wh-h').length < 5) box.insertAdjacentHTML('beforeend', r(whRow(b.dataset.id)));
+        if (box.querySelectorAll('.wh-h').length >= 5) b.remove();
+      },
+      'wh-add': async () => {
+        if (pageDirty()) { toast('Save your changes first', '', true); return; }
+        const res = await POST('notify/webhook', {});
+        st.tab = res.id;
+        st.d = null;
+        view.refresh();
+      },
+      'wh-del': async (b) => {
+        if (pageDirty()) { toast('Save or undo your changes first', '', true); return; }
+        const id = b.dataset.id, used = st.d.rules.filter((x) => x.send.some((s) => s.target === id)).map((x) => x.name);
+        if (!(await confirmBox(`Delete ${tById(id)}?`, used.length ? `It is removed from the rules ${used.join(', ')}. Messages still waiting for it are dropped.` : 'Messages still waiting for it are dropped.', { okText: 'Delete', danger: true }))) return;
+        await POST('notify/webhook/delete', { id });
+        st.tab = null;
+        st.d = null;
+        view.refresh();
+      },
+      'rep-on': (t) => { st.repOn = t.checked; renderRules(); },
+      'rep-at': (t) => { st.repAt = t.value; renderRules(); },
+      'q-add': () => { st.quiet.push({ days: [1, 2, 3, 4, 5], from: '22:00', to: '07:00' }); dirty(); renderQuiet(); },
+      'q-del': qedit((q) => { st.quiet.splice(st.quiet.indexOf(q), 1); }),
+      'q-day': qedit((q, t) => { const v = +t.dataset.v; q.days = t.checked ? [...q.days, v] : q.days.filter((x) => x !== v); }, false),
+      'q-timed': qedit((q, t) => { [q.from, q.to] = t.value ? ['22:00', '07:00'] : ['', '']; }),
+      'q-from': qedit((q, t) => { q.from = t.value; }, false),
+      'q-to': qedit((q, t) => { q.to = t.value; }, false),
+      'r-g-add': edit((r, t) => { if (t.value) r.groups.push(t.value === '~' ? '' : t.value); }),
+      'r-g-del': edit((r, t) => { r.groups = r.groups.filter((g) => g !== t.dataset.v); }),
+      'r-d-add': edit((r, t) => { if (t.value) r.devices.push(t.value); }),
+      'r-d-del': edit((r, t) => { r.devices = r.devices.filter((x) => x !== t.dataset.v); }),
+      'r-timed': edit((r, t) => { [r.from, r.to] = t.value ? ['22:00', '07:00'] : ['', '']; }),
+      'r-from': edit((r, t) => { r.from = t.value; }, false),
+      'r-to': edit((r, t) => { r.to = t.value; }, false),
+      'r-day': edit((r, t) => {
+        const all = NT_DAYS.map(([v]) => v), cur = r.days.length ? r.days : all, v = +t.dataset.v;
+        const next = t.checked ? [...cur, v] : cur.filter((x) => x !== v);
+        r.days = next.length === 7 ? [] : next;
+        if (!next.length) { t.checked = true; r.days = [v]; }
+      }, false),
+      'r-wait': edit((r, t) => { r.daily = t.value === 'daily'; r.wait = r.daily ? 0 : +t.value; }),
+      'r-repeat': edit((r, t) => { r.repeat = +t.value; }),
+      'r-repeat-max': edit((r, t) => { r.repeat_max = +t.value; }, false),
+      'r-recover': edit((r, t) => { r.recover = t.checked; }, false),
+      'r-send-add': edit((r, t) => { if (t.value) r.send.push({ target: t.value, prio: 3 }); }),
+      'r-send-del': edit((r, t) => { r.send = r.send.filter((s) => s.target !== t.dataset.v); }),
+      'r-prio': edit((r, t) => { const s = r.send.find((x) => x.target === t.dataset.v); if (s) s.prio = +t.value; }, false),
+      'r-stop': edit((r, t) => { r.stop = !!t.value; }, false),
+      'r-try': async () => {
+        const f = form();
+        try {
+          st.tried = await POST('notify/try', { rules: cleanRules(), dev: $('#nt-try-dev').value, event: $('#nt-try-ev').value, day: +$('#nt-try-day').value, time: $('#nt-try-time').value,
+            quiet: f.quiet.checked, quiet_sched: cleanQuiet(), quiet_all: !f.quiet_emergency.checked });
+        } catch (e) {
+          st.tried = { error: e.message };
+        }
+        renderTry();
+      },
       test: async (b) => {
         const id = b.dataset.id;
         b.disabled = true;
@@ -5148,14 +5545,15 @@ function SettingsNotify() {
         dot(id);
       },
       save: async (f) => {
-        const events = {};
-        st.d.events.forEach((e) => { events[e.key] = { on: f[`ev-${e.key}`].checked, prio: +f[`prio-${e.key}`].value }; });
+        if (!f.querySelector('[name=report_day]:checked')) throw new Error('Daily report: choose at least one day');
         const res = await POST('notify', {
-          targets: st.d.targets.map((t) => targetBody(t.id)), events, also_hidden: f.also_hidden.checked, no_link: !f.link.checked, public_url: f.public_url.value.trim(),
-          quiet: f.quiet.checked, quiet_from: f.quiet_from.value, quiet_to: f.quiet_to.value, summary_at: f.summary_at.value,
+          targets: st.d.targets.map((t) => targetBody(t.id)), rules: cleanRules(), no_link: !f.link.checked, public_url: f.public_url.value.trim(),
+          quiet: f.quiet.checked, quiet_sched: cleanQuiet(), quiet_all: !f.quiet_emergency.checked,
+          report: f.report.checked, report_at: f.report_at.value, report_silent: !f.report_empty.checked,
+          report_days: [...f.querySelectorAll('[name=report_day]:checked')].map((x) => +x.value),
           throttle_n: +f.throttle_n.value, throttle_min: +f.throttle_min.value,
         });
-        const on = st.d.targets.filter((t) => fld(t.id, 'on').checked).map((t) => NOTIFIER[t.type]);
+        const on = st.d.targets.filter((t) => fld(t.id, 'on').checked).map((t) => tName(t));
         if (res.warning) toast(res.warning, '', true);
         else toast(on.length ? `Saved — on: ${on.join(' and ')}` : 'Saved — notifications are off', 'ok');
         st.d = null;
@@ -5167,16 +5565,16 @@ function SettingsNotify() {
 
 function NotifyLog() {
   const st = { d: null };
-  const STATUS = { sent: ['ok', 'sent'], delayed: ['upd', 'sent late'], failed: ['sec', 'failed'], dropped: ['sec', 'given up'], quiet: ['mute', 'quiet hours'], held: ['mute', 'held back'] };
+  const STATUS = { sent: ['ok', 'sent'], delayed: ['upd', 'sent late'], failed: ['sec', 'failed'], dropped: ['sec', 'given up'], quiet: ['mute', 'quiet hours'], held: ['mute', 'held back'], unrouted: ['mute', 'no rule'], logged: ['ok', 'logged'] };
   function render() {
     const d = st.d;
     if (!d) return;
     const e = d.entries;
     setHTML($('#nl'), html`${!d.on ? html`<div class="notice grey">Notifications are off.${canChange() ? html` Switch them on under <a href="#/settings/notifications">Settings → Notifications</a>.` : ''}</div>` : ''}
       ${d.waiting ? html`<div class="notice">${d.waiting} message${d.waiting === 1 ? '' : 's'} waiting to be sent.</div>` : ''}
-      ${e.length ? html`<div class="panel"><table class="tbl"><thead><tr><th>Time</th><th>Status</th><th>Notifier</th><th>Event</th><th>Message</th><th>Detail</th></tr></thead><tbody>
-        ${e.map((x) => { const [cls, txt] = STATUS[x.status] || ['mute', x.status]; return html`<tr><td class="muted mono small nowrap">${fmtDate(x.at, true)}</td><td><span class="badge ${cls} xs">${txt}</span></td>
-          <td class="small">${NOTIFIER[x.target] || html`<span class="dim">all</span>`}</td><td class="small">${NOTIFY_EVENT[x.event] || x.event}</td><td>${x.title}</td><td class="muted small">${x.error || ''}</td></tr>`; })}</tbody></table></div>`
+      ${e.length ? html`<div class="panel"><table class="tbl"><thead><tr><th>Time</th><th>Status</th><th>Endpoint</th><th>Event</th><th>Rule</th><th>Message</th><th>Detail</th></tr></thead><tbody>
+        ${e.map((x, i) => { const [cls, txt] = STATUS[x.status] || ['mute', x.status]; return html`<tr class="clickable" data-act="nl-open" data-i="${i}" title="Show the whole message"><td class="muted mono small nowrap">${fmtDate(x.at, true)}</td><td><span class="badge ${cls} xs">${txt}</span></td>
+          <td class="small">${d.names?.[x.target] || NOTIFIER[x.target] || (x.target ? html`<span class="dim">deleted</span>` : html`<span class="dim">all</span>`)}</td><td class="small">${NOTIFY_EVENT[x.event] || x.event}</td><td class="small">${x.rule || ''}</td><td>${x.title}</td><td class="muted small">${x.error || ''}</td></tr>`; })}</tbody></table></div>`
         : html`<div class="panel empty">No messages yet.</div>`}`);
   }
   return {
@@ -5185,6 +5583,19 @@ function NotifyLog() {
       el.innerHTML = r(html`${subTabs('activity', 'notifications')}<div class="page-head"><div><h1>Notifications</h1><div class="sub">The last ${200} messages: sent, held back or failed</div></div></div><div id="nl"></div>`);
     },
     async refresh() { st.d = await GET('notify/log'); render(); },
+    acts: {
+      'nl-open': (t) => {
+        const x = st.d?.entries[+t.dataset.i];
+        if (!x) return;
+        const [cls, txt] = STATUS[x.status] || ['mute', x.status];
+        openModal(html`<h2 style="margin:0 0 4px">${x.title}</h2>
+          <div class="row small muted" style="gap:10px;flex-wrap:wrap;margin-bottom:10px"><span>${fmtDate(x.at, true)}</span><span class="badge ${cls} xs">${txt}</span>
+            <span>${st.d.names?.[x.target] || NOTIFIER[x.target] || (x.target ? 'deleted endpoint' : 'all endpoints')}</span><span>${NOTIFY_EVENT[x.event] || x.event}</span>${x.rule ? html`<span>rule ${x.rule}</span>` : ''}</div>
+          ${x.body ? html`<div class="nl-body">${x.body}</div>` : html`<div class="dim small">No message text stored for this entry.</div>`}
+          ${x.error ? html`<div class="small c-amber" style="margin-top:8px">${x.error}</div>` : ''}
+          <div class="actions"><button class="btn ghost" data-act="close" autofocus>Close</button></div>`, { acts: { close: () => closeModal() } });
+      },
+    },
   };
 }
 
@@ -5309,9 +5720,8 @@ function SettingsGeneral() {
       const ps = lp.settings, PL = lp.limits, pg = lp.ping || {};
       st.saved = s.retention_days;
       st.savedCh = s.check_history_days;
-      const dv = d.devices;
       el.innerHTML = r(html`${settingsHead('general', 'General', 'General settings for this Coremon system')}
-        ${dv ? html`<div class="dim small" style="margin:-6px 0 12px">${nOf(dv.registered, 'device')} registered · ${dv.connected} connected · out of max ${dv.max}</div>` : ''}
+
         ${canChange() ? '' : html`<div class="notice blue">Your account is read-only: you can see these settings but not change them.</div>`}
         <div class="setgrid">
         ${block('agents', 'Agents', 'How the master works with its agents', html`
@@ -5603,8 +6013,73 @@ function SettingsUsers() {
   };
 }
 
-function SettingsBackups() {
-  const st = { d: null };
+function SettingsSystem() {
+  const st = { d: null, range: '1h' };
+  const HC = { good: ['c-green', 'Good'], attention: ['c-amber', 'Attention'], problem: ['c-red', 'Problem'] };
+  const pct = (v) => (v == null || v < 0 ? '—' : `${v.toFixed(1)}%`);
+  const gb = (b) => `${(b / 2 ** 30).toFixed(1)} GB`;
+  function chart(g, rng) {
+    if (!g.length) return html`<div class="dim small">No samples yet: the first come in within a minute.</div>`;
+    const W = 600, H = 140, t1 = now(), t0 = t1 - rng;
+    const x = (t) => ((t - t0) / rng) * W, y = (v) => H - (Math.min(100, Math.max(0, v)) / 100) * H;
+    const line = (k) => {
+      let d = '', prev = null;
+      for (const s of g) {
+        if (s[k] < 0) { prev = null; continue; }
+        d += `${prev && s.t - prev <= 90 ? 'L' : 'M'}${x(s.t).toFixed(1)} ${y(s[k]).toFixed(1)} `;
+        prev = s.t;
+      }
+      return d;
+    };
+    const grid = [25, 50, 75].map((v) => html`<line x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}" class="sys-grid"/>`);
+    return html`<svg viewBox="0 0 ${W} ${H}" class="sys-chart" preserveAspectRatio="none" role="img" aria-label="CPU and memory over time">${grid}
+      <path d="${line('m')}" class="sys-l mem"/><path d="${line('s')}" class="sys-l scpu"/><path d="${line('p')}" class="sys-l pcpu"/></svg>
+      <div class="row small muted" style="justify-content:space-between"><span>${rng === 3600 ? '1 hour ago' : '24 hours ago'}</span><span>now</span></div>
+      <div class="row small" style="gap:14px;margin-top:4px"><span><i class="sys-key scpu"></i>CPU, system</span><span><i class="sys-key pcpu"></i>CPU, Coremon</span><span><i class="sys-key mem"></i>Memory, system</span><span class="dim">0–100%</span></div>`;
+  }
+  function render() {
+    const d = st.d;
+    if (!d) return;
+    const [cls, word] = HC[d.health.state] || HC.good, m = d.master, dv = d.devices, rs = d.res, ag = dv.agents;
+    const row = (k, v) => html`<tr><td class="muted">${k}</td><td>${v}</td></tr>`;
+    setHTML($('#sys'), html`
+      <div class="panel panel-pad"><div class="row" style="gap:10px;align-items:center"><span class="sys-dot ${cls}"></span><h2 style="margin:0">Health: <span class="${cls}">${word}</span></h2></div>
+        ${d.health.reasons?.length ? html`<ul class="small" style="margin:8px 0 0;padding-left:20px">${d.health.reasons.map((x) => html`<li>${x}</li>`)}</ul>` : html`<div class="dim small" style="margin-top:6px">CPU, memory and disk are within their limits, and the backups, notifications, CVE lookups and certificate work.</div>`}</div>
+      <div class="grid2" style="gap:14px;align-items:start">
+        <div class="panel panel-pad"><h2 style="margin:0 0 4px">Connection status</h2>
+          <div class="small" style="margin-bottom:8px">${nOf(dv.registered, 'device')} registered · ${dv.connected} connected · out of max ${dv.max}</div>
+          <table class="kv small"><tbody>
+            ${row('Master', html`${m.version} <span class="dim">(${m.build}, ${m.os})</span>`)}
+            ${row('Running since', html`${fmtDate(m.started)} <span class="dim">(${dur(now() - m.started)})</span>`)}
+            ${row('Agents connect to', html`<span class="mono">${m.url || m.listen}</span>`)}
+            ${m.http ? row('Local web address', html`<span class="mono">http://${m.http}</span>`) : ''}
+            ${row('Certificate valid until', m.cert_until > 0 ? fmtDate(m.cert_until) : '—')}
+            ${row('Agents', html`${dv.connected} connected${ag.offline ? html` · <span class="c-red">${ag.offline} offline</span>` : ''}${ag.pending ? ` · ${ag.pending} waiting for approval` : ''}${ag.maint ? ` · ${ag.maint} in maintenance` : ''}${ag.report_only ? ` · ${ag.report_only} report only` : ''}`)}
+            ${row('Agent versions', dv.versions.length ? html`${dv.versions.map((v, i) => html`${i ? ' · ' : ''}<span class="${v.older ? 'c-amber' : ''}">${v.v}: ${v.n}</span>`)}${dv.versions.some((v) => v.older) ? html` <span class="dim">(amber: older than ${dv.latest})</span>` : ''}` : html`<span class="dim">none</span>`)}
+          </tbody></table></div>
+        <div class="panel panel-pad"><h2 style="margin:0 0 8px">Master resources</h2>
+          ${rs.available ? html`<table class="kv small"><tbody>
+            ${row('CPU', html`Coremon ${pct(rs.proc_cpu)} · system ${pct(rs.sys_cpu)} <span class="dim">(5 min average ${pct(rs.cpu5)}, ${rs.cpus} CPU${rs.cpus === 1 ? '' : 's'})</span>`)}
+            ${row('Memory', rs.mem_total ? html`Coremon ${bytes(rs.proc_mem)} · system ${bytes(rs.mem_used)} of ${bytes(rs.mem_total)} (${pct(rs.mem_pct)})` : '—')}
+            ${row('Disk free', rs.disk_total ? html`<b>${gb(rs.disk_free)}</b> (${pct(rs.disk_free_pct)}) of ${gb(rs.disk_total)}` : '—')}
+            ${row('Data directory', rs.data_size ? bytes(rs.data_size) : '—')}
+          </tbody></table>` : html`<div class="dim small">Not available on this platform.</div>`}</div>
+      </div>
+      <div class="panel panel-pad"><div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px"><h2 style="margin:0">CPU and memory</h2>
+        <div class="row" style="gap:4px">${[['1h', '1 hour'], ['24h', '24 hours']].map(([k, l]) => html`<button type="button" class="btn sm ${st.range === k ? 'primary' : 'ghost'}" data-act="sys-range" data-r="${k}">${l}</button>`)}</div></div>
+        ${chart(d.graph, d.range)}</div>`);
+  }
+  return {
+    interval: 10000,
+    mount(el) {
+      el.innerHTML = r(html`${settingsHead('system', 'System', 'The health of the master, its resources and its connections')}<div class="stack" style="max-width:980px" id="sys"></div>`);
+    },
+    async refresh() { st.d = await GET(`system?range=${st.range}`); render(); },
+    acts: { 'sys-range': (b) => { st.range = b.dataset.r; view.refresh(); } },
+  };
+}
+
+function SettingsBackups() {  const st = { d: null };
   const slotName = (n) => (n ? `Slot ${n}` : 'Before restore');
   const made = (b) => html`${fmtDate(b.created)} <span class="dim small">· master ${b.version} · ${bytes(b.size)}</span>`;
   function render() {
