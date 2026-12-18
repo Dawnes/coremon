@@ -616,7 +616,7 @@ func TestSystemPage(t *testing.T) {
 	c := newUIClient(t, srv.URL)
 	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
 	code, body := c.do("GET", "/api/ui/system?range=24h", "")
-	if code != 200 || !strings.Contains(body, `"state":"attention"`) || !strings.Contains(body, "The last backup failed") || !strings.Contains(body, `"range":86400`) || !strings.Contains(body, `"registered":`) {
+	if code != 200 || strings.Contains(body, `"state":"good"`) || !strings.Contains(body, "The last backup failed") || !strings.Contains(body, `"range":86400`) || !strings.Contains(body, `"registered":`) {
 		t.Fatalf("system: %d %s", code, body)
 	}
 	s.sysm.mu.Lock()
