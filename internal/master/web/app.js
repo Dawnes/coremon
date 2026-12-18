@@ -894,7 +894,7 @@ function osSupportText(o, osID) {
   const esm = o.esm_until ? ` (ESM with Ubuntu Pro until ${ymd(o.esm_until)})` : '';
   switch (o.phase) {
     case 'security': return `security support until ${ymd(o.until)}${o.lts_until ? `, then LTS until ${ymd(o.lts_until)}` : ''}`;
-    case 'lts': return `LTS until ${ymd(o.until)}`;
+    case 'lts': return o.reg_end ? `regular support ended ${ymd(o.reg_end)} · LTS until ${ymd(o.until)} (limited: not every package gets fixes)` : `LTS until ${ymd(o.until)}`;
     case 'standard': return `standard support until ${ymd(o.until)}${esm}`;
     case 'full': return `full support until ${ymd(o.until)}, then maintenance until ${ymd(o.maint_until)}`;
     case 'maintenance': return `maintenance support until ${ymd(o.until)}`;
@@ -979,7 +979,7 @@ function openCves(appName, v, reload) {
     <div class="tbl-wrap" style="margin-top:14px;max-height:60vh"><table class="tbl">
       <thead><tr><th>CVE</th><th>Severity</th><th>Fixed in</th><th title="EPSS: chance of exploitation in the next 30 days">Exploit chance</th>${ifChange(html`<th></th>`)}</tr></thead>
       <tbody>${v.cves.map((c) => html`<tr class="${c.minor || c.accepted ? 'dimrow' : ''}">
-        <td><span class="nowrap"><a href="${c.link}" target="_blank" rel="noopener noreferrer">${c.id}</a>${c.kev ? html` <span class="badge sec xs" title="On CISA's list of actively exploited vulnerabilities">actively exploited</span>` : ''}${c.minor ? html` <span class="badge mute xs" title="The distribution rates it ${c.word}: not worth fixing. It never counts as serious.">minor</span>` : ''}${c.accepted ? html` <span class="badge info xs" title="${accTip(c.accepted)}">accepted</span>` : ''}</span>
+        <td><span class="nowrap"><a href="${c.link}" target="_blank" rel="noopener noreferrer">${c.id}</a>${c.kev ? html` <span class="badge sec xs" title="On CISA's list of actively exploited vulnerabilities">actively exploited</span>` : ''}${c.minor ? html` <span class="badge mute xs" title="${c.deb ? `Debian: ${c.deb}` : `The distribution rates it ${c.word}`}: not worth fixing. It never counts as serious.">minor</span>` : ''}${c.deb ? html` <span class="dim small">Debian: ${c.deb}</span>` : ''}${c.accepted ? html` <span class="badge info xs" title="${accTip(c.accepted)}">accepted</span>` : ''}</span>
           ${c.accepted ? html`<div class="dim small">by ${c.accepted.by} ${when(c.accepted.at)}${c.accepted.note ? html` · ${c.accepted.note}` : ''}</div>` : ''}</td>
         <td>${sevBadge(c)}</td>
         <td class="mono small">${c.fixed ? html`${c.fixed}${c.by_update ? html` <span class="badge ok xs" title="The waiting update installs this version or newer">in waiting update</span>` : ''}` : html`<span class="dim">no fix yet</span>`}</td>
@@ -987,7 +987,7 @@ function openCves(appName, v, reload) {
         ${ifChange(html`<td class="nowrap">${c.accepted
           ? html`<button class="btn ghost sm" data-act="unaccept" data-id="${c.id}" title="Count it again, on all devices">Undo accept</button>`
           : html`<button class="btn ghost sm" data-act="accept" data-id="${c.id}" title="Accept it for all devices: it stays listed but no longer counts">Accept</button>`}</td>`)}</tr>`)}</tbody></table></div>
-    <div class="dim small" style="margin-top:12px">Severity: the CVSS score from OSV or NVD, otherwise the distribution's own rating. Dimmed: the distribution considers it minor, or it is accepted. Neither counts as serious.
+    <div class="dim small" style="margin-top:12px">Severity: the CVSS score from OSV or NVD, otherwise the distribution's own rating. Dimmed: the distribution considers it minor (for example Debian's unimportant: its own builds are not affected), or it is accepted. Neither counts, not even when actively exploited.
       ${/^Proxmox/.test(appName) ? 'Data: NVD (the CVEs listed for the product and the versions they affect), CISA (actively exploited), FIRST (EPSS). The CVE numbers link to NVD.'
         : 'Data: OSV.dev (the distribution\'s own advisories: Debian, Ubuntu, Rocky Linux, AlmaLinux, SUSE, Alpine), NVD, CISA (actively exploited), FIRST (EPSS). The CVE numbers link to OSV.dev.'}</div>
     <div class="actions"><button class="btn" data-act="cancel">Close</button></div>`, {
@@ -2345,7 +2345,9 @@ function AgentPage([id, tab]) {
       ['Package manager', PKG_MGR[upd()?.backend] || '—'],
       ['Last upgrade', h?.last_upgrade ? `${fmtDate(h.last_upgrade.time)} (${ago(h.last_upgrade.time)}, ${h.last_upgrade.packages} package${h.last_upgrade.packages === 1 ? '' : 's'}) · by ${upgradedBy(h.last_upgrade.by)}` : h && upd()?.backend === 'apt' ? 'none recorded' : '—'],
     ];
-    return html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>${unitsPanel(a)}${networkPanel(f)}${(() => { const ch = checkHistory(a.checks, st.hr, false, a); return html`${ch}${metricGraphs(a, st.hr, !ch)}`; })()}${portsPanel(a)}${agentPanel(a)}${probePanel(a)}`;
+    const o = a.os_support;
+    const lts = o?.phase === 'lts' && f.os_id === 'debian' ? html`<div class="notice" style="margin-bottom:16px">${osLabel(f)} is in its LTS phase${o.reg_end ? ` since ${ymd(o.reg_end)}` : ''}: security support is limited, not every package gets fixes. Plan an upgrade to the next Debian release before ${ymd(o.until)}.</div>` : '';
+    return html`${lts}<div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>${unitsPanel(a)}${networkPanel(f)}${(() => { const ch = checkHistory(a.checks, st.hr, false, a); return html`${ch}${metricGraphs(a, st.hr, !ch)}`; })()}${portsPanel(a)}${agentPanel(a)}${probePanel(a)}`;
   }
   function unitsPanel(a) {
     const fu = failedUnits(a);
@@ -5250,7 +5252,7 @@ function SettingsNotify() {
     const cur = sel.value;
     setHTML(sel, html`${st.d.events.filter((e) => dev && e.kinds.includes(dev.kind)).map((e) => html`<option value="${e.key}" ${e.key === cur ? 'selected' : ''}>${e.title}</option>`)}`);
   }
-  const newRule = () => ({ name: `Rule ${st.rules.length + 1}`, on: true, events: st.d.events.map((e) => e.key), min_sev: 1, groups: [], devices: [], from: '', to: '', days: [],
+  const newRule = () => ({ name: `Rule ${st.rules.length + 1}`, on: true, events: [], min_sev: 1, groups: [], devices: [], from: '', to: '', days: [],
     recover: true, wait: 0, repeat: 0, repeat_max: 5, send: [], stop: false });
   const ruleOf = (t) => st.rules[+t.closest('.nt-rule').dataset.i];
   const edit = (fn, again = true) => (t) => { fn(ruleOf(t), t); dirty(); if (again) renderRules(); };
@@ -5678,12 +5680,15 @@ function SettingsGeneral() {
     setHTML($('#vuln-box'), html`<div class="dim small">The installed versions of the tracked applications are looked up at OSV.dev, which uses the distributions' own security data (Debian, Ubuntu, Rocky Linux, AlmaLinux, openSUSE, SLES 16, Alpine; not yet RHEL and SLES 15).
       Sent: the OS release (e.g. Debian:12 or Alpine:v3.22) and source package names with their versions — no host names or addresses.
       Severity comes from the OSV record, otherwise from NVD (only CVE numbers are sent there); CISA lists the actively exploited ones and FIRST (EPSS) the chance of exploitation.
-      Proxmox VE and Proxmox Backup Server come from Proxmox's own package source: their CVEs come from NVD (only the product name is sent).</div>
+      Proxmox VE and Proxmox Backup Server come from Proxmox's own package source: their CVEs come from NVD (only the product name is sent).
+      For Debian, the Debian security tracker is downloaded with every check: Debian's own fixed versions (long-term support included), and CVEs Debian rates unimportant or won't fix in a stable release (no-dsa) count as minor. Minor CVEs are only listed: they never count, not even when actively exploited, except Debian's no-dsa ones, which still count when exploited.</div>
       <div class="dim small" style="margin-top:6px">${v.last_run ? html`Last check ${fmtDate(v.last_run)}` : 'Not checked yet'}${v.next_at ? html` · next ${fmtDate(v.next_at)}` : ''} · ${v.cves} CVE${v.cves === 1 ? '' : 's'} known for ${v.systems} device${v.systems === 1 ? '' : 's'}${v.kev_count ? html` · CISA list: ${v.kev_count} exploited CVEs` : ''}.
         ${v.nvd_pending ? html`${v.nvd_pending} severity lookup${v.nvd_pending === 1 ? '' : 's'} at NVD waiting (about ${mins} min).` : ''}
         ${ifChange(html`<button type="button" class="btn ghost sm" data-act="vuln-check" ${st.vulnChecking ? 'disabled' : ''}>${st.vulnChecking ? html`<span class="spin"></span>` : icon('refresh')} Check now</button>`)}</div>
       ${v.error ? html`<div class="notice red small" style="margin:6px 0 0">Last check failed (${fmtDate(v.last_try)}): ${v.error}. Retrying in 6 hours; the previous results stay in use.</div>` : ''}
       ${v.nvd_error ? html`<div class="notice small" style="margin:6px 0 0">NVD: ${v.nvd_error}. Retrying in a few minutes.</div>` : ''}
+      ${v.deb_at ? html`<div class="dim small" style="margin-top:4px">Debian security tracker: data from ${fmtDate(v.deb_at)}.</div>` : ''}
+      ${v.deb_error ? html`<div class="notice small" style="margin:6px 0 0">${v.deb_error} (${fmtDate(v.deb_try)}). ${v.deb_at ? 'The data from ' + fmtDate(v.deb_at) + ' stays in use' : 'Debian CVEs use OSV.dev alone'} until a download works.</div>` : ''}
       ${(v.unsupported || []).map((u) => html`<div class="notice small" style="margin:6px 0 0">${u.eol
         ? `${u.name} is no longer supported: no security data and no fixes are published, so it can't be checked. Upgrade to a supported release.`
         : `OSV.dev has no data for ${u.name}: devices on that release are not checked.`}</div>`)}
@@ -5840,7 +5845,7 @@ function SettingsGeneral() {
         try {
           const res = await POST('vulns/check');
           st.d.vulns = res.vulns;
-          toast(res.vulns.error ? 'Vulnerability check failed' : 'Vulnerability data updated', res.vulns.error ? 'err' : 'ok');
+          toast(res.vulns.error ? 'Vulnerability check failed' : res.vulns.deb_reused ? `Vulnerability data updated; Debian tracker data from ${fmtDate(res.vulns.deb_at)} used` : 'Vulnerability data updated', res.vulns.error ? 'err' : 'ok');
         } finally { st.vulnChecking = false; vulnBox(st.d.vulns); }
       },
       'oui-check': async () => {

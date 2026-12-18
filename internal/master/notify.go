@@ -59,7 +59,7 @@ type notifyLogEntry struct {
 	Rule   string `json:"rule,omitempty"`
 	Title  string `json:"title"`
 	Body   string `json:"body,omitempty"`
-	Status string `json:"status"` // sent, delayed, failed, quiet, dropped, held, unrouted, logged
+	Status string `json:"status"` // sent, delayed, failed, quiet, dropped, held, logged
 	Error  string `json:"error,omitempty"`
 }
 
@@ -306,8 +306,6 @@ func (n *notifyState) open(cfg *NotifySettings, key string, c *ntfCond, at time.
 		}
 	}
 	if !matched {
-		title, _, _ := c.text("down", inc, at, 0, 0)
-		n.logEntry(notifyLogEntry{At: ts, Event: c.Event, Title: title, Status: "unrouted", Error: "no rule takes it"})
 		return
 	}
 	if len(inc.Tracks) == 0 {

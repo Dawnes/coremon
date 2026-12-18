@@ -84,7 +84,7 @@ func TestNotifyRouter(t *testing.T) {
 	n.f.Queue = nil
 	n.route(cfg, conds(cond("ping", "nas", false, sevInfo)), min(70))
 	n.route(cfg, conds(cond("ping", "nas", true, sevInfo)), min(71))
-	if len(n.f.Queue) != 0 || n.f.Log[len(n.f.Log)-1].Status != "unrouted" {
+	if len(n.f.Queue) != 0 || len(n.f.Log) > 0 && n.f.Log[len(n.f.Log)-1].Title == "nas: ping timeout" {
 		t.Fatalf("info below every rule: %+v", n.f.Log)
 	}
 

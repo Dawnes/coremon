@@ -81,7 +81,7 @@ func checkState(feature string, raw json.RawMessage) (json.RawMessage, error) {
 
 var extraStates = map[string]bool{"apps": true}
 
-const maxApps = 64
+const maxApps = 256
 
 func checkApps(raw json.RawMessage) (json.RawMessage, error) {
 	var s apps.State

@@ -502,10 +502,19 @@ func (s *Server) resultCore(agentID string, res proto.Result, ip string) {
 			if !extraStates[feat] || feat == j.Feature || len(raw) == 0 || string(raw) == "null" {
 				continue
 			}
-			if state, err := checkState(feat, raw); err == nil {
-				a.State[feat] = state
-				a.StateAt[feat] = now
+			state, err := checkState(feat, raw)
+			if err != nil {
+				note := "application list refused by the master: " + err.Error()
+				if j.Error == "" {
+					j.Error = note
+				} else {
+					j.Error += "; " + note
+				}
+				log.Printf("agent %s: %s", a.Name, note)
+				continue
 			}
+			a.State[feat] = state
+			a.StateAt[feat] = now
 		}
 		if _, ok := a.StateAt["apps"]; ok && a.StateAt["apps"] == now {
 			s.kickVulns()

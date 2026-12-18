@@ -46,6 +46,7 @@ type Config struct {
 	EOLURL    string // endoflife.date (Rocky Linux, AlmaLinux, RHEL); tests
 
 	OSVURL, NVDURL, KEVURL, EPSSURL string
+	DebURL                          string // Debian security tracker; tests
 	OUIURL                          string // the vendor list (oui.go); tests
 }
 

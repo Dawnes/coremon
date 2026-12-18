@@ -107,6 +107,9 @@ func TestOSSupportStatus(t *testing.T) {
 			t.Errorf("%s %s: %+v", c.id, c.ver, o)
 		}
 	}
+	if o := supportStatus(d, "debian", "12", now); o.RegEnd == "" {
+		t.Errorf("debian 12 regular end: %+v", o)
+	}
 	if o := supportStatus(d, "debian", "13", now); o.LTSUntil != "2030-06-30" {
 		t.Errorf("debian 13 LTS end: %+v", o)
 	}

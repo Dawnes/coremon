@@ -376,6 +376,7 @@ type osSupport struct {
 	Until      string `json:"until,omitempty"`
 	End        string `json:"end,omitempty"`
 	LTSUntil   string `json:"lts_until,omitempty"`
+	RegEnd     string `json:"reg_end,omitempty"` // Debian in its LTS phase: when regular support ended
 	ESMUntil   string `json:"esm_until,omitempty"`
 	MaintUntil string `json:"maint_until,omitempty"`
 	Released   string `json:"released,omitempty"`
@@ -447,7 +448,7 @@ func supportStatus(d *osInfoData, osID, version string, now time.Time) *osSuppor
 		case rel.EOL != "" && now.Before(day(rel.EOL)):
 			o.Phase, o.Until, o.LTSUntil = "security", rel.EOL, rel.EOLLTS
 		case now.Before(day(o.End)):
-			o.Phase, o.Until = "lts", o.End
+			o.Phase, o.Until, o.RegEnd = "lts", o.End, rel.EOL
 		default:
 			o.Phase = "ended"
 		}

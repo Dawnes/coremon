@@ -109,6 +109,11 @@ type vulnData struct {
 	Error    string                `json:"error"`
 	NVDErr   string                `json:"nvd_error"`
 	Products map[string]*prodData  `json:"products,omitempty"`
+
+	Deb    map[string]map[string]*debEntry `json:"deb,omitempty"` // Debian security tracker: "bookworm|openssh" → CVE → entry
+	DebAt  int64                           `json:"deb_at,omitempty"`
+	DebTry int64                           `json:"deb_try,omitempty"`
+	DebErr string                          `json:"deb_error,omitempty"`
 }
 
 type vulnStore struct {
@@ -118,12 +123,13 @@ type vulnStore struct {
 	kick chan struct{}
 	nvd  chan struct{}
 
-	running   map[string]bool
-	nextTick  time.Time
-	nvdNow    string
-	nvdNextAt time.Time
-	nvdErr    bool
-	prodTry   map[string]time.Time // last NVD product question, per product
+	running    map[string]bool
+	nextTick   time.Time
+	nvdNow     string
+	nvdNextAt  time.Time
+	nvdErr     bool
+	prodTry    map[string]time.Time // last NVD product question, per product
+	debSkipped bool                 // the last check used the tracker data it had
 }
 
 func newVulnData() vulnData {
@@ -432,6 +438,7 @@ func (s *Server) runVulnCheck(keys map[string]bool, full bool) (err error) {
 	for k := range keys {
 		s.vul.running[k] = true
 	}
+	s.vul.debSkipped = false
 	s.vul.mu.Unlock()
 	defer func() {
 		s.vul.mu.Lock()
@@ -491,6 +498,7 @@ func (s *Server) runVulnCheck(keys map[string]bool, full bool) (err error) {
 	}
 	s.vul.mu.Unlock()
 	sort.Slice(qs, func(i, j int) bool { return qs[i].key() < qs[j].key() })
+	s.refreshDebTracker(ctx, keys, full)
 	results, err := s.osvQueryBatch(ctx, qs)
 	if err != nil {
 		return fmt.Errorf("OSV: %w", err)
@@ -1086,6 +1094,7 @@ type cveView struct {
 	ByUpdate bool         `json:"by_update,omitempty"`
 	Minor    bool         `json:"minor,omitempty"`
 	Word     string       `json:"word,omitempty"`
+	Deb      string       `json:"deb,omitempty"` // Debian's own rating
 	Accepted *AcceptedCVE `json:"accepted,omitempty"`
 }
 
@@ -1183,8 +1192,10 @@ func (s *Server) vulnsFor(a *Agent, full bool) *vulnView {
 				av.Accepted++
 				av.CVEs = append(av.CVEs, c)
 				continue
-			case c.Minor:
+			case c.Minor: // listed only: not counted, not exploited, no attention
 				av.Minor++
+				av.CVEs = append(av.CVEs, c)
+				continue
 			case c.Fixed != "":
 				av.Fixable++
 			default:
@@ -1322,8 +1333,12 @@ func (s *Server) distroCVEs(ap apps.App, eco, osID string, upd map[string]string
 		}
 	}
 	list := make([]cveView, 0, len(out))
+	deb := d.Deb[debRelease(eco)+"|"+ap.Source]
 	for _, c := range out {
 		c.Minor = minorWord(c.Word)
+		if e := deb[c.ID]; e != nil && !debApply(c, e, ap.SourceVersion, cmp) {
+			continue
+		}
 		if m := d.CVEs[c.ID]; m != nil {
 			c.EPSS, c.Pct = m.EPSS, m.Pct
 			if m.Scored {
@@ -1387,6 +1402,7 @@ func (s *Server) vulnStatus(days int) map[string]any {
 		"last_run": d.LastRun, "last_try": d.LastTry, "error": d.Error, "next_at": next,
 		"cves": len(d.CVEs), "systems": systems, "kev_at": d.KEVAt, "kev_count": len(d.KEV), "epss_at": d.EPSSAt,
 		"nvd_pending": pending, "nvd_key_set": keySet, "nvd_error": d.NVDErr, "unsupported": unsupported,
+		"deb_at": d.DebAt, "deb_try": d.DebTry, "deb_error": d.DebErr, "deb_used": len(d.Deb) > 0, "deb_reused": s.vul.debSkipped,
 	}
 }
 

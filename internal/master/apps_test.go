@@ -79,4 +79,17 @@ func TestApplications(t *testing.T) {
 	if _, err := checkState("apps", raw); err == nil {
 		t.Fatal("oversized application list accepted")
 	}
+	if n := len(apps.Scan().Apps); n > maxApps/2 {
+		t.Fatalf("the agent knows %d applications: raise maxApps well before it is reached", n)
+	}
+
+	s.st.mu.Lock()
+	j2 := s.enqueue(a, &Job{Type: proto.CmdAction, Feature: "updates", Action: "check"})
+	j2.Status = JobRunning
+	s.st.mu.Unlock()
+	data, _ = json.Marshal(map[string]any{"state": map[string]any{"total": 0}, "states": map[string]any{"apps": many}})
+	s.resultCore("a_1", proto.Result{CommandID: j2.ID, OK: true, Data: data}, "")
+	if !strings.Contains(j2.Error, "application list refused") {
+		t.Fatalf("refused list not reported: %+v", j2)
+	}
 }

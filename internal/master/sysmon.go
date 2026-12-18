@@ -251,6 +251,9 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		if e, _ := vs["error"].(string); e != "" {
 			h.add(false, "CVE lookup keeps failing: "+e)
 		}
+		if e, _ := vs["deb_error"].(string); e != "" {
+			h.add(false, e+" (its last data stays in use)")
+		}
 	}
 	s.keyMu.Lock()
 	_, certUntil := certDates(s.keys.cert)
