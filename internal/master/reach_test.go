@@ -1,7 +1,9 @@
 package master
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -27,7 +29,7 @@ func TestReachabilitizer(t *testing.T) {
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	now := time.Now().Unix()
 	s.st.st.Agents["a_web"] = &Agent{ID: "a_web", Name: "web", Status: StatusActive, LastSeen: now, CoreVersion: "0.3.37",
-		Facts: proto.Facts{IPs: []string{"192.168.77.10", "192.168.78.10"}}}
+		Facts: proto.Facts{IPs: []string{"192.168.77.10", "192.168.78.10", "fd00:77::10"}}}
 	s.st.st.Agents["a_ro"] = &Agent{ID: "a_ro", Name: "ro", Status: StatusActive, LastSeen: now, CoreVersion: "0.3.37", ReportOnly: true,
 		Facts: proto.Facts{IPs: []string{"192.168.77.11"}}}
 	srv := httptest.NewTLSServer(s.routes())
@@ -65,6 +67,15 @@ func TestReachabilitizer(t *testing.T) {
 			t.Errorf("accepted %s: %d", b, code)
 		}
 	}
+	if code, body := c.do("POST", "/api/ui/reach/ping", `{"attempt":1,"source":"a_web","src_addr":"fd00:77::10","addr":"8.8.8.8"}`); code != 400 || !strings.Contains(body, "the source address is IPv6 but the destination is IPv4") {
+		t.Errorf("mixed families: %d %s", code, body)
+	}
+	s.st.mu.Lock()
+	open := s.openJobOf("a_web", proto.CmdNetPing)
+	s.st.mu.Unlock()
+	if open != nil {
+		t.Fatal("a refused request queued a job")
+	}
 	go func() {
 		for n := 0; n < 5; {
 			time.Sleep(10 * time.Millisecond)
@@ -91,9 +102,51 @@ func TestReachabilitizer(t *testing.T) {
 			t.Fatalf("attempt %d: %d %s", i, code, body)
 		}
 	}
+	for _, j := range s.st.st.Jobs {
+		if j.Type == proto.CmdNetPing {
+			t.Fatalf("a ping job was kept: %+v", j)
+		}
+	}
+	s.st.mu.Lock()
+	s.st.st.Jobs = append(s.st.st.Jobs, &Job{ID: "j_np", AgentID: "a_web", Type: proto.CmdNetPing, Status: JobQueued, Created: now})
+	s.st.mu.Unlock()
+	for _, u := range []string{"/api/ui/jobs", "/api/ui/agents/a_web"} {
+		if _, body := c.do("GET", u, ""); strings.Contains(body, "j_np") {
+			t.Errorf("%s shows a ping job", u)
+		}
+	}
 	for _, e := range s.audit.list("", "", 100) {
 		if e.Action == "network.reach" {
 			t.Fatalf("written to the audit log: %+v", e)
+		}
+	}
+}
+
+func TestReachRDNS(t *testing.T) {
+	pub, _ := keys(t)
+	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
+	old := reachLookupAddr
+	defer func() { reachLookupAddr = old }()
+	reachLookupAddr = func(_ context.Context, addr string) ([]string, error) {
+		if addr == "8.8.8.8" {
+			return []string{"dns.google.", "other.example."}, nil
+		}
+		return nil, errors.New("no PTR")
+	}
+	srv := httptest.NewTLSServer(s.routes())
+	defer srv.Close()
+	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
+	c := newUIClient(t, srv.URL)
+	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
+	if code, body := c.do("POST", "/api/ui/reach/rdns", `{"addr":"8.8.8.8"}`); code != 200 || !strings.Contains(body, `"names":["dns.google","other.example"]`) {
+		t.Errorf("found: %d %s", code, body)
+	}
+	if code, body := c.do("POST", "/api/ui/reach/rdns", `{"addr":"192.0.2.9"}`); code != 200 || !strings.Contains(body, `"names":[]`) {
+		t.Errorf("none: %d %s", code, body)
+	}
+	for _, b := range []string{`{"addr":"127.0.0.1"}`, `{"addr":"example.com"}`} {
+		if code, _ := c.do("POST", "/api/ui/reach/rdns", b); code != 400 {
+			t.Errorf("%s: %d", b, code)
 		}
 	}
 }

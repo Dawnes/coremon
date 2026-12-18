@@ -447,6 +447,7 @@ func (s *Server) routes() http.Handler {
 	change("GET /api/ui/system", s.handleSystem)
 	change("GET /api/ui/reach", s.handleReachGet)
 	change("POST /api/ui/reach/ping", s.handleReachPing)
+	change("POST /api/ui/reach/rdns", s.handleReachRDNS)
 	change("POST /api/ui/notify/webhook", s.handleWebhookAdd)
 	change("POST /api/ui/notify/webhook/delete", s.handleWebhookDelete)
 	change("POST /api/ui/severity", s.handleSeveritySave)

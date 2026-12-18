@@ -2,7 +2,8 @@ package master
 
 // Network → Reachabilitizer (admins only): one ping at a time from the master
 // or an agent device (not report only) to a device or a typed address or host
-// name. The page asks five times, a second apart. Not in the audit log.
+// name. The page asks five times, a second apart, and meanwhile the master's
+// own reverse DNS name of the address. Not in the audit log.
 
 import (
 	"context"
@@ -24,6 +25,7 @@ const (
 	reachAttempts = 5
 	reachTimeout  = 2 * time.Second
 	reachWait     = 10 * time.Second
+	reachRDNSWait = 3 * time.Second
 )
 
 var reachHostRe = regexp.MustCompile(`^(?i)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$`)
@@ -147,6 +149,11 @@ func (s *Server) handleReachPing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if sip, dip := net.ParseIP(req.SrcAddr), net.ParseIP(addr); sip != nil && dip != nil && probe.Family(sip) != probe.Family(dip) {
+		bad(http.StatusBadRequest, fmt.Sprintf("the source address is %s but the destination is %s", probe.Family(sip), probe.Family(dip)))
+		return
+	}
+
 	s.st.mu.Lock()
 	destName := addr
 	if req.Dest != "" {
@@ -196,6 +203,7 @@ func (s *Server) handleReachPing(w http.ResponseWriter, r *http.Request) {
 		bad(http.StatusBadRequest, "that is not an address of the master")
 		return
 	}
+
 	s.st.mu.Unlock()
 
 	var res proto.NetPingResult
@@ -218,6 +226,32 @@ func (s *Server) handleReachPing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"addr": res.Addr, "reply": res.Reply, "ms": res.Ms, "error": res.Error, "scope": scope})
 }
 
+var reachLookupAddr = net.DefaultResolver.LookupAddr
+
+func (s *Server) handleReachRDNS(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Addr string `json:"addr"`
+	}
+	if !readJSON(w, r, &req, 512) {
+		return
+	}
+	ip := net.ParseIP(strings.TrimSpace(req.Addr))
+	if ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
+		http.Error(w, "not an address that can be looked up", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), reachRDNSWait)
+	defer cancel()
+	names, _ := reachLookupAddr(ctx, ip.String())
+	out := []string{}
+	for _, n := range names {
+		if n = strings.TrimSuffix(n, "."); n != "" && len(out) < 10 {
+			out = append(out, clip(n, 253))
+		}
+	}
+	writeJSON(w, map[string]any{"addr": ip.String(), "names": out})
+}
+
 func (s *Server) reachAgentWait(ctx context.Context, j *Job, ch chan proto.Result) (proto.NetPingResult, error) {
 	var out proto.NetPingResult
 	timer := time.NewTimer(reachWait)
@@ -232,10 +266,7 @@ func (s *Server) reachAgentWait(ctx context.Context, j *Job, ch chan proto.Resul
 	}
 	s.st.mu.Lock()
 	delete(s.pings, j.ID)
-	if !answered && !j.done() {
-		j.Status, j.Finished, j.Error = JobCancelled, time.Now().Unix(), "no answer in time"
-		s.st.markJobs()
-	}
+	s.st.dropJob(j.ID) // never shown and never kept: it would only push real jobs out of the history
 	s.st.mu.Unlock()
 	switch {
 	case !answered:

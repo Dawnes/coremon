@@ -244,7 +244,7 @@ func (s *Server) jobsFiltered(agentID, actor string, limit int, activeOnly bool)
 	out := []*Job{}
 	for i := len(s.st.st.Jobs) - 1; i >= 0 && len(out) < limit; i-- {
 		j := s.st.st.Jobs[i]
-		if (agentID == "" || j.AgentID == agentID) && (actor == "" || strings.EqualFold(j.Actor, actor)) && (!activeOnly || !j.done()) {
+		if j.Type != proto.CmdNetPing && (agentID == "" || j.AgentID == agentID) && (actor == "" || strings.EqualFold(j.Actor, actor)) && (!activeOnly || !j.done()) {
 			out = append(out, j)
 		}
 	}
@@ -653,6 +653,10 @@ func (s *Server) jobsGrouped(actor string, activeOnly bool, beforeID string, bef
 	jobs := s.st.st.Jobs
 	for i := s.jobsStart(beforeID, beforeT); i >= 0; {
 		j := jobs[i]
+		if j.Type == proto.CmdNetPing {
+			i--
+			continue
+		}
 		group := []*Job{j}
 		seen := map[string]bool{j.AgentID: true}
 		k := i - 1
@@ -696,7 +700,7 @@ func (s *Server) jobsPage(agentID, actor string, activeOnly bool, beforeID strin
 	start := s.jobsStart(beforeID, beforeT)
 	for i := start; i >= 0; i-- {
 		j := s.st.st.Jobs[i]
-		if (agentID == "" || j.AgentID == agentID) && (actor == "" || strings.EqualFold(j.Actor, actor)) && (!activeOnly || !j.done()) {
+		if j.Type != proto.CmdNetPing && (agentID == "" || j.AgentID == agentID) && (actor == "" || strings.EqualFold(j.Actor, actor)) && (!activeOnly || !j.done()) {
 			if len(out) == limit {
 				return out, true
 			}

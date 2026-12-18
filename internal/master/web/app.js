@@ -4848,15 +4848,23 @@ function scopeBadge(sc) {
 }
 function ReachPage() {
   const N = 5;
-  const st = { d: null, src: 'master', srcAddr: '', dest: '', destAddr: '', typed: '', busy: false, res: [], addr: '', scope: '', err: '', sug: [], hi: -1 };
+  const st = { d: null, src: 'master', srcAddr: '', dest: '', destAddr: '', typed: '', busy: false, res: [], addr: '', scope: '', err: '', sug: [], hi: -1, rdns: [], rdnsFor: '', run: 0 };
   const srcOf = () => st.d?.sources.find((x) => x.id === st.src);
   const destOf = () => st.d?.destinations.find((x) => x.id === st.dest);
   const target = () => (st.dest ? st.destAddr : st.typed.trim());
   const targetScope = () => ipScope(target());
   const blocked = () => { const sc = targetScope(); return !target() || !sc || sc === 'loopback' || sc === 'special'; };
   const label = () => { const d = destOf(); return d ? d.name : target(); };
-  function srcAddrSel(list) {
-    if (!list || list.length < 2) return '';
+  const fam = (a) => { const sc = ipScope(a); return !sc || sc === 'host' ? '' : a.includes(':') ? 6 : 4; };
+  function srcAddrs() {
+    const all = srcOf()?.addrs || [], f = fam(target());
+    const list = f ? all.filter((a) => fam(a) === f) : all;
+    if (st.srcAddr && !list.includes(st.srcAddr)) st.srcAddr = '';
+    return all.length < 2 ? [] : list;
+  }
+  function srcAddrSel() {
+    const list = srcAddrs();
+    if (!list.length) return '';
     return html`<label class="field" style="margin:0;min-width:170px">Source address<select data-change="rc-saddr" ${st.busy ? 'disabled' : ''}>
       <option value="" ${st.srcAddr === '' ? 'selected' : ''}>Automatic</option>${list.map((a) => html`<option value="${a}" ${a === st.srcAddr ? 'selected' : ''}>${a}</option>`)}</select></label>`;
   }
@@ -4877,9 +4885,9 @@ function ReachPage() {
     setHTML(box, html`${st.sug.map((x, i) => html`<div class="rc-opt ${i === st.hi ? 'hi' : ''}" data-i="${i}" role="option"><b>${x.name}</b><span class="mono dim">${x.addr}</span></div>`)}`);
   }
   function drawScope() {
-    setHTML($('#rc-scope'), scopeBadge(targetScope()));
-    const a = $('#rc-daddr');
-    if (a) a.textContent = st.dest ? st.destAddr : '';
+    setHTML($('#rc-scope'), html`${st.dest && st.destAddr ? html`<span class="mono rc-daddr">${st.destAddr}</span> ` : ''}${scopeBadge(targetScope())}`);
+    const sb = $('#rc-saddr-box');
+    if (sb) setHTML(sb, srcAddrSel());
     const g = $('#rc-go');
     if (g) g.disabled = st.busy || blocked();
   }
@@ -4913,21 +4921,20 @@ function ReachPage() {
     return html`${st.err ? html`<div class="notice red small">${st.err}</div>` : ''}
       ${st.res.length ? html`<table class="kv small rc-res"><tbody>${st.res.map((x, i) => html`<tr><td class="muted">Attempt ${i + 1}</td><td>${x.reply ? html`<span class="c-green">${f(x.ms)}</span>` : html`<span class="c-red" title="${x.error || ''}">unreachable</span>`}</td></tr>`)}</tbody></table>` : ''}
       ${st.res.length === N ? html`<div class="small" style="margin-top:8px"><b>${ok.length} of ${N} replies</b>${ok.length ? html` · min ${f(Math.min(...ok))} · avg ${f(ok.reduce((a, b) => a + b, 0) / ok.length)} · max ${f(Math.max(...ok))}` : ''}</div>` : ''}
-      ${st.addr ? html`<div class="small muted" style="margin-top:4px">Address pinged: <span class="mono">${st.addr}</span> ${scopeBadge(st.scope)}</div>` : ''}`;
+      ${st.addr ? html`<div class="small muted" style="margin-top:4px">Address pinged: <span class="mono">${st.addr}</span>${st.rdnsFor === st.addr && st.rdns.length ? html` · <span class="mono" title="${st.rdns.join('\n')}">${st.rdns[0]}</span>` : ''} ${scopeBadge(st.scope)}</div>` : ''}`;
   }
   function render() {
     const d = st.d;
     if (!d) return;
-    const s = srcOf();
     setHTML($('#rc'), html`<div class="panel panel-pad">
       <div class="row" style="gap:12px;align-items:flex-start;flex-wrap:wrap">
         <label class="field" style="margin:0;min-width:200px">Source<select data-change="rc-src" ${st.busy ? 'disabled' : ''}>
           ${d.sources.map((x) => html`<option value="${x.id}" ${x.id === st.src ? 'selected' : ''} ${x.online ? '' : 'disabled'}>${x.name}${x.online ? '' : ' (not connected)'}</option>`)}</select></label>
-        ${srcAddrSel(s?.addrs)}
+        <span id="rc-saddr-box" style="display:contents">${srcAddrSel()}</span>
         <span class="rc-arrow">→</span>
-        <div class="field" style="margin:0;min-width:280px;flex:1;max-width:420px"><label for="rc-dest">Destination</label>
+        <div class="field" style="margin:0;min-width:320px;flex:1;max-width:420px"><label for="rc-dest">Destination</label>
           <div class="rc-combo"><input type="text" id="rc-dest" value="${st.typed}" placeholder="Device name, IP address or host name" maxlength="253" ${st.busy ? 'disabled' : ''}
-            autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="rc-sug"><span class="rc-daddr mono" id="rc-daddr"></span>
+            autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="rc-sug">
             <div class="rc-sug" id="rc-sug" role="listbox" hidden></div></div>
           <div class="small" style="margin-top:6px;min-height:20px" id="rc-scope"></div></div>
         <button class="btn primary rc-gobtn" data-act="rc-go" id="rc-go" ${st.busy || blocked() ? 'disabled' : ''}>${st.busy ? html`<span class="spin"></span> Pinging…` : html`${icon('pulse')} Start`}</button>
@@ -4976,6 +4983,7 @@ function ReachPage() {
     const [res] = await Promise.all([req, out]);
     st.res.push(res);
     st.addr = res.addr || st.addr;
+    if (st.addr) lookup(st.addr);
     st.scope = res.scope || st.scope;
     if (res.reply) {
       if (ms) ms.textContent = `${res.ms.toFixed(1)} ms`;
@@ -4990,10 +4998,23 @@ function ReachPage() {
     setHTML($('#rc-out'), results());
     for (const [k, c] of $('#rc-stage').querySelectorAll('.rc-step').entries()) if (k < st.res.length) c.classList.add(st.res[k].reply ? 'ok' : 'bad');
   }
+  function lookup(ip) {
+    if (st.rdnsAsked === ip) return;
+    st.rdnsAsked = ip;
+    const run = st.run;
+    POST('reach/rdns', { addr: ip }).then((x) => {
+      if (run !== st.run) return;
+      st.rdns = x.names || []; st.rdnsFor = x.addr;
+      if ($('#rc-out')) setHTML($('#rc-out'), results());
+    }).catch(() => {});
+  }
   async function go() {
     if (st.busy || blocked()) return;
     st.busy = true; st.res = []; st.addr = ''; st.scope = ''; st.err = '';
+    st.run++; st.rdns = []; st.rdnsFor = ''; st.rdnsAsked = '';
     render();
+    const sc = targetScope();
+    if (sc && sc !== 'host') lookup(target());
     try {
       for (let i = 1; i <= N; i++) {
         const t0 = Date.now();

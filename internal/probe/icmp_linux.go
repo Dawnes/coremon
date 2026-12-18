@@ -34,9 +34,12 @@ func PingFrom(ctx context.Context, ip, src net.IP, timeout time.Duration) (time.
 		laddr = src.String()
 	}
 	c, err := net.ListenPacket(network, laddr)
-	if err != nil {
+	switch {
+	case err != nil && denied(err):
 		return 0, &SetupError{Denied: true, Err: errors.New("pings cannot be sent: the system refuses ping sockets for this user " +
 			"(sysctl net.ipv4.ping_group_range) and the process lacks CAP_NET_RAW")}
+	case err != nil:
+		return 0, &SetupError{Err: fmt.Errorf("cannot open a ping socket: %w", err)}
 	}
 	defer c.Close()
 	lastMethod.Store("raw socket")

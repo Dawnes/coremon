@@ -477,6 +477,17 @@ func (s *store) addJob(j *Job) {
 	s.markJobs()
 }
 
+func (s *store) dropJob(id string) {
+	for i, j := range s.st.Jobs {
+		if j.ID == id {
+			s.st.Jobs = append(s.st.Jobs[:i], s.st.Jobs[i+1:]...)
+			os.Remove(s.jobLogPath(id))
+			s.markJobs()
+			return
+		}
+	}
+}
+
 func (s *store) purgeJobs(cutoff int64) int {
 	keep := s.st.Jobs[:0]
 	removed := 0
