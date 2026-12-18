@@ -112,6 +112,7 @@ type PollRequest struct {
 	ReportOnly      bool          `json:"report_only"`
 	ReportLocked    bool          `json:"report_locked,omitempty"`
 	ConsoleDisabled bool          `json:"console_disabled,omitempty"`
+	RebootDisabled  bool          `json:"reboot_disabled,omitempty"`
 	Pins            [2]string     `json:"pins"`
 	Probe           *ProbeReport  `json:"probe,omitempty"`
 	Metrics         *Metrics      `json:"metrics,omitempty"`

@@ -395,6 +395,7 @@ func (s *Server) routes() http.Handler {
 	change := func(p string, h http.HandlerFunc) { mux.HandleFunc(p, s.requireUI(permChange, h)) }
 	view("POST /api/ui/password", s.handlePassword)
 	view("POST /api/ui/account/email", s.handleNotifyEmail)
+	view("POST /api/ui/account/folds", s.handleFolds)
 	view("POST /api/ui/account/2fa/start", s.handle2FAStart)
 	view("POST /api/ui/account/2fa/enable", s.handle2FAEnable)
 	view("POST /api/ui/account/2fa/disable", s.handle2FADisable)

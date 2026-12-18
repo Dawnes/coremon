@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -131,6 +132,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 				}
 				out["prev_login"], out["prev_ip"] = u.PrevLogin, u.PrevIP
 				out["notify_email"] = u.NotifyEmail
+				out["folds"] = s.userFolds(u)
 				out["time_zone"] = s.st.st.Settings.TimeZone
 				out["devices_home"] = devicesHome(s.st.st.Settings.DevicesHome)
 			}
@@ -266,6 +268,66 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 const maxEmailLen = 254
 
 var emailRe = regexp.MustCompile(`^[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.[A-Za-z]{2,63}$`)
+
+var foldPages = []string{"cards", "list"}
+
+func (s *Server) foldGroups() map[string]bool {
+	known := map[string]bool{"": true}
+	for _, g := range s.st.st.Groups {
+		known[g.ID] = true
+	}
+	return known
+}
+
+func (s *Server) userFolds(u *User) map[string][]string {
+	known := s.foldGroups()
+	out := map[string][]string{}
+	for _, p := range foldPages {
+		l := []string{}
+		for _, id := range u.Folds[p] {
+			if known[id] {
+				l = append(l, id)
+			}
+		}
+		out[p] = l
+	}
+	return out
+}
+
+func (s *Server) handleFolds(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Page   string   `json:"page"`
+		Folded []string `json:"folded"`
+	}
+	if !readJSON(w, r, &req, 16<<10) {
+		return
+	}
+	if !slices.Contains(foldPages, req.Page) {
+		http.Error(w, "unknown page", http.StatusBadRequest)
+		return
+	}
+	me := userFrom(r)
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	u := s.st.userByID(me.ID)
+	if u == nil {
+		http.Error(w, "unknown user", http.StatusNotFound)
+		return
+	}
+	known := s.foldGroups()
+	l := []string{}
+	for _, id := range req.Folded {
+		if known[id] && !slices.Contains(l, id) {
+			l = append(l, id)
+		}
+	}
+	if u.Folds == nil {
+		u.Folds = map[string][]string{}
+	}
+	u.Folds[req.Page] = l
+	s.st.markDirty()
+	writeJSON(w, s.userFolds(u))
+}
 
 func (s *Server) handleNotifyEmail(w http.ResponseWriter, r *http.Request) {
 	var req struct {

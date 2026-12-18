@@ -158,6 +158,7 @@ type Agent struct {
 	ReportOnly  bool                       `json:"-"`
 	ReportLock  bool                       `json:"-"` // report-only is locked in the device's agent.json
 	ConsoleOff  bool                       `json:"-"` // console_disabled in the device's agent.json
+	RebootOff   bool                       `json:"-"` // reboot_disabled in the device's agent.json
 	Pins        [2]string                  `json:"-"`
 	PinsAt      int64                      `json:"-"`
 	LastSeen    int64                      `json:"-"`
@@ -241,6 +242,8 @@ type User struct {
 	TOTPSince  int64  `json:"totp_since,omitempty"`
 
 	NotifyEmail string `json:"notify_email,omitempty"` // set by the user in My Account; personal
+
+	Folds map[string][]string `json:"folds,omitempty"` // folded group sections per page (cards, list); "" = Ungrouped
 
 	LastLogin int64  `json:"last_login,omitempty"`
 	LastIP    string `json:"last_ip,omitempty"`

@@ -52,6 +52,7 @@ type agentView struct {
 	AgentReport  bool                       `json:"agent_report_only"`
 	ReportLock   bool                       `json:"report_locked,omitempty"` // report only, locked on the device itself
 	ConsoleOff   bool                       `json:"console_disabled,omitempty"`
+	RebootOff    bool                       `json:"reboot_disabled,omitempty"`
 	OSSupport    *osSupport                 `json:"os_support,omitempty"`
 	IgnoredUnits []string                   `json:"ignored_units,omitempty"` // failed services ignored by an admin
 	BelowMin     bool                       `json:"below_min"`
@@ -103,6 +104,7 @@ func (s *Server) view(a *Agent, full bool) agentView {
 	v.AgentReport = a.ReportOnly
 	v.ReportLock = a.ReportLock
 	v.ConsoleOff = a.ConsoleOff
+	v.RebootOff = a.RebootOff
 	v.OSSupport = s.supportFor(a.Facts.OSID, a.Facts.OSVersion, time.Now())
 	v.IgnoredUnits = a.IgnoredUnits
 	for _, f := range a.Features {
@@ -570,6 +572,10 @@ func (s *Server) handleActions(w http.ResponseWriter, r *http.Request) {
 			errs = append(errs, a.Name+maintOfflineMsg)
 			continue
 		}
+		if a.RebootOff && req.Feature == "system" && req.Action == "reboot" {
+			errs = append(errs, a.Name+": "+rebootOffMsg)
+			continue
+		}
 		f := a.feature(req.Feature)
 		if f == nil {
 			errs = append(errs, a.Name+": agent "+a.CoreVersion+" has no "+req.Feature+" function (update the agent)")
@@ -976,6 +982,8 @@ func (s *Server) handleGroupDelete(w http.ResponseWriter, r *http.Request) {
 	s.audit.write(actor(r), clientIP(r), "group.deleted", g.Name, plural(moved, "device")+" moved to Ungrouped")
 	writeJSON(w, map[string]bool{"ok": true})
 }
+
+const rebootOffMsg = "reboot is switched off on the device itself"
 
 func (s *Server) handleLayout(w http.ResponseWriter, r *http.Request) {
 	var req struct {

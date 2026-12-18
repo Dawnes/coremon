@@ -74,6 +74,8 @@ var errReportLocked = errors.New("report-only mode is locked on this device (rep
 
 var errConsoleDisabled = errors.New("the console is disabled on this device")
 
+var errRebootDisabled = errors.New("reboot is disabled on this device")
+
 func (a *Agent) consoleOff() error {
 	if a.cfg.ConsoleDisabled {
 		return errConsoleDisabled
@@ -258,6 +260,7 @@ func (a *Agent) pollLoop(ctx context.Context) {
 			ReportOnly:      a.reportOnly(),
 			ReportLocked:    a.locked,
 			ConsoleDisabled: a.cfg.ConsoleDisabled,
+			RebootDisabled:  a.cfg.RebootDisabled,
 			Pins:            pinsNow(a.cl),
 			Probe:           &rep,
 			Metrics:         met,
@@ -421,6 +424,10 @@ func (a *Agent) execute(ctx context.Context, c proto.Command) {
 	case proto.CmdAction:
 		if a.reportOnly() && c.Feature != "apps" {
 			err = errReportOnly
+			break
+		}
+		if a.cfg.RebootDisabled && c.Feature == "system" && c.Action == "reboot" {
+			err = errRebootDisabled
 			break
 		}
 		data, err = a.callFeature(ctx, c, timeout)

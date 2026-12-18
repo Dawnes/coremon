@@ -111,6 +111,22 @@ Or set `"console_disabled": true` in `/etc/coremon/agent.json` and restart the
 agent. The Console button is then greyed out for that device, and a reinstall
 keeps the setting. For security, this setting can only be changed on the agent device.
 
+### Reboot off on the device
+
+To stop Coremon from ever rebooting a device, as root:
+
+```sh
+coremon-agent reboot off       # refuse reboots from the master
+coremon-agent reboot on        # allow them again (the default)
+coremon-agent reboot status
+```
+
+Or set `"reboot_disabled": true` in `/etc/coremon/agent.json` and restart the
+agent. The Reboot button is then greyed out for that device and the agent
+refuses any reboot the master sends; installing updates keeps working, and the
+device shows "Reboot required" until someone reboots it by hand. A reinstall
+keeps the setting, and only the device itself can change it.
+
 ## Updating
 
 **Settings → Updates** shows the available versions. Updating the master runs

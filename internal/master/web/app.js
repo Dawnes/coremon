@@ -197,7 +197,7 @@ function wireToasts(box) {
 function swipeToast(t) {
   let x0 = null, dx = 0, t0 = 0;
   t.el.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.target.closest('.tclose')) return;
+    if (e.button !== 0 || e.target.closest('.tclose, .tact')) return;
     x0 = e.clientX; dx = 0; t0 = Date.now();
     t.el.setPointerCapture(e.pointerId);
   });
@@ -221,7 +221,7 @@ function swipeToast(t) {
   t.el.addEventListener('pointercancel', end);
 }
 
-function toast(msg, kind = '', sticky = false) {
+function toast(msg, kind = '', sticky = false, action = null) {
   const box = $('#toasts');
   if (!toastState.wired) wireToasts(box);
   const el = document.createElement('div');
@@ -230,9 +230,15 @@ function toast(msg, kind = '', sticky = false) {
   const ic = TOAST_ICON[kind] ? `<svg class="ti" viewBox="0 0 20 20" aria-hidden="true">${TOAST_ICON[kind]}</svg>` : '';
   el.innerHTML = `<button class="tclose" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>${ic}<div class="tbody"></div>`;
   el.querySelector('.tbody').textContent = msg;
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn sm tact'; b.textContent = action.label;
+    el.querySelector('.tbody').append(' ', b);
+  }
   box.appendChild(el);
-  const t = { el, h: el.getBoundingClientRect().height, left: TOAST.ms[kind] ?? 4000, started: 0, timer: 0, base: '', sticky };
+  const t = { el, h: el.getBoundingClientRect().height, left: action ? 8000 : TOAST.ms[kind] ?? 4000, started: 0, timer: 0, base: '', sticky };
   el.querySelector('.tclose').addEventListener('click', () => dropToast(t));
+  if (action) el.querySelector('.tact').addEventListener('click', () => { dropToast(t); Promise.resolve(action.run()).catch(fail); });
   swipeToast(t);
   toastState.list.unshift(t);
   while (toastState.list.length > TOAST.max) dropToast(toastState.list[toastState.list.length - 1]);
@@ -786,6 +792,7 @@ function ledRow(a, consoleWhy) {
   const ro = a.status === 'report_only';
   return html`<div class="leds">${consoleWhy === undefined ? '' : consoleWhy ? led('red', 'Console', `Console not allowed: ${consoleWhy}`) : led('green', 'Console', 'Console allowed')}
     ${consoleWhy === undefined ? '' : ro ? led('amber', 'Report only', 'Report only: Coremon can see this device but change nothing') : led('green', 'Report only', 'Not report only: changes are allowed')}
+    ${consoleWhy === undefined ? '' : a.reboot_disabled ? led('red', 'Reboot', 'Reboot not allowed: switched off on the device itself') : led('green', 'Reboot', 'Reboot allowed')}
     ${a.maint ? led('blue', 'Maintenance', maintText(a.maint)) : led('green', 'Maintenance', 'Not in maintenance')}</div>`;
 }
 function unrNotice(a) {
@@ -1092,6 +1099,14 @@ async function saveLayout(groupsOrder, lists) {
 const FILTER_CHIPS = [['all', 'All'], ['problem', 'Problem'], ['attention', 'Attention'], ['down', 'Down'], ['reboot', 'Reboot']];
 const TYPE_TABS = [['all', 'All'], ['agent', 'Agents'], ['local', 'Agentless'], ['virtual', 'Virtual']];
 const listMem = { overview: {}, devices: {} };
+const foldMem = {
+  get: (page) => new Set(session.folds?.[page] || []),
+  save(page, set) {
+    session.folds = { ...(session.folds || {}), [page]: [...set] };
+    POST('account/folds', { page, folded: [...set] }).catch(fail);
+  },
+};
+const natCmp = (x, y) => x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' });
 const typeTabs = (cur) => TYPE_TABS.map(([k, l]) => html`<button class="${cur === k ? 'on' : ''}" data-act="type" data-t="${k}">${l}</button>`);
 function agentMatches(a, f, q, groups, type) {
   const u = a.updates || {};
@@ -1174,10 +1189,10 @@ function statTiles(d) {
 
 function Dashboard() {
   lastDashSub = 'cards';
-  const st = { filter: 'all', type: 'all', q: '', sel: new Set(), data: null, folded: new Set(), drag: null, arrange: false, ...listMem.overview,
+  const st = { filter: 'all', type: 'all', q: '', sel: new Set(), data: null, drag: null, arrange: false, ...listMem.overview, folded: foldMem.get('cards'),
     tokens: [], probes: null, addType: 'agent', lastCmd: null, addM: null };
   const adm = deviceAdmin(st);
-  const remember = () => { listMem.overview = { filter: st.filter, type: st.type, q: st.q, folded: st.folded }; };
+  const remember = () => { listMem.overview = { filter: st.filter, type: st.type, q: st.q }; };
   const arranging = () => canChange() && st.arrange;
   const filtering = () => st.filter !== 'all' || st.type !== 'all' || st.q !== '';
   const matches = (a) => agentMatches(a, st.filter, st.q, st.data.groups, st.type);
@@ -1285,6 +1300,7 @@ function Dashboard() {
         <span class="gname">${g.name}</span>
         <span class="gsum">${agents.length} device${agents.length === 1 ? '' : 's'}${upd ? html` · <b class="c-amber">${upd} update${upd === 1 ? '' : 's'}</b>` : ''}${sec ? html` · <b class="c-red">${sec} security</b>` : ''}${off ? html` · <b class="c-red">${off} offline</b>` : ''}${unr ? html` · <b class="c-unr">${unr} unreachable</b>` : ''}</span>
         <span class="spacer"></span>
+        ${arranging() && agents.length > 1 ? html`<button type="button" class="btn ghost sm" data-act="g-sort" data-gid="${g.id}" title="Sort the devices in ${g.name} by name">Sort A-Z</button>` : ''}
         ${selectable.length ? html`<button type="button" class="btn ghost sm gsel" data-act="sel-group" data-gid="${g.id}" data-on="${allSel ? '' : '1'}" title="${allSel ? 'Deselect' : 'Select'} the devices in this group">${allSel ? 'Deselect' : 'Select all'}</button>` : ''}
       </div>` : '';
     const body = folded ? '' : list.length
@@ -1468,7 +1484,23 @@ function Dashboard() {
       arrange: () => { st.arrange = !st.arrange; render(); },
       filter: (t) => { st.filter = t.dataset.f; render(); },
       type: (t) => { st.type = t.dataset.t; render(); },
-      fold: (t) => { const g = t.dataset.gid; st.folded.has(g) ? st.folded.delete(g) : st.folded.add(g); render(); },
+      fold: (t) => { const g = t.dataset.gid; st.folded.has(g) ? st.folded.delete(g) : st.folded.add(g); foldMem.save('cards', st.folded); render(); },
+      'g-sort': async (t) => {
+        const d = st.data, gid = t.dataset.gid;
+        const all = [...d.agents, ...d.vdev], byId = new Map(all.map((a) => [a.id, a]));
+        const before = layoutOf(d), order = d.groups.map((g) => g.id);
+        const lists = new Map([...before].map(([k, l]) => [k, [...l]]));
+        lists.get(gid).sort((x, y) => natCmp(byId.get(x).name, byId.get(y).name));
+        const apply = async (ls) => {
+          for (const [g, l] of ls) l.forEach((id, i) => { const a = byId.get(id); if (a) { a.group_id = g; a.order = i; } });
+          render();
+          await saveLayout(order, ls);
+          view?.refresh?.();
+        };
+        await apply(lists);
+        const name = gid ? d.groups.find((g) => g.id === gid)?.name : 'Ungrouped';
+        toast(`${name} sorted A-Z`, 'ok', false, { label: 'Undo', run: () => apply(before) });
+      },
       'open-agent': (t, e) => {
         const id = t.dataset.id;
         if (st.pressed) { st.pressed = null; return; }
@@ -1527,7 +1559,7 @@ const osShort = (f) => (f.os_id && f.os_version ? f.os_id.charAt(0).toUpperCase(
 function DeviceList([, cmd]) {
   lastDashSub = 'list';
   const st = { filter: 'all', type: 'all', q: '', data: null, sort: 'name', dir: 1, ...listMem.devices, tokens: [], probes: null, addType: 'agent', lastCmd: null, addM: null,
-    open: new Set(), det: new Map(), hid: new Set() };
+    open: new Set(), det: new Map(), hid: foldMem.get('list') };
   const adm = deviceAdmin(st);
   let first = true;
   const byText = (x, y) => String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' });
@@ -1636,7 +1668,7 @@ function DeviceList([, cmd]) {
     setHTML($('#l-chips'), filterChips(A, st.filter, (a, f) => agentMatches(a, f, st.q, d.groups, st.type)));
     setHTML($('#l-type'), typeTabs(st.type));
     const shown = A.filter((a) => agentMatches(a, st.filter, st.q, d.groups, st.type));
-    const groups = [...d.groups].sort((x, y) => byText(x.name, y.name));
+    const groups = d.groups;
     const known = new Set(groups.map((g) => g.id));
     const inSec = (key) => (a) => (key === '' ? !known.has(a.group_id) : a.group_id === key);
     const hidden = (key) => groups.length > 0 && st.hid.has(key);
@@ -1655,7 +1687,10 @@ function DeviceList([, cmd]) {
     if (!shown.length) return setHTML($('#l-table'), html`<div class="panel empty">No devices match this filter.</div>`);
     const grpHead = (name, list, key, all) => {
       const fl = st.grpShown.get(key), open = fl.length && fl.every((a) => st.open.has(a.id)), dot = groupDot(all), hid = hidden(key);
-      return html`<tr class="grow"><td colspan="2"><button type="button" class="grpbtn ${hid ? '' : 'open'}" data-act="grp-hide" data-g="${key}" title="${hid ? 'Show' : 'Hide'} the devices in ${name}">${icon('chev')}</button>${name} <span class="dim small">${list.length}</span></td>
+      const gi = groups.findIndex((g) => g.id === key);
+      const mv = (dir, sym, on) => html`<button type="button" class="btn ghost sm iconbtn grpmove" data-act="grp-move" data-g="${key}" data-dir="${dir}" title="Move ${name} ${dir < 0 ? 'up' : 'down'}" ${on ? '' : raw('disabled style="visibility:hidden"')}>${sym}</button>`;
+      const arrows = key && canChange() && groups.length > 1 ? html`<span class="grpmoves">${mv(-1, '▲', gi > 0)}${mv(1, '▼', gi < groups.length - 1)}</span>` : '';
+      return html`<tr class="grow"><td colspan="2"><button type="button" class="grpbtn ${hid ? '' : 'open'}" data-act="grp-hide" data-g="${key}" title="${hid ? 'Show' : 'Hide'} the devices in ${name}">${icon('chev')}</button>${name} <span class="dim small">${list.length}</span>${arrows}</td>
         <td>${dot ? html`<span class="dot ${dot}"></span>` : ''}</td>
         <td colspan="${COLS.length - 3}" class="grpacts">${fl.length ? html`<button type="button" class="btn sm" data-act="fold-grp" data-g="${key}" title="${open ? 'Hide' : 'Show'} the services of the devices in ${name}">${open ? 'Hide services' : 'Show services'}</button>` : ''}</td></tr>`;
     };
@@ -1708,7 +1743,15 @@ function DeviceList([, cmd]) {
       },
       'fold-all': () => foldList(st.shown || []),
       'fold-grp': (t) => foldList(st.grpShown?.get(t.dataset.g) || []),
-      'grp-hide': (t) => { const g = t.dataset.g; if (!st.hid.delete(g)) st.hid.add(g); render(); },
+      'grp-hide': (t) => { const g = t.dataset.g; if (!st.hid.delete(g)) st.hid.add(g); foldMem.save('list', st.hid); render(); },
+      'grp-move': async (t) => {
+        const d = st.data, i = d.groups.findIndex((g) => g.id === t.dataset.g), j = i + +t.dataset.dir;
+        if (i < 0 || j < 0 || j >= d.groups.length) return;
+        [d.groups[i], d.groups[j]] = [d.groups[j], d.groups[i]];
+        render();
+        await saveLayout(d.groups.map((g) => g.id), layoutOf(d));
+        view?.refresh?.();
+      },
       'fold-go': (t) => { location.hash = `#/device/${t.dataset.id}/services`; },
       sort: (t) => { const k = t.dataset.k; st.dir = st.sort === k ? -st.dir : 1; st.sort = k; render(); },
     },
@@ -2173,8 +2216,8 @@ function AgentPage([id, tab]) {
         ${!a.removing && !a.below_min ? html`<button class="btn sm" data-act="ping" title="Check the connection and keys with the agent now; nothing is done on the device">${icon('pulse')} Ping</button>` : ''}
         ${st.data?.console && a.status === 'active' && !a.removing && !a.below_min ? html`<button class="btn sm" data-act="console" ${a.online && !a.agent_report_only && !a.console_disabled ? '' : 'disabled'}
           title="${a.console_disabled ? 'The console is disabled on this device' : a.online ? 'Type commands that run on this device' : 'The device is offline'}">${icon('terminal')} Console</button>` : ''}
-        ${a.status === 'active' && !a.below_min && canChange() ? html`<button class="btn warn sm" data-act="reboot" ${a.online ? '' : 'disabled'}
-          title="${a.online ? 'Reboot this device' : maintBlocked(a) ? MAINT_OFF : 'The device is offline'}">${icon('refresh')} Reboot</button>` : ''}
+        ${a.status === 'active' && !a.below_min && canChange() ? html`<button class="btn warn sm" data-act="reboot" ${a.online && !a.reboot_disabled ? '' : 'disabled'}
+          title="${a.reboot_disabled ? 'Reboot is switched off on the device itself' : a.online ? 'Reboot this device' : maintBlocked(a) ? MAINT_OFF : 'The device is offline'}">${icon('refresh')} Reboot</button>` : ''}
         ${a.maint ? maintButton(a) : ''}
         ${menuButton('agent', agentMenu(a))}
       </div>

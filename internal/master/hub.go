@@ -288,8 +288,8 @@ func (s *Server) pollCore(ctx context.Context, agentID string, req proto.PollReq
 		}
 		a.ReportOnly = req.ReportOnly
 		s.lockIntake(a, req.ReportLocked)
-		if a.ConsoleOff != req.ConsoleDisabled {
-			a.ConsoleOff = req.ConsoleDisabled
+		if a.ConsoleOff != req.ConsoleDisabled || a.RebootOff != req.RebootDisabled {
+			a.ConsoleOff, a.RebootOff = req.ConsoleDisabled, req.RebootDisabled
 			s.st.markAgents()
 		}
 		s.syncMode(a, "scheduler")

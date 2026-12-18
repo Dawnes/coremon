@@ -30,6 +30,8 @@ func main() {
 			os.Exit(agent.ReportLock(os.Args[2:], os.Stdout, os.Stderr))
 		case "console":
 			os.Exit(agent.ConsoleSwitch(os.Args[2:], os.Stdout, os.Stderr))
+		case "reboot":
+			os.Exit(agent.RebootSwitch(os.Args[2:], os.Stdout, os.Stderr))
 		case "status", "restart", "reload", "stop":
 			os.Exit(agent.Command(cmd, os.Args[2:], version, os.Stdout, os.Stderr))
 		case "-h", "/h", "-help", "--help", "help", "/?":

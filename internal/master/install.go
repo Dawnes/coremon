@@ -71,7 +71,7 @@ if [ "$ENROLLED" = 1 ]; then
   echo "coremon: already enrolled - updating the agent, master address and master keys (registration kept)"
 fi
 umask 077
-# A report-only lock and a disabled console set on this device survive a reinstall.
+# A report-only lock, a disabled console and disabled reboots set on this device survive a reinstall.
 LOCKED=false
 if grep -Eq '"report_only_locked"[[:space:]]*:[[:space:]]*true' /etc/coremon/agent.json 2>/dev/null; then
   LOCKED=true
@@ -80,13 +80,18 @@ CONSOLE=false
 if grep -Eq '"console_disabled"[[:space:]]*:[[:space:]]*true' /etc/coremon/agent.json 2>/dev/null; then
   CONSOLE=true
 fi
+REBOOT=false
+if grep -Eq '"reboot_disabled"[[:space:]]*:[[:space:]]*true' /etc/coremon/agent.json 2>/dev/null; then
+  REBOOT=true
+fi
 cat > /etc/coremon/agent.json <<EOF
 {
   "master_url": "$MASTER",
   "master_keys": ["$KEY1", "$KEY2"],
   "token": "$TOKEN",
   "report_only_locked": $LOCKED,
-  "console_disabled": $CONSOLE
+  "console_disabled": $CONSOLE,
+  "reboot_disabled": $REBOOT
 }
 EOF
 

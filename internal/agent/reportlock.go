@@ -1,8 +1,8 @@
 package agent
 
-// "coremon-agent report-lock on|off|status" and "coremon-agent console
-// on|off|status": set report_only_locked or console_disabled in agent.json
-// and restart the agent so it takes effect.
+// "coremon-agent report-lock|console|reboot on|off|status": set
+// report_only_locked, console_disabled or reboot_disabled in agent.json and
+// restart the agent so it takes effect.
 
 import (
 	"encoding/json"
@@ -41,6 +41,13 @@ func ConsoleSwitch(args []string, stdout, stderr io.Writer) int {
 	return runSwitch(configSwitch{name: "console", key: "console_disabled", setOn: false,
 		isOn: "the console is enabled", isOff: "the console is disabled",
 		saidOn: "console enabled", saidOff: "console disabled: the master can no longer run commands on this device"},
+		args, stdout, stderr)
+}
+
+func RebootSwitch(args []string, stdout, stderr io.Writer) int {
+	return runSwitch(configSwitch{name: "reboot", key: "reboot_disabled", setOn: false,
+		isOn: "reboots from the master are allowed", isOff: "reboots from the master are disabled",
+		saidOn: "reboot enabled", saidOff: "reboot disabled: the master can no longer reboot this device"},
 		args, stdout, stderr)
 }
 

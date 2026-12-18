@@ -23,6 +23,7 @@ type Config struct {
 	Token            string    `json:"token,omitempty"`
 	ReportOnlyLocked bool      `json:"report_only_locked"`
 	ConsoleDisabled  bool      `json:"console_disabled,omitempty"`
+	RebootDisabled   bool      `json:"reboot_disabled,omitempty"`
 }
 
 func validKeys(p [2]string) error {
@@ -78,6 +79,7 @@ func saveConfig(path string, c Config) error {
 	if loadJSON(path, &disk) == nil {
 		c.ReportOnlyLocked = disk.ReportOnlyLocked
 		c.ConsoleDisabled = disk.ConsoleDisabled
+		c.RebootDisabled = disk.RebootDisabled
 	}
 	return saveJSON(path, c, 0o600)
 }
