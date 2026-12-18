@@ -11,11 +11,15 @@ import (
 )
 
 func Ping(ctx context.Context, ip net.IP, timeout time.Duration) (time.Duration, error) {
+	return PingFrom(ctx, ip, nil, timeout)
+}
+
+func PingFrom(ctx context.Context, ip, src net.IP, timeout time.Duration) (time.Duration, error) {
 	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < timeout {
 		timeout = time.Until(dl)
 	}
 	v6 := ip.To4() == nil
-	if c, err := pingSocket(v6); err == nil {
+	if c, err := pingSocket(v6, src); err == nil {
 		defer c.Close()
 		lastMethod.Store("ping socket")
 		return exchange(c, &net.UDPAddr{IP: ip}, ip, v6, 0, false, timeout)
@@ -25,6 +29,9 @@ func Ping(ctx context.Context, ip net.IP, timeout time.Duration) (time.Duration,
 	network, laddr := "ip4:icmp", "0.0.0.0"
 	if v6 {
 		network, laddr = "ip6:ipv6-icmp", "::"
+	}
+	if src != nil {
+		laddr = src.String()
 	}
 	c, err := net.ListenPacket(network, laddr)
 	if err != nil {
@@ -41,11 +48,18 @@ func denied(err error) bool {
 	return errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EPROTONOSUPPORT)
 }
 
-func pingSocket(v6 bool) (net.PacketConn, error) {
+func pingSocket(v6 bool, src net.IP) (net.PacketConn, error) {
 	family, proto := syscall.AF_INET, syscall.IPPROTO_ICMP
-	var sa syscall.Sockaddr = &syscall.SockaddrInet4{}
+	s4 := &syscall.SockaddrInet4{}
+	var sa syscall.Sockaddr = s4
 	if v6 {
-		family, proto, sa = syscall.AF_INET6, syscall.IPPROTO_ICMPV6, &syscall.SockaddrInet6{}
+		s6 := &syscall.SockaddrInet6{}
+		if src != nil {
+			copy(s6.Addr[:], src.To16())
+		}
+		family, proto, sa = syscall.AF_INET6, syscall.IPPROTO_ICMPV6, s6
+	} else if src != nil {
+		copy(s4.Addr[:], src.To4())
 	}
 	fd, err := syscall.Socket(family, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, proto)
 	if err != nil {

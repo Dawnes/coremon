@@ -20,6 +20,7 @@ import (
 	"coremon/internal/feature/apps"
 	"coremon/internal/feature/system"
 	"coremon/internal/feature/updates"
+	"coremon/internal/probe"
 	"coremon/internal/proto"
 	"coremon/internal/seal"
 )
@@ -330,7 +331,7 @@ func immediate(t string) bool {
 }
 
 func slowImmediate(t string) bool {
-	return t == proto.CmdGuests || t == proto.CmdUnitLog || t == proto.CmdConsole || t == proto.CmdPortScan
+	return t == proto.CmdGuests || t == proto.CmdUnitLog || t == proto.CmdConsole || t == proto.CmdPortScan || t == proto.CmdNetPing
 }
 
 func (a *Agent) claim(id string) bool {
@@ -503,6 +504,18 @@ func (a *Agent) execute(ctx context.Context, c proto.Command) {
 		var p proto.ConsoleStopParams
 		if err = json.Unmarshal(c.Params, &p); err == nil {
 			consoleStopRun(p.Run)
+		}
+	case proto.CmdNetPing:
+		if a.reportOnly() {
+			err = errReportOnly
+			break
+		}
+		var p proto.NetPingParams
+		var r proto.NetPingResult
+		if err = json.Unmarshal(c.Params, &p); err == nil {
+			if r, err = probe.NetPing(ctx, p); err == nil {
+				data, _ = json.Marshal(r)
+			}
 		}
 	case proto.CmdProbeClear:
 		a.pr.clear()

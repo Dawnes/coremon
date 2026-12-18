@@ -34,11 +34,15 @@ const (
 	pushFailText     = "the fail address was called"
 )
 
-var pushGraces = []int{0, 10, 20, 30, 40, 50}
+// 0: 1 minute; negative: that many minutes, fixed; otherwise a percentage of the interval
+var pushGraces = []int{0, -10, 5, 10, 15, 20, 25, 30, 40, 50, 100}
 
 func (sv *Service) isPush() bool { return sv.Method == methodPush }
 
 func (sv *Service) pushGrace() int64 {
+	if sv.GracePct < 0 {
+		return int64(-sv.GracePct) * 60
+	}
 	g := int64(sv.Interval) * int64(sv.GracePct) / 100
 	return max(g, minPushGrace)
 }
@@ -88,9 +92,12 @@ func (req *serviceReq) applyPush(sv *Service) error {
 	}
 	if req.GracePct != nil {
 		if !containsInt(pushGraces, *req.GracePct) {
-			return errors.New("the grace must be 1 minute or 10, 20, 30, 40 or 50% of the interval")
+			return errors.New("the grace must be 1 or 10 minutes, or 5, 10, 15, 20, 25, 30, 40, 50 or 100% of the interval")
 		}
 		sv.GracePct = *req.GracePct
+	}
+	if sv.GracePct < 0 && int64(sv.Interval) < int64(-sv.GracePct)*60 {
+		sv.GracePct = defaultPushGrace // a fixed grace only for intervals at least as long
 	}
 	if req.OnlyIP != nil {
 		sv.OnlyIP = *req.OnlyIP
@@ -199,7 +206,10 @@ func (c *Checks) activePush() int {
 
 func (sv *Service) describePush() string {
 	grace := "1 minute"
-	if sv.GracePct > 0 {
+	switch {
+	case sv.GracePct < 0:
+		grace = fmt.Sprintf("%d minutes", -sv.GracePct)
+	case sv.GracePct > 0:
 		grace = fmt.Sprintf("%d%%", sv.GracePct)
 	}
 	d := fmt.Sprintf("%s Passive Push, expected every %s, grace %s", sv.Name, pushDur(int64(sv.Interval)), grace)

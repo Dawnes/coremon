@@ -273,7 +273,7 @@ func (s *Server) handleAgentGet(w http.ResponseWriter, r *http.Request) {
 		v.Ports = s.portsFor(a, nil)
 	}
 	writeJSON(w, map[string]any{"agent": v, "jobs": s.jobsFor(a.ID, 50, false),
-		"repo": s.repo.summary(), "groups": s.st.st.Groups, "console": consoleMode(userFrom(r), s.st.st.Settings) != "",
+		"repo": s.repo.summary(), "groups": s.st.st.Groups, "console": consoleMode(userFrom(r), s.st.st.Settings) != "", "console_why": consoleWhyNot(a, s.st.st.Settings),
 		"presets": svcPresets, "svc_methods": svcMethods, "svc_limits": svcLimits})
 }
 

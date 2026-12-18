@@ -30,7 +30,7 @@ func TestPassivePush(t *testing.T) {
 	for b, want := range map[string]int{
 		`{"method":"push","name":"Backup","interval":3600,"grace_pct":10}`: 200,
 		`{"method":"push","interval":60}`:                                  400,
-		`{"method":"push","grace_pct":15}`:                                 400,
+		`{"method":"push","grace_pct":35}`:                                 400,
 		`{"method":"push","ips":["nas.lan"]}`:                              400,
 	} {
 		if code, out := c.do("POST", base+"/services", b); code != want {
@@ -163,5 +163,31 @@ func TestPassivePush(t *testing.T) {
 	}
 	if code, _ := c.do("POST", "/api/ui/locals/"+v.ID+"/pingstate", `{"state":"on"}`); code != 409 {
 		t.Errorf("ping on a virtual device: %d", code)
+	}
+}
+
+func TestPushGraceChoices(t *testing.T) {
+	sv := &Service{Interval: 3600}
+	for _, c := range []struct {
+		pct  int
+		want int64
+	}{{0, 60}, {-10, 600}, {5, 180}, {25, 900}, {100, 3600}} {
+		sv.GracePct = c.pct
+		if g := sv.pushGrace(); g != c.want {
+			t.Errorf("%d: %d, want %d", c.pct, g, c.want)
+		}
+	}
+	sv = &Service{Interval: 300, GracePct: 5}
+	if sv.pushGrace() != 60 {
+		t.Error("percentages keep the 1-minute minimum")
+	}
+	sv = &Service{Method: methodPush, Name: "Backup", Interval: 3600}
+	iv, g := 300, -10
+	if err := (&serviceReq{Interval: &iv, GracePct: &g}).applyPush(sv); err != nil || sv.GracePct != defaultPushGrace {
+		t.Fatalf("10 minutes on a 5-minute push: %v, grace %d", err, sv.GracePct)
+	}
+	iv = 600
+	if err := (&serviceReq{Interval: &iv, GracePct: &g}).applyPush(sv); err != nil || sv.GracePct != -10 || !strings.Contains(sv.describePush(), "grace 10 minutes") {
+		t.Fatalf("10 minutes on a 10-minute push: %v, grace %d", err, sv.GracePct)
 	}
 }

@@ -343,6 +343,23 @@ type PinParams struct {
 
 const CmdPing = "agent.ping"
 
+// CmdNetPing: one ICMP ping to an address or host name, from a chosen own
+// address (Network → Reachabilitizer); params NetPingParams, result data NetPingResult.
+const CmdNetPing = "net.ping"
+
+type NetPingParams struct {
+	Target    string `json:"target"`           // an IP address or a host name (resolved here)
+	Source    string `json:"source,omitempty"` // one of the device's own addresses; "" lets the system choose
+	TimeoutMs int    `json:"timeout_ms"`
+}
+
+type NetPingResult struct {
+	Addr  string  `json:"addr"` // the address pinged
+	Reply bool    `json:"reply"`
+	Ms    float64 `json:"ms,omitempty"`
+	Error string  `json:"error,omitempty"` // why there was no reply, when known
+}
+
 type PingReply struct {
 	TimeMs  int64     `json:"time_ms"`
 	Version string    `json:"version"`

@@ -316,3 +316,15 @@ func (s *Server) handleConsoleClose(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
+
+func consoleWhyNot(a *Agent, set Settings) string {
+	switch {
+	case !set.RemoteCmds:
+		return "remote commands are switched off in Settings"
+	case a.ConsoleOff:
+		return "the console is switched off on the device itself"
+	case a.Status == StatusReportOnly || a.ReportOnly:
+		return "the device is in report-only mode: it refuses remote commands"
+	}
+	return ""
+}

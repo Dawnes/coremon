@@ -563,7 +563,7 @@ const NAV = [
 ];
 const SUBNAV = {
   devices: () => [['cards', 'Cards'], ['list', 'List'], ['grouping', 'Grouping'], ['apps', 'Applications'], ['map', 'Map']],
-  network: () => [['list', 'List'], ['matrix', 'Matrix'], ['macs', 'MAC Addresses']],
+  network: () => [['list', 'List'], ['matrix', 'Matrix'], ['macs', 'MAC Addresses'], ...(canChange() ? [['reach', 'Reachabilitizer']] : [])],
   about: () => [['about', 'About'], ['license', 'License']],
   activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
   settings: () => [['general', 'General'], ['upstream', 'Upstream'], ...(canChange() ? [['network', 'Network scan'], ['notifications', 'Notifications']] : []), ...(canChange() ? [['users', 'Users']] : []), ['identity', 'Identity'], ...(canChange() ? [['backups', 'Backups'], ['system', 'System']] : []), ['updates', 'Updates']],
@@ -634,7 +634,7 @@ function route() {
     settings: { general: SettingsGeneral, upstream: SettingsUpstream, network: NetScanPage, notifications: SettingsNotify, updates: SettingsUpdates, users: SettingsUsers, backups: SettingsBackups, system: SettingsSystem, identity: SettingsIdentity },
     activity: { jobs: Jobs, probes: RemoteProbes, notifications: NotifyLog, audit: Audit },
     devices: { cards: Dashboard, list: DeviceList, grouping: GroupingPage, apps: AppList, map: MapPage },
-    network: { list: NetListPage, matrix: NetMapPage, macs: NetMacPage },
+    network: { list: NetListPage, matrix: NetMapPage, macs: NetMacPage, reach: ReachPage },
     about: { about: AboutPage, license: LicensePage },
   };
   const views = { device: (p) => (/^l_/.test(p[0]) ? LocalPage(p) : /^v_/.test(p[0]) ? VirtualPage(p) : AgentPage(p)), account: SettingsAccount };
@@ -780,6 +780,13 @@ function statLetters(a) {
 function viaLine(a) {
   const ch = [...(a.via_chain || [])].reverse();
   return html`<div class="sub">Connected via ${ch.length ? ch.map((x, i) => html`${i ? ' › ' : ''}<a href="#/device/${x.id}">${x.name}</a>`) : html`<span class="dim">none</span>`}</div>`;
+}
+function ledRow(a, consoleWhy) {
+  const led = (cls, txt, tip) => html`<span class="led ${cls}" title="${tip}"><i></i>${txt}</span>`;
+  const ro = a.status === 'report_only';
+  return html`<div class="leds">${consoleWhy === undefined ? '' : consoleWhy ? led('red', 'Console', `Console not allowed: ${consoleWhy}`) : led('green', 'Console', 'Console allowed')}
+    ${consoleWhy === undefined ? '' : ro ? led('amber', 'Report only', 'Report only: Coremon can see this device but change nothing') : led('green', 'Report only', 'Not report only: changes are allowed')}
+    ${a.maint ? led('blue', 'Maintenance', maintText(a.maint)) : led('green', 'Maintenance', 'Not in maintenance')}</div>`;
 }
 function unrNotice(a) {
   if (!a.unreach) return '';
@@ -2149,7 +2156,7 @@ function AgentPage([id, tab]) {
   st.hr = histState(id, () => render());
   const upd = () => st.data?.agent?.state?.updates || null;
   const secPkg = (s, p) => (s?.security_from_cve ? !!st.data?.agent?.vulns?.update_fixes?.[p.name]?.length : p.security);
-  function header(a, groups) {
+  function header(a, groups, consoleWhy) {
     const f = a.facts, cdown = agentChecksDown(a);
     const g = groups.find((x) => x.id === a.group_id);
     return html`
@@ -2158,8 +2165,8 @@ function AgentPage([id, tab]) {
         <div class="headinfo"><div class="row">${agentDot(a)}<h1>${a.name}</h1>
           ${a.status === 'report_only' ? roBadge(a) : ''}${a.status === 'pending' ? html`<span class="badge upd">pending approval</span>` : ''}
           <span class="tag">${icon('folder')} ${g ? g.name : 'Ungrouped'}</span>${verPill(a)}</div>
-          <div class="sub">${a.below_min ? html`agent ${a.core_version} · upgrade only · ${a.online ? 'online' : raw('offline, last seen ' + r(when(a.last_seen)))}` : html`${[osLabel(f), f.kernel, f.arch, f.virt].filter(Boolean).join(' · ')} · <span title="${lastReboot(a)}">${a.online ? 'online, up ' + dur(f.uptime_sec) : raw('offline, last seen ' + r(when(a.last_seen)))}</span>`}</div>
-          ${a.status !== 'pending' ? viaLine(a) : ''}
+          <div class="sub">${a.below_min ? html`agent ${a.core_version} · upgrade only · ${a.online ? 'online' : raw('offline, last seen ' + r(when(a.last_seen)))}` : html`${[osLabel(f), f.kernel, f.arch, f.virt].filter(Boolean).map((x) => html`<span class="nowrap">${x}</span> · `)}<span class="nowrap" title="${lastReboot(a)}">${a.online ? 'online, up ' + dur(f.uptime_sec) : raw('offline, last seen ' + r(when(a.last_seen)))}</span>`}</div>
+          ${a.status !== 'pending' ? html`${viaLine(a)}${ledRow(a, consoleWhy)}` : ''}
           ${cdown ? html`<div class="sub"><a href="#" class="c-red" data-act="tab" data-t="services">${checksDownText(cdown)}</a>${cdown.L.svc_fail ? html` · <span class="c-red">${cdown.L.svc_fail.name}: ${cdown.L.svc_fail.error || 'down'}</span>` : cdown.ping ? html` · <span class="c-red">ping: ${cdown.L.ping_info.last_error || 'no answer'}</span>` : ''}</div>` : ''}</div>
         <span class="spacer"></span>
         ${a.busy ? html`<span class="row muted"><span class="spin"></span>${nOf(a.busy, 'job')} active</span>` : ''}
@@ -2564,7 +2571,7 @@ function AgentPage([id, tab]) {
     const d = st.data;
     if (!d || st.hr.drag) return;
     const a = d.agent;
-    setHTML($('#a-head'), header(a, d.groups));
+    setHTML($('#a-head'), header(a, d.groups, d.console_why ?? ''));
     const tabs = a.below_min ? [['system', 'System']] : [['system', 'System'], ['updates', 'Updates'], ['jobs', 'Jobs'], ['apps', 'Applications']];
     if (a.status !== 'pending') tabs.push(['services', 'Services']);
     if (!a.below_min && a.facts?.platform?.id === 'pve') tabs.push(['proxmox', 'Proxmox']);
@@ -3302,7 +3309,7 @@ function VirtualPage([id]) {
       <div class="page-head syshead">
         <div class="headinfo"><div class="row">${agentDot(v)}<h1>${v.name}</h1>
           <span class="tag">${icon('folder')} ${g ? g.name : 'Ungrouped'}</span><span class="verpill loc" title="Not checked: it passes on the state of the devices above it">virtual</span></div>
-          ${viaLine(v)}</div>
+          ${viaLine(v)}${ledRow(v)}</div>
         <span class="spacer"></span>
         ${menuButton('virtual', vmenu())}
       </div>
@@ -3432,7 +3439,7 @@ function LocalPage([id, tab]) {
         <div class="headinfo"><div class="row">${agentDot(a)}<h1>${a.name}</h1>
           <span class="tag">${icon('folder')} ${g ? g.name : 'Ungrouped'}</span><span class="verpill loc" title="${L.probe ? `Checked by the agent ${L.probe.name}` : 'Monitored by the master itself'}; no agent is installed on it">agentless${L.probe ? ` · via ${L.probe.name}` : ''}</span></div>
           <div class="sub">${L.address}${L.resolved ? ` (${L.resolved})` : ''} · ${state}${!a.maint && !out && L.up && L.svc_down ? html` · ${L.svc_down} of ${L.svc_total} services down${L.svc_fail ? html` · <span class="c-red">${L.svc_fail.name}: ${L.svc_fail.error || 'down'}</span>` : ''}` : ''}</div>
-          ${viaLine(a)}</div>
+          ${viaLine(a)}${ledRow(a)}</div>
         <span class="spacer"></span>
         <button class="btn sm" data-act="ping" ${st.pinging || !L.ping || L.probe ? 'disabled' : ''} title="${L.probe ? `Checked by ${L.probe.name} on its own schedule` : L.ping ? 'Ping the device now' : pingNote(L)}">${st.pinging ? html`<span class="spin"></span>` : icon('pulse')} Ping now</button>
         ${a.maint ? maintButton(a) : ''}
@@ -3604,8 +3611,8 @@ function durWords(sec) {
   const parts = [d ? u(d, 'day') : '', h ? u(h, 'hour') : '', m || (!d && !h) ? u(m, 'minute') : ''].filter(Boolean);
   return parts.join(' ');
 }
-const graceSec = (iv, pct) => Math.max(60, Math.floor((iv * pct) / 100));
-const graceText = (iv, pct) => (pct ? `${pct}% (${durWords(graceSec(iv, pct))})` : '1 minute');
+const graceSec = (iv, pct) => (pct < 0 ? -pct * 60 : Math.max(60, Math.floor((iv * pct) / 100)));
+const graceText = (iv, pct) => (pct < 0 ? `${-pct} minutes` : pct ? `${pct}% (${durWords(graceSec(iv, pct))})` : '1 minute');
 const copyRow = (label, url) => html`<div class="pushaddr"><span class="dim small">${label}</span><code class="mono small">${url || '…'}</code>
   <button type="button" class="btn ghost sm iconbtn" data-copy="${url}" title="Copy" ${url ? '' : 'disabled'}>${icon('copy')}</button></div>`;
 function pushRow(st, s, devId, redraw) {
@@ -3631,10 +3638,16 @@ function pushModal(dev, s, done) {
   const named = isLocal(dev) && !/^[\d.]+$|:/.test(L?.address || '');
   const needIPs = isVirtual(dev) || named;
   const own = isLocal(dev) ? [L.address] : isVirtual(dev) ? [] : dev.check_addrs || [];
-  const graces = [0, 10, 20, 30, 40, 50];
+  const graces = [0, -10, 5, 10, 15, 20, 25, 30, 40, 50, 100];
   const drawGrace = (f) => {
-    const iv = (+f.every.value || 0) * +f.unit.value, cur = f.grace.value === '' ? P.grace_pct : +f.grace.value;
-    setHTML(f.grace, html`${graces.map((g) => html`<option value="${g}" ${g === cur ? 'selected' : ''}>${graceText(iv, g)}</option>`)}`);
+    const iv = (+f.every.value || 0) * +f.unit.value;
+    let cur = f.grace.value === '' ? P.grace_pct : +f.grace.value;
+    const fits = (g) => g >= 0 || iv >= -g * 60;
+    const moved = !fits(cur);
+    if (moved) cur = 10;
+    setHTML(f.grace, html`${graces.filter(fits).map((g) => html`<option value="${g}" ${g === cur ? 'selected' : ''}>${graceText(iv, g)}</option>`)}`);
+    const note = f.querySelector('#hb-grace-note');
+    if (note) note.textContent = moved ? 'Grace set to 10%: 10 minutes is only for intervals of 10 minutes or more.' : '';
   };
   const drawIP = (f) => {
     $('#hb-ips').style.display = needIPs && f.onlyip.checked ? '' : 'none';
@@ -3655,6 +3668,7 @@ function pushModal(dev, s, done) {
         <label class="field" style="flex:1"><span>&nbsp;</span><select name="unit" data-change="hb-grace">${[[60, 'minutes'], [3600, 'hours'], [86400, 'days']].map(([v, l]) => html`<option value="${v}" ${v === u0 ? 'selected' : ''}>${l}</option>`)}</select></label>
         <label class="field" style="flex:1.4">Grace<select name="grace"></select></label></div>
       <div class="dim small">From 5 minutes to 7 days. The grace is extra time after the expected moment, never less than 1 minute.</div>
+      <div class="c-amber small" id="hb-grace-note"></div>
       <label class="checkrow"><input type="checkbox" name="onlyip" ${P.only_ip ? 'checked' : ''} data-change="hb-ip"> Only accept calls from this device's IP address</label>
       <div class="dim small">${needIPs ? `${isVirtual(dev) ? 'A virtual device' : `${dev.name} is known by a name, so it`} has no IP address to compare with: enter the addresses calls come from.`
         : `Calls from ${own.length ? own.join(', ') : 'the addresses its agent reports'}. A device behind NAT or a VPN arrives with another address and is refused.`} Other calls are answered with 403.</div>
@@ -4798,7 +4812,217 @@ function NetListPage([, pick]) {
 }
 
 const MAC_STATUS = { device: ['ok', 'Coremon device'], known: ['info', 'Known'], unknown: ['upd', 'Unknown'] };
-function NetMacPage() {
+function ipScope(s) {
+  s = (s || '').trim();
+  const v4 = s.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const b = v4.slice(1).map(Number);
+    if (b.some((x) => x > 255)) return null;
+    if (b[0] === 127) return 'loopback';
+    if (b[0] === 0) return 'special';
+    if (b[0] === 10 || (b[0] === 172 && b[1] >= 16 && b[1] <= 31) || (b[0] === 192 && b[1] === 168)) return 'private';
+    if (b[0] === 100 && b[1] >= 64 && b[1] <= 127) return 'carrier-grade NAT';
+    if (b[0] === 169 && b[1] === 254) return 'link-local';
+    if (b[0] >= 224) return 'special';
+    return 'internet';
+  }
+  if (s.includes(':')) {
+    if (!/^[0-9a-f:.]+$/i.test(s) || (s.match(/::/g) || []).length > 1) return null;
+    const l = s.toLowerCase();
+    if (l === '::1') return 'loopback';
+    if (l === '::') return 'special';
+    if (/^fe[89ab]/.test(l)) return 'link-local';
+    if (/^f[cd]/.test(l)) return 'ULA';
+    if (/^ff/.test(l)) return 'special';
+    return 'internet';
+  }
+  return /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i.test(s) && !/^localhost\.?$/i.test(s) && !/^[\d.]+$/.test(s) ? 'host' : s && /^localhost\.?$/i.test(s) ? 'loopback' : null;
+}
+function scopeBadge(sc) {
+  if (!sc) return '';
+  if (sc === 'internet') return html`<span class="badge upd xs">internet</span>`;
+  if (sc === 'loopback') return html`<span class="badge sec xs">loopback: not allowed</span>`;
+  if (sc === 'host') return html`<span class="badge info xs">host name, resolved on the source</span>`;
+  if (sc === 'special') return html`<span class="badge sec xs">not a host address</span>`;
+  return html`<span class="badge ok xs">internal · ${sc}</span>`;
+}
+function ReachPage() {
+  const N = 5;
+  const st = { d: null, src: 'master', srcAddr: '', dest: '', destAddr: '', typed: '', busy: false, res: [], addr: '', scope: '', err: '', sug: [], hi: -1 };
+  const srcOf = () => st.d?.sources.find((x) => x.id === st.src);
+  const destOf = () => st.d?.destinations.find((x) => x.id === st.dest);
+  const target = () => (st.dest ? st.destAddr : st.typed.trim());
+  const targetScope = () => ipScope(target());
+  const blocked = () => { const sc = targetScope(); return !target() || !sc || sc === 'loopback' || sc === 'special'; };
+  const label = () => { const d = destOf(); return d ? d.name : target(); };
+  function srcAddrSel(list) {
+    if (!list || list.length < 2) return '';
+    return html`<label class="field" style="margin:0;min-width:170px">Source address<select data-change="rc-saddr" ${st.busy ? 'disabled' : ''}>
+      <option value="" ${st.srcAddr === '' ? 'selected' : ''}>Automatic</option>${list.map((a) => html`<option value="${a}" ${a === st.srcAddr ? 'selected' : ''}>${a}</option>`)}</select></label>`;
+  }
+  function suggestions(q) {
+    q = q.trim().toLowerCase();
+    const out = [];
+    for (const d of st.d?.destinations || []) {
+      const nameHit = !q || d.name.toLowerCase().includes(q);
+      for (const a of d.addrs) if (nameHit || a.toLowerCase().includes(q)) out.push({ id: d.id, name: d.name, addr: a });
+      if (out.length >= 12) break;
+    }
+    return out.slice(0, 12);
+  }
+  function drawSug() {
+    const box = $('#rc-sug');
+    if (!box) return;
+    box.hidden = !st.sug.length;
+    setHTML(box, html`${st.sug.map((x, i) => html`<div class="rc-opt ${i === st.hi ? 'hi' : ''}" data-i="${i}" role="option"><b>${x.name}</b><span class="mono dim">${x.addr}</span></div>`)}`);
+  }
+  function drawScope() {
+    setHTML($('#rc-scope'), scopeBadge(targetScope()));
+    const a = $('#rc-daddr');
+    if (a) a.textContent = st.dest ? st.destAddr : '';
+    const g = $('#rc-go');
+    if (g) g.disabled = st.busy || blocked();
+  }
+  function pick(x) {
+    st.dest = x.id; st.destAddr = x.addr; st.typed = x.name; st.sug = []; st.hi = -1;
+    const inp = $('#rc-dest');
+    if (inp) inp.value = x.name;
+    drawSug(); drawScope();
+    setHTML($('#rc-stage'), stage());
+  }
+  function stage() {
+    const s = srcOf(), n = st.res.length;
+    const sName = s ? s.name : '—', dName = label() || 'destination';
+    return html`<svg class="rc-stage ${st.busy ? 'live' : ''}" viewBox="0 0 640 190" role="img" aria-label="Ping from ${sName} to ${dName}">
+      <defs><radialGradient id="rcglow"><stop offset="0" stop-color="#60a5fa" stop-opacity=".55"/><stop offset="1" stop-color="#60a5fa" stop-opacity="0"/></radialGradient>
+        <linearGradient id="rcline" x1="0" x2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs>
+      <line x1="110" y1="88" x2="530" y2="88" class="rc-track"/>
+      <line x1="110" y1="88" x2="530" y2="88" class="rc-flow" id="rc-flow"/>
+      <g class="rc-node" transform="translate(110 88)"><circle r="54" fill="url(#rcglow)" class="rc-halo"/><circle r="30" class="rc-core"/><text y="5" class="rc-ico">⇢</text></g>
+      <g class="rc-node dst" id="rc-dst" transform="translate(530 88)"><circle r="54" fill="url(#rcglow)" class="rc-halo"/><circle r="30" class="rc-core"/><text y="5" class="rc-ico">◎</text></g>
+      <circle r="30" cx="530" cy="88" class="rc-ripple" id="rc-ripple"/>
+      <circle r="7" cx="110" cy="88" class="rc-pulse" id="rc-pulse"/>
+      <text x="320" y="72" class="rc-ms" id="rc-ms"></text>
+      <text x="110" y="166" class="rc-name">${sName}</text><text x="530" y="166" class="rc-name">${dName}</text>
+      ${Array.from({ length: N }, (_, k) => html`<circle cx="${320 + (k - (N - 1) / 2) * 12}" cy="120" r="4" class="rc-step ${k < n ? (st.res[k].reply ? 'ok' : 'bad') : ''}"/>`)}
+    </svg>`;
+  }
+  function results() {
+    const ok = st.res.filter((x) => x.reply).map((x) => x.ms);
+    const f = (v) => `${v.toFixed(1)} ms`;
+    return html`${st.err ? html`<div class="notice red small">${st.err}</div>` : ''}
+      ${st.res.length ? html`<table class="kv small rc-res"><tbody>${st.res.map((x, i) => html`<tr><td class="muted">Attempt ${i + 1}</td><td>${x.reply ? html`<span class="c-green">${f(x.ms)}</span>` : html`<span class="c-red" title="${x.error || ''}">unreachable</span>`}</td></tr>`)}</tbody></table>` : ''}
+      ${st.res.length === N ? html`<div class="small" style="margin-top:8px"><b>${ok.length} of ${N} replies</b>${ok.length ? html` · min ${f(Math.min(...ok))} · avg ${f(ok.reduce((a, b) => a + b, 0) / ok.length)} · max ${f(Math.max(...ok))}` : ''}</div>` : ''}
+      ${st.addr ? html`<div class="small muted" style="margin-top:4px">Address pinged: <span class="mono">${st.addr}</span> ${scopeBadge(st.scope)}</div>` : ''}`;
+  }
+  function render() {
+    const d = st.d;
+    if (!d) return;
+    const s = srcOf();
+    setHTML($('#rc'), html`<div class="panel panel-pad">
+      <div class="row" style="gap:12px;align-items:flex-start;flex-wrap:wrap">
+        <label class="field" style="margin:0;min-width:200px">Source<select data-change="rc-src" ${st.busy ? 'disabled' : ''}>
+          ${d.sources.map((x) => html`<option value="${x.id}" ${x.id === st.src ? 'selected' : ''} ${x.online ? '' : 'disabled'}>${x.name}${x.online ? '' : ' (not connected)'}</option>`)}</select></label>
+        ${srcAddrSel(s?.addrs)}
+        <span class="rc-arrow">→</span>
+        <div class="field" style="margin:0;min-width:280px;flex:1;max-width:420px"><label for="rc-dest">Destination</label>
+          <div class="rc-combo"><input type="text" id="rc-dest" value="${st.typed}" placeholder="Device name, IP address or host name" maxlength="253" ${st.busy ? 'disabled' : ''}
+            autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="rc-sug"><span class="rc-daddr mono" id="rc-daddr"></span>
+            <div class="rc-sug" id="rc-sug" role="listbox" hidden></div></div>
+          <div class="small" style="margin-top:6px;min-height:20px" id="rc-scope"></div></div>
+        <button class="btn primary rc-gobtn" data-act="rc-go" id="rc-go" ${st.busy || blocked() ? 'disabled' : ''}>${st.busy ? html`<span class="spin"></span> Pinging…` : html`${icon('pulse')} Start`}</button>
+      </div>
+      <div class="rc-wrap" id="rc-stage">${stage()}</div>
+      <div id="rc-out">${results()}</div></div>`);
+    drawScope();
+    const inp = $('#rc-dest'), box = $('#rc-sug');
+    if (!inp) return;
+    const open = () => { st.sug = suggestions(st.dest ? '' : inp.value); st.hi = -1; drawSug(); };
+    inp.addEventListener('focus', open);
+    inp.addEventListener('input', () => {
+      st.dest = ''; st.destAddr = ''; st.typed = inp.value;
+      open(); drawScope();
+      setHTML($('#rc-stage'), stage());
+    });
+    inp.addEventListener('keydown', (e) => {
+      const n = st.sug.length;
+      if (e.key === 'ArrowDown' && n) { e.preventDefault(); st.hi = (st.hi + 1) % n; drawSug(); }
+      else if (e.key === 'ArrowUp' && n) { e.preventDefault(); st.hi = (st.hi - 1 + n) % n; drawSug(); }
+      else if (e.key === 'Escape') { st.sug = []; drawSug(); }
+      else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (n && st.hi >= 0) pick(st.sug[st.hi]);
+        else { st.sug = []; drawSug(); go(); }
+      }
+    });
+    inp.addEventListener('blur', () => setTimeout(() => { st.sug = []; drawSug(); }, 120));
+    box.addEventListener('mousedown', (e) => {
+      const o = e.target.closest('.rc-opt');
+      if (!o) return;
+      e.preventDefault();
+      pick(st.sug[+o.dataset.i]);
+    });
+  }
+  const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const anim = (el, frames, opt) => {
+    try { el?.animate?.(frames, { fill: 'forwards', ...opt }); } catch {}
+    return sleep(opt.duration);
+  };
+  async function attempt(i) {
+    const pulse = $('#rc-pulse'), ms = $('#rc-ms');
+    if (ms) ms.textContent = '';
+    const out = anim(pulse, [{ transform: 'translateX(0)', opacity: 1 }, { transform: 'translateX(420px)', opacity: 1 }], { duration: 650, easing: 'cubic-bezier(.5,0,.5,1)' });
+    const req = POST('reach/ping', { attempt: i, source: st.src, src_addr: srcOf() && st.srcAddr ? st.srcAddr : '', dest: st.dest, addr: target() });
+    const [res] = await Promise.all([req, out]);
+    st.res.push(res);
+    st.addr = res.addr || st.addr;
+    st.scope = res.scope || st.scope;
+    if (res.reply) {
+      if (ms) ms.textContent = `${res.ms.toFixed(1)} ms`;
+      anim($('#rc-ripple'), [{ r: 30, opacity: 0.9 }, { r: 70, opacity: 0 }], { duration: 700, easing: 'ease-out' });
+      anim($('#rc-dst'), [{ filter: 'drop-shadow(0 0 0 #4ade80)' }, { filter: 'drop-shadow(0 0 16px #4ade80)' }, { filter: 'drop-shadow(0 0 0 #4ade80)' }], { duration: 700 });
+      await anim(pulse, [{ transform: 'translateX(420px)', fill: '#4ade80' }, { transform: 'translateX(0)', fill: '#4ade80' }], { duration: 500, easing: 'cubic-bezier(.5,0,.5,1)' });
+    } else {
+      if (ms) ms.textContent = 'no reply';
+      anim($('#rc-flow'), [{ stroke: '#f87171', opacity: 1 }, { stroke: '#f87171', opacity: 0.2 }, { stroke: '#f87171', opacity: 1 }, { stroke: '#f87171', opacity: 0.2 }], { duration: 600 });
+      await anim(pulse, [{ transform: 'translateX(420px)', opacity: 1, fill: '#f87171' }, { transform: 'translateX(210px)', opacity: 0, fill: '#f87171' }], { duration: 500 });
+    }
+    setHTML($('#rc-out'), results());
+    for (const [k, c] of $('#rc-stage').querySelectorAll('.rc-step').entries()) if (k < st.res.length) c.classList.add(st.res[k].reply ? 'ok' : 'bad');
+  }
+  async function go() {
+    if (st.busy || blocked()) return;
+    st.busy = true; st.res = []; st.addr = ''; st.scope = ''; st.err = '';
+    render();
+    try {
+      for (let i = 1; i <= N; i++) {
+        const t0 = Date.now();
+        await attempt(i);
+        if (i < N) await sleep(Math.max(0, 1000 - (Date.now() - t0)) + 150);
+        if (!$('#rc')) return;
+      }
+    } catch (e) {
+      st.err = e.message || String(e);
+    } finally {
+      st.busy = false;
+      if ($('#rc')) render();
+    }
+  }
+  return {
+    async mount(el) {
+      el.innerHTML = r(html`${subTabs('network', 'reach')}<div class="page-head"><div><h1>Reachabilitizer</h1><div class="sub">Can this device reach that one? Ping from the master or an agent device</div></div></div><div class="stack" style="max-width:980px" id="rc"><div class="dim">Loading…</div></div>`);
+      st.d = await GET('reach');
+      const s0 = st.d.sources.find((x) => x.id === 'master');
+      st.src = s0 ? s0.id : st.d.sources[0]?.id || '';
+      render();
+    },
+    acts: {
+      'rc-src': (t) => { st.src = t.value; st.srcAddr = ''; render(); },
+      'rc-saddr': (t) => { st.srcAddr = t.value; render(); },
+      'rc-go': () => go(),
+    },
+  };
+}function NetMacPage() {
   const st = { d: null, q: '', f: 'all', on: 'all', priv: false, sel: new Set(), sort: 'ip', dir: 1 };
   const SORTS = {
     status: (m) => ['unknown', 'known', 'device'].indexOf(m.status),
