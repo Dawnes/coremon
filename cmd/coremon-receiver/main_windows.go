@@ -1039,7 +1039,7 @@ func (a *app) mainView() mainView {
 				v.reason = "Not connected: " + reason
 			}
 		case a.connected:
-			v.key, v.glyph, v.head = "green", "\uE73E", "All quiet"
+			v.key, v.glyph, v.head = "green", "\uE73E", "Nothing to report"
 		default:
 			v.head, v.reason = "Not connected", reason
 		}
