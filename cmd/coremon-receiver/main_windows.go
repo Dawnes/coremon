@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -48,7 +49,6 @@ const (
 	pauseTimer  = 3
 	headerH     = 64
 	menuMax     = 10
-	blinkFor    = 30 * time.Second
 )
 
 const (
@@ -79,6 +79,7 @@ const (
 	idExit
 	idVersion
 	idShow
+	idBlinkFor
 )
 
 const (
@@ -96,6 +97,7 @@ const (
 var (
 	popupModes = [][2]string{{"all", "All messages"}, {"red", "Only red (High and Urgent)"}, {"off", "Off"}}
 	soundModes = [][2]string{{"red", "Only red (High and Urgent)"}, {"all", "All messages"}, {"off", "Off"}}
+	blinkModes = [][2]string{{"10", "10 seconds"}, {"30", "30 seconds"}, {"120", "2 minutes"}, {"600", "10 minutes"}}
 )
 
 type win struct {
@@ -412,7 +414,7 @@ func (a *app) arrived(fresh []receiver.Msg) {
 		playSound(alias)
 	}
 	if !set.NoBlink {
-		a.blinkUntil = time.Now().Add(blinkFor)
+		a.blinkUntil = time.Now().Add(time.Duration(set.BlinkTime()) * time.Second)
 		call(pSetTimer, a.hwnd, blinkTimer, 500, 0)
 	}
 }
@@ -430,10 +432,11 @@ func (a *app) blink() {
 
 func (a *app) stopBlink() {
 	a.blinkUntil = time.Time{}
+	call(pKillTimer, a.hwnd, blinkTimer)
 	if a.blinkOff {
 		a.blinkOff = false
+		a.tray()
 	}
-	call(pKillTimer, a.hwnd, blinkTimer)
 }
 
 func (a *app) menu() {
@@ -692,7 +695,7 @@ func (a *app) winProc(h, m, wp, lp uintptr) uintptr {
 	switch uint32(m) {
 	case wmCommand:
 		id, code := loword(wp), hiword(wp)
-		if code == 0 || (code == cbnSelChange && (id == idPopups || id == idSound)) {
+		if code == 0 || (code == cbnSelChange && (id == idPopups || id == idSound || id == idBlinkFor)) {
 			a.command(w, id)
 		}
 		return 0
@@ -889,8 +892,8 @@ func (a *app) pairDone() {
 
 // ---- main window and settings window ----
 
-func (a *app) combo(w *win, id int, modes [][2]string, cur string, x, y int) {
-	h := a.ctl(w, id, "COMBOBOX", "", cbsDropList|wsVScroll|wsTabStop, 0, x, y, 250, 160, a.font)
+func (a *app) combo(w *win, id int, modes [][2]string, cur string, x, y, cw int) {
+	h := a.ctl(w, id, "COMBOBOX", "", cbsDropList|wsVScroll|wsTabStop, 0, x, y, cw, 160, a.font)
 	for i, m := range modes {
 		sendMsg(h, cbAddString, 0, up(m[1]))
 		if m[0] == cur {
@@ -899,8 +902,8 @@ func (a *app) combo(w *win, id int, modes [][2]string, cur string, x, y int) {
 	}
 }
 
-func (a *app) check(w *win, id int, text string, on bool, y int) {
-	h := a.ctl(w, id, "BUTTON", text, bsAutoCheck|wsTabStop, 0, 20, y, 440, 22, a.font)
+func (a *app) check(w *win, id int, text string, on bool, y, cw int) {
+	h := a.ctl(w, id, "BUTTON", text, bsAutoCheck|wsTabStop, 0, 20, y, cw, 22, a.font)
 	if on {
 		sendMsg(h, bmSetCheck, 1, 0)
 	}
@@ -913,7 +916,7 @@ func (a *app) showStatus() {
 		a.show(w, 0)
 		return
 	}
-	w := a.newWin("status", "Coremon Receiver", 460, 380, false)
+	w := a.newWin("status", "Coremon Receiver", 460, 380, true)
 	a.ctl(w, idShow, "BUTTON", "Show", wsTabStop, 0, 356, 102, 72, 28, a.font)
 	a.ctl(w, idUpd, "STATIC", "", ssNoPrefix, 0, 22, 214, 290, 22, a.font)
 	a.ctl(w, idInstall, "BUTTON", "Install update", wsTabStop, 0, 320, 210, 120, 28, a.font)
@@ -937,14 +940,17 @@ func (a *app) showSettings() {
 	a.mu.Lock()
 	set := a.st.Settings
 	a.mu.Unlock()
-	w := a.newWin("settings", "Coremon Receiver settings", 480, 420, false)
+	w := a.newWin("settings", "Coremon Receiver settings", 480, 420, true)
 	w.sub = "Settings for this PC"
 	a.ctl(w, 0, "STATIC", "Pop-ups", ssNoPrefix, 0, 20, 84, 180, 20, a.font)
-	a.combo(w, idPopups, popupModes, set.PopupMode(), 210, 80)
+	a.combo(w, idPopups, popupModes, set.PopupMode(), 210, 80, 250)
 	a.ctl(w, 0, "STATIC", "Sound", ssNoPrefix, 0, 20, 118, 180, 20, a.font)
-	a.combo(w, idSound, soundModes, set.SoundMode(), 210, 114)
-	a.check(w, idBlink, "Blink the tray icon for 30 seconds on a new message", !set.NoBlink, 150)
-	a.check(w, idAutostart, "Start with Windows", !set.NoAutostart, 176)
+	a.combo(w, idSound, soundModes, set.SoundMode(), 210, 114, 250)
+	a.check(w, idBlink, "Blink the tray icon for", !set.NoBlink, 150, 160)
+	a.combo(w, idBlinkFor, blinkModes, strconv.Itoa(set.BlinkTime()), 184, 148, 110)
+	call(pEnableWindow, w.ctrl[idBlinkFor], onOff(!set.NoBlink))
+	a.ctl(w, 0, "STATIC", "on a new message", ssNoPrefix, 0, 302, 153, 158, 20, a.font)
+	a.check(w, idAutostart, "Start with Windows", !set.NoAutostart, 176, 440)
 	a.ctl(w, idTest, "BUTTON", "Test pop-up", wsTabStop, 0, 20, 210, 110, 30, a.font)
 	a.ctl(w, idCheck, "BUTTON", "Check for updates", wsTabStop, 0, 138, 210, 130, 30, a.font)
 	a.ctl(w, idUpd, "STATIC", "", ssNoPrefix, 0, 278, 216, 182, 22, a.font)
@@ -1151,11 +1157,12 @@ func (a *app) statusCommand(w *win, id int) {
 		call(pDestroyWindow, w.hwnd)
 	case idSettings:
 		a.showSettings()
-	case idPopups, idSound, idBlink, idAutostart:
+	case idPopups, idSound, idBlink, idBlinkFor, idAutostart:
 		a.mu.Lock()
 		s := &a.st.Settings
 		s.Popups, s.Sound = sel(idPopups, popupModes), sel(idSound, soundModes)
 		s.NoBlink, s.NoAutostart = !checked(idBlink), !checked(idAutostart)
+		s.BlinkSecs, _ = strconv.Atoi(sel(idBlinkFor, blinkModes))
 		noAuto := s.NoAutostart
 		a.save()
 		a.mu.Unlock()
@@ -1163,8 +1170,8 @@ func (a *app) statusCommand(w *win, id int) {
 			setAutostart(!noAuto, a.exe)
 		}
 		if id == idBlink {
+			call(pEnableWindow, w.ctrl[idBlinkFor], onOff(checked(idBlink)))
 			a.stopBlink()
-			a.tray()
 		}
 	case idPauseHour:
 		a.setPause(time.Now().Add(time.Hour).Unix())

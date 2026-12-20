@@ -62,3 +62,11 @@ func TestState(t *testing.T) {
 		t.Fatal("unpaired")
 	}
 }
+
+func TestBlinkTime(t *testing.T) {
+	for in, want := range map[int]int{0: 30, 10: 10, 30: 30, 120: 120, 600: 600, 45: 30, -1: 30} {
+		if got := (Settings{BlinkSecs: in}).BlinkTime(); got != want {
+			t.Errorf("BlinkTime(%d) = %d, want %d", in, got, want)
+		}
+	}
+}

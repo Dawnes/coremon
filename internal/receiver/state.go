@@ -25,8 +25,18 @@ type Settings struct {
 	Popups      string `json:"popups,omitempty"` // off, red or all (default)
 	Sound       string `json:"sound,omitempty"`  // off, red (default) or all
 	NoBlink     bool   `json:"no_blink,omitempty"`
+	BlinkSecs   int    `json:"blink_secs,omitempty"` // 10, 30 (default), 120 or 600
 	NoAutostart bool   `json:"no_autostart,omitempty"`
 	PauseUntil  int64  `json:"pause_until,omitempty"`
+}
+
+var BlinkChoices = []int{10, 30, 120, 600}
+
+func (s Settings) BlinkTime() int {
+	if slices.Contains(BlinkChoices, s.BlinkSecs) {
+		return s.BlinkSecs
+	}
+	return 30
 }
 
 func (s Settings) PopupMode() string {
