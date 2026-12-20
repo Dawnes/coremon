@@ -126,7 +126,7 @@ func (s *Server) handleNotifyGet(w http.ResponseWriter, r *http.Request) {
 	}
 	s.ntf.mu.Unlock()
 	writeJSON(w, map[string]any{"targets": ts, "rules": rules, "events": notifyEventDefs, "sevs": sevNames[1:], "groups": groups, "devices": devs,
-		"waits": ruleWaits, "repeats": ruleRepeats, "no_link": n.NoLink, "public_url": n.PublicURL,
+		"waits": ruleWaits, "repeats": ruleRepeats, "no_link": n.NoLink, "public_url": n.PublicURL, "receivers": s.rcv.count(),
 		"quiet": n.Quiet, "quiet_sched": quietList(n.QuietSch), "quiet_all": n.QuietAll, "report": n.Report, "report_at": n.ReportAt, "report_days": cleanDays(n.RepDays), "report_silent": n.RepSilent, "tz": tz,
 		"throttle_n": n.ThrottleN, "throttle_min": n.ThrottleM,
 		"limits": map[string]int{"throttle_n": maxThrottleN, "throttle_min": maxThrottleM, "rules": maxRules, "repeat_max": maxRepeatN}})
@@ -191,9 +191,9 @@ func targetFrom(old *NotifyTarget, req notifyTargetReq, checkTopic bool) (*Notif
 	if old.Type == notifyWebhook {
 		return webhookFrom(old, req, checkTopic)
 	}
-	if old.Type == notifyLog {
+	if old.Type == notifyLog || old.Type == notifyReceiver {
 		t := *old
-		t.On = req.On
+		t.On, t.NoLink = req.On, false
 		return &t, nil
 	}
 	t := *old
@@ -459,6 +459,15 @@ func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 		s.ntf.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: "test", Title: m.Title, Body: m.Body, Status: "logged"})
 		s.ntf.dirty = true
 		send = func(*NotifyTarget, notifyMsg) (bool, error) { return false, nil }
+	}
+	if t.Type == notifyReceiver {
+		send = func(t *NotifyTarget, m notifyMsg) (bool, error) {
+			m.Event = "test"
+			if s.rcv.push(m) == 0 {
+				return true, errors.New("no Coremon Receiver is paired")
+			}
+			return false, nil
+		}
 	}
 	s.ntf.mu.Unlock()
 	_, err = send(t, m)

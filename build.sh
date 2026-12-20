@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds, signs and packages one release track: ./build.sh agent|master <version>
+# Builds, signs and packages one release track: ./build.sh agent|master|receiver <version>
 
 set -eu
 cd "$(dirname "$0")"
@@ -8,7 +8,7 @@ TRACK="${1:-}"
 VERSION="${2:-}"
 ARCHES="${ARCHES:-amd64 arm64}"
 REPO="${COREMON_REPO:-}"
-case "$TRACK" in agent|master) ;; *) echo "usage: $0 agent|master VERSION" >&2; exit 2 ;; esac
+case "$TRACK" in agent|master|receiver) ;; *) echo "usage: $0 agent|master|receiver VERSION" >&2; exit 2 ;; esac
 echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "version must be X.Y.Z" >&2; exit 2; }
 
 rm -rf dist
@@ -24,12 +24,8 @@ go vet ./...
 go test ./...
 
 if [ "$TRACK" = agent ]; then KIND=core; BIN=coremon-agent; PKG=./cmd/coremon-agent
+elif [ "$TRACK" = receiver ]; then KIND=receiver; BIN=coremon-receiver.exe; PKG=./cmd/coremon-receiver
 else KIND=master; BIN=coremon-master; PKG=./cmd/coremon-master; fi
-
-for A in $ARCHES; do
-  echo "Building $BIN $VERSION linux/$A ..."
-  gobuild "$A" "$PKG" "dist/release/$KIND/$VERSION/linux-$A/$BIN"
-done
 
 go build -o dist/coremon-sign ./cmd/coremon-sign
 if [ -z "${COREMON_SIGNING_KEY:-}" ] && [ ! -f keys/signing.key ]; then
@@ -37,11 +33,30 @@ if [ -z "${COREMON_SIGNING_KEY:-}" ] && [ ! -f keys/signing.key ]; then
   echo "Creating local signing key in keys/ ..."
   dist/coremon-sign keygen -key keys/signing.key -pub keys/signing.pub
 fi
+
+if [ "$TRACK" = receiver ]; then
+  # Windows 11 x64 only; -H windowsgui: no console window. The release key
+  # is built in: the Receiver only installs updates signed with it.
+  PLATS=windows-amd64
+  RKEY="$(dist/coremon-sign pubkey -key keys/signing.key)"
+  echo "Building $BIN $VERSION windows/amd64 ..."
+  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w -X main.version=$VERSION -X main.releaseKey=$RKEY" \
+    -o "dist/release/$KIND/$VERSION/windows-amd64/$BIN" "$PKG"
+else
+  PLATS=""
+  for A in $ARCHES; do
+    echo "Building $BIN $VERSION linux/$A ..."
+    gobuild "$A" "$PKG" "dist/release/$KIND/$VERSION/linux-$A/$BIN"
+    PLATS="$PLATS linux-$A"
+  done
+fi
+
 dist/coremon-sign release -key keys/signing.key -dir dist/release
 
-for A in $ARCHES; do
-  cp "dist/release/$KIND/$VERSION/linux-$A/$BIN" "dist/assets/$BIN-$VERSION-linux-$A"
-  cp "dist/release/$KIND/$VERSION/linux-$A/$BIN.sig" "dist/assets/$BIN-$VERSION-linux-$A.sig"
+for P in $PLATS; do
+  STEM="${BIN%.exe}"; EXT="${BIN#$STEM}"
+  cp "dist/release/$KIND/$VERSION/$P/$BIN" "dist/assets/$STEM-$VERSION-$P$EXT"
+  cp "dist/release/$KIND/$VERSION/$P/$BIN.sig" "dist/assets/$STEM-$VERSION-$P$EXT.sig"
 done
 
 if [ "$TRACK" = master ]; then

@@ -93,6 +93,7 @@ type Server struct {
 	loc           localState
 	up            upstreamState
 	ntf           notifyState
+	rcv           receivers
 	sysm          sysmonState
 	net           netScanState
 	ports         portState
@@ -230,6 +231,7 @@ func New(cfg Config) (*Server, error) {
 	// files before new results start trimming the oldest slots.
 	s.archiveHistory(time.Now())
 	s.loadNotify()
+	s.loadReceivers()
 	s.loadSysmon()
 	s.loadNetScan()
 	s.loadPorts()
@@ -386,6 +388,12 @@ func (s *Server) routes() http.Handler {
 		mux.HandleFunc(m+" /api/push/{secret}/fail", s.handlePush(true))
 	}
 
+	mux.HandleFunc("GET /api/receiver/hello", s.handleReceiverHello)
+	mux.HandleFunc("POST /api/receiver/pair", s.handleReceiverPair)
+	mux.HandleFunc("GET /api/receiver/poll", s.handleReceiverPoll)
+	mux.HandleFunc("POST /api/receiver/unpair", s.handleReceiverUnpair)
+	mux.HandleFunc("GET /api/receiver/update", s.handleReceiverUpdate)
+
 	mux.HandleFunc("GET /api/ui/session", s.handleSession)
 	mux.HandleFunc("POST /api/ui/login", s.handleLogin)
 	mux.HandleFunc("POST /api/ui/login/code", s.handleLoginCode)
@@ -447,6 +455,10 @@ func (s *Server) routes() http.Handler {
 	view("GET /api/ui/severity", s.handleSeverityGet)
 	change("GET /api/ui/system", s.handleSystem)
 	change("GET /api/ui/reach", s.handleReachGet)
+	change("GET /api/ui/receivers", s.handleReceiversGet)
+	change("POST /api/ui/receivers/code", s.handleReceiverCode)
+	change("POST /api/ui/receivers/code/cancel", s.handleReceiverCodeCancel)
+	change("POST /api/ui/receivers/remove", s.handleReceiverRemove)
 	change("POST /api/ui/reach/ping", s.handleReachPing)
 	change("POST /api/ui/reach/rdns", s.handleReachRDNS)
 	change("POST /api/ui/notify/webhook", s.handleWebhookAdd)

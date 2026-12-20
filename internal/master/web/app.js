@@ -4469,7 +4469,10 @@ function SettingsUpdates() {
     setHTML($('#r-master'), html`<div class="panel panel-pad"><h2>Master (this website)</h2>
       <div class="row"><span class="muted">Installed</span><span class="ver">${m.version}</span>
         ${m.update ? html`<span class="badge upd">${m.latest} available</span>${m.test ? html`<span class="badge info" title="Built and signed for testing; not published on GitHub">test build</span>` : ''}${ifChange(html`<button class="btn primary sm" data-act="master-update">${icon('up')} Update master to ${m.latest}</button>`)}` : html`<span class="badge ok">${icon('check')} latest</span>`}</div>
-      ${releasedLabel() ? html`<div class="row" style="margin-top:8px"><span class="muted">Released</span><span>${releasedLabel().replace('Released: ', '')}</span></div>` : ''}</div>`);
+      ${releasedLabel() ? html`<div class="row" style="margin-top:8px"><span class="muted">Released</span><span>${releasedLabel().replace('Released: ', '')}</span></div>` : ''}
+      <div class="row" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><span class="muted">Coremon Receiver</span>
+        ${ix.receiver_latest ? html`<span class="ver">${ix.receiver_latest}</span><a class="btn sm" href="${ix.receiver_url}" rel="noopener">${icon('down')} Download</a>` : html`<span class="dim small">not published yet</span>`}</div>
+      <div class="dim small" style="margin-top:4px">The Windows tray app for notifications (Settings → Notifications → Receiver). Paired apps update themselves from Check for updates.</div></div>`);
     const onVer = (v) => agents.filter((a) => a.core_version === v).length;
     setHTML($('#r-agents'), html`<div class="panel panel-pad"><h2>Agent versions <span class="muted small">— last ${repo.core.length || 0} kept on the master</span></h2>
       ${repo.core.length ? html`<table class="tbl"><thead><tr><th>Version</th><th>Published</th><th>Platforms</th><th>Devices</th></tr></thead>
@@ -5327,12 +5330,12 @@ function SettingsUpstream() {
 
 const NOTIFY_PRIO = [[1, 'Min'], [2, 'Low'], [3, 'Default'], [4, 'High'], [5, 'Urgent']];
 const NOTIFY_EVENT = { agent: 'Agent disconnected', ping: 'Ping timeout', service: 'Service down', resource: 'Disk or memory alert', updates: 'Updates available', security: 'Critical updates available', reboot: 'Reboot required', report: 'Daily report', test: 'Test message', outage: 'Delay note' };
-const NOTIFIER = { ntfy: 'ntfy', pushover: 'Pushover', log: 'Log only' };
+const NOTIFIER = { ntfy: 'ntfy', pushover: 'Pushover', receiver: 'Receiver', log: 'Log only' };
 const SEV_NAMES = ['', 'Info', 'Warning', 'Critical', 'Emergency'];
 const NT_DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 const ntMinutes = (m) => (m < 60 ? `${m} min` : `${m / 60} hour${m === 60 ? '' : 's'}`);
 function SettingsNotify() {
-  const st = { d: null, test: {}, tab: '', pane: 'router', rules: [], quiet: [], tried: null };
+  const st = { d: null, test: {}, tab: '', pane: 'router', rules: [], quiet: [], tried: null, rc: null };
   const target = (id) => st.d.targets.find((t) => t.id === id);
   const form = () => $('#nt form');
   const fld = (id, name) => form()?.elements[`${id}-${name}`];
@@ -5428,6 +5431,40 @@ function SettingsNotify() {
       <div class="dim small">Acts like a real endpoint, quiet hours and the limit included, so the log shows what a phone would have received and when. Handy for trying rules, or to keep a record of minor events.</div>
       ${testRow(t.id)}
     </div>`;
+  }
+
+  function receiverPanel(t) {
+    return html`<div class="panel panel-pad nt-target ${t.on ? 'is-on' : ''}" data-id="${t.id}" role="tabpanel">
+      ${head(t, 'Coremon Receiver: the Windows tray app that shows messages on your PC')}
+      <div class="dim small rc-intro">Every paired PC gets every message sent here. A PC that is off or asleep gets what it missed when it connects again, for up to 24 hours (at most 100 messages). High and Urgent show red in the tray, the others amber.</div>
+      <div id="rc-apps" class="rc-apps"></div>
+      <div class="rc-sep"></div>
+      ${testRow(t.id)}
+    </div>`;
+  }
+  function renderReceivers() {
+    const box = $('#rc-apps'), d = st.rc;
+    if (!box || !d) return;
+    const code = d.code && d.code_until * 1000 > Date.now() ? d.code : '';
+    const left = code ? Math.max(0, Math.ceil((d.code_until * 1000 - Date.now()) / 60000)) : 0;
+    setHTML(box, html`
+      ${d.apps.length ? html`<table class="tbl"><thead><tr><th>PC</th><th>Windows user</th><th>Paired</th><th>Last seen</th><th>Version</th><th></th></tr></thead>
+        <tbody>${d.apps.map((a) => html`<tr><td><span class="dot ${a.connected ? 'on' : 'unk'}" title="${a.connected ? 'Connected' : 'Not connected'}"></span> <b>${a.host}</b>${a.waiting ? html` <span class="dim small">(${a.waiting} waiting)</span>` : ''}</td>
+          <td>${a.user}</td><td class="muted small">${fmtDate(a.paired)}<div class="dim">by ${a.paired_by}</div></td>
+          <td class="muted small">${a.connected ? html`<span class="c-green">connected</span>` : a.seen ? when(a.seen, '') : '—'}${a.ip ? html`<div class="dim mono">${a.ip}</div>` : ''}</td>
+          <td class="mono small">${a.version || '—'}</td>
+          <td style="text-align:right"><button type="button" class="btn sm danger ghost" data-act="rc-del" data-id="${a.id}" data-name="${a.host}">${icon('trash')} Remove</button></td></tr>`)}</tbody></table>`
+        : html`<div class="muted">No Receiver is paired yet.</div>`}
+      <div class="row" style="gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap">
+        ${d.apps.length >= d.max ? html`<span class="dim small">${d.max} Receivers are paired: remove one to pair another.</span>`
+          : code ? html`<span class="muted small">Pairing code</span><span class="mono rc-code">${code}</span><span class="dim small">valid ${left} more minute${left === 1 ? '' : 's'}, once</span><button type="button" class="btn sm ghost" data-act="rc-cancel">Cancel</button>`
+          : html`<button type="button" class="btn" data-act="rc-code">${icon('plus')} Pair app</button>`}
+        ${d.latest ? html`<a class="btn ghost sm" href="${d.latest.url}" rel="noopener">${icon('down')} Download Receiver ${d.latest.version}</a>` : ''}</div>
+      ${code ? html`<div class="dim small" style="margin-top:8px">In the Receiver on your PC, enter the master address <span class="mono">${d.address}</span> and this code.</div>` : ''}`);
+  }
+  async function loadReceivers() {
+    try { st.rc = await GET('receivers'); } catch { st.rc = null; }
+    renderReceivers();
   }
 
   const whRow = (id, h) => html`<div class="row wh-h" data-id="${id}" style="gap:8px">
@@ -5612,7 +5649,7 @@ function SettingsNotify() {
         <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><div class="nt-tabs" id="nt-tabs" role="tablist" style="--n:${d.targets.length};--i:0"><span class="nt-slider"></span>
           ${d.targets.map((t) => html`<button type="button" class="nt-tab" role="tab" data-act="nt-tab" data-id="${t.id}"><span class="nt-dot"></span>${tName(t)}</button>`)}</div>
           ${d.targets.filter((t) => t.type === 'webhook').length < 5 ? html`<button type="button" class="btn sm" data-act="wh-add" title="Add a webhook endpoint (at most 5)">${icon('plus')} Webhook</button>` : ''}</div>
-        ${d.targets.map((t) => (t.type === 'pushover' ? pushoverPanel(t) : t.type === 'log' ? logPanel(t) : t.type === 'webhook' ? webhookPanel(t) : ntfyPanel(t)))}
+        ${d.targets.map((t) => (t.type === 'pushover' ? pushoverPanel(t) : t.type === 'log' ? logPanel(t) : t.type === 'receiver' ? receiverPanel(t) : t.type === 'webhook' ? webhookPanel(t) : ntfyPanel(t)))}
       </div>
 
       <div class="nt-pane stack" data-pane="router">
@@ -5681,7 +5718,7 @@ function SettingsNotify() {
   const val = (id, name) => fld(id, name)?.value ?? '';
   const whHeaders = (id) => [...document.querySelectorAll(`.wh-h[data-id="${id}"]`)].map((r) => ({ name: r.querySelector('[data-k=n]').value.trim(), value: r.querySelector('[data-k=v]').value }))
     .filter((h) => h.name || h.value);
-  const targetBody = (id) => (id === 'log' ? { id, on: fld(id, 'on').checked } : target(id)?.type === 'webhook'
+  const targetBody = (id) => (id === 'log' ? { id, on: fld(id, 'on').checked } : id === 'receiver' ? { id, on: fld(id, 'on').checked } : target(id)?.type === 'webhook'
     ? { id, on: fld(id, 'on').checked, no_link: !fld(id, 'link').checked, name: val(id, 'name').trim(), url: val(id, 'url').trim(), insecure: fld(id, 'insecure').checked,
       headers: whHeaders(id), secret: val(id, 'secret'), secret_clear: !!fld(id, 'secret_clear')?.checked }
     : id === 'pushover'
@@ -5743,6 +5780,7 @@ function SettingsNotify() {
       st.d = d;
       if (first) build();
       else statusAll();
+      loadReceivers();
     },
     acts: {
       onoff: (t) => { const l = t.closest('.bigswitch'); l.classList.toggle('on', t.checked); l.querySelector('.state').textContent = t.checked ? 'On' : 'Off'; t.closest('.nt-target')?.classList.toggle('is-on', t.checked); status(t.dataset.id); dot(t.dataset.id); },
@@ -5765,6 +5803,13 @@ function SettingsNotify() {
         const box = $(`#wh-hs-${b.dataset.id}`);
         if (box.querySelectorAll('.wh-h').length < 5) box.insertAdjacentHTML('beforeend', r(whRow(b.dataset.id)));
         if (box.querySelectorAll('.wh-h').length >= 5) b.remove();
+      },
+      'rc-code': async () => { st.rc = { ...st.rc, ...(await POST('receivers/code', {})) }; renderReceivers(); },
+      'rc-cancel': async () => { await POST('receivers/code/cancel', {}); st.rc = { ...st.rc, code: '', code_until: 0 }; renderReceivers(); },
+      'rc-del': async (b) => {
+        if (!(await confirmBox(`Remove the Receiver on ${b.dataset.name}?`, 'It is disconnected at once and has to be paired again to receive messages.', { okText: 'Remove', danger: true }))) return;
+        await POST('receivers/remove', { id: b.dataset.id });
+        loadReceivers();
       },
       'wh-add': async () => {
         if (pageDirty()) { toast('Save your changes first', '', true); return; }

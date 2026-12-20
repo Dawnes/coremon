@@ -564,6 +564,19 @@ func (s *Server) deliver(cfg *NotifySettings, at time.Time) {
 
 			var perm bool
 			var err error
+			if t.Type == notifyReceiver {
+				apps := s.rcv.push(*m)
+				n.mu.Lock()
+				n.remove(m.Seq)
+				e := notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "sent"}
+				if apps == 0 {
+					e.Status, e.Error = "failed", "no Coremon Receiver is paired"
+				}
+				n.logEntry(e)
+				n.dirty = true
+				n.mu.Unlock()
+				continue
+			}
 			if t.Type == notifyLog {
 				n.mu.Lock()
 				n.remove(m.Seq)
@@ -674,6 +687,8 @@ func serviceName(typ string) string {
 		return "Pushover"
 	case notifyLog:
 		return "Log only"
+	case notifyReceiver:
+		return "Receiver"
 	}
 	return typ
 }

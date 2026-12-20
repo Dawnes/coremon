@@ -33,6 +33,7 @@ type Index struct {
 	Generated string    `json:"generated"`
 	Master    []Release `json:"master"`
 	Agent     []Release `json:"agent"`
+	Receiver  []Release `json:"receiver,omitempty"` // Coremon Receiver, the Windows tray app
 }
 
 type Release struct {
@@ -54,6 +55,8 @@ func TrackInfo(track string) (kind, name string, err error) {
 		return "core", "coremon-agent", nil
 	case "master":
 		return "master", "coremon-master", nil
+	case "receiver":
+		return "receiver", "coremon-receiver.exe", nil
 	}
 	return "", "", fmt.Errorf("unknown track %q", track)
 }
@@ -83,12 +86,9 @@ func (idx *Index) Add(track string, r Release) error {
 	if !VersionRe.MatchString(r.Version) {
 		return fmt.Errorf("invalid version %q", r.Version)
 	}
-	list := &idx.Agent
-	keep := KeepAgents
-	if track == "master" {
-		list, keep = &idx.Master, keepMasters
-	} else if track != "agent" {
-		return fmt.Errorf("unknown track %q", track)
+	list, keep, err := idx.track(track)
+	if err != nil {
+		return err
 	}
 	out := []Release{r}
 	for _, e := range *list {
@@ -106,11 +106,9 @@ func (idx *Index) Add(track string, r Release) error {
 }
 
 func (idx *Index) Remove(track, version string) error {
-	list := &idx.Agent
-	if track == "master" {
-		list = &idx.Master
-	} else if track != "agent" {
-		return fmt.Errorf("unknown track %q", track)
+	list, _, err := idx.track(track)
+	if err != nil {
+		return err
 	}
 	out := (*list)[:0:0]
 	for _, e := range *list {
@@ -123,6 +121,26 @@ func (idx *Index) Remove(track, version string) error {
 	}
 	*list = out
 	return nil
+}
+
+func (idx *Index) track(track string) (*[]Release, int, error) {
+	switch track {
+	case "agent":
+		return &idx.Agent, KeepAgents, nil
+	case "master":
+		return &idx.Master, keepMasters, nil
+	case "receiver":
+		return &idx.Receiver, keepMasters, nil
+	}
+	return nil, 0, fmt.Errorf("unknown track %q", track)
+}
+
+func (idx *Index) List(track string) []Release {
+	l, _, err := idx.track(track)
+	if err != nil {
+		return nil
+	}
+	return *l
 }
 
 var verSegRe = regexp.MustCompile(`\d+|[^\d]+`)

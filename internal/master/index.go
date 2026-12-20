@@ -41,6 +41,8 @@ type indexStatus struct {
 	Error        string         `json:"error,omitempty"`
 	Agents       []indexVersion `json:"agents"`
 	MasterLatest string         `json:"master_latest"`
+	Receiver     string         `json:"receiver_latest,omitempty"`
+	ReceiverURL  string         `json:"receiver_url,omitempty"`
 	Syncing      bool           `json:"syncing"`
 }
 
@@ -51,6 +53,8 @@ type indexSync struct {
 	hc    *http.Client
 	kick  chan struct{}
 	offer *masterOffer
+
+	rcvOffer *masterOffer // the newest Coremon Receiver (windows-amd64)
 }
 
 func newIndexSync() *indexSync {
@@ -220,8 +224,20 @@ func (s *Server) syncIndex() (err error) {
 	s.pruneMaster(masterLatest)
 	s.repo.scan()
 
+	var rcv *masterOffer
+	for _, r := range idx.Receiver {
+		if a, ok := r.Assets["windows-amd64"]; ok && release.VersionRe.MatchString(r.Version) && (rcv == nil || versionLess(rcv.Version, r.Version)) &&
+			(strings.HasPrefix(a.URL, "https://") || s.cfg.IndexURL != "") {
+			rcv = &masterOffer{Version: r.Version, Plat: "windows-amd64", Asset: a}
+		}
+	}
+
 	s.idx.mu.Lock()
-	s.idx.st.Agents, s.idx.st.MasterLatest, s.idx.offer = views, masterLatest, offer
+	s.idx.st.Agents, s.idx.st.MasterLatest, s.idx.offer, s.idx.rcvOffer = views, masterLatest, offer, rcv
+	s.idx.st.Receiver, s.idx.st.ReceiverURL = "", ""
+	if rcv != nil {
+		s.idx.st.Receiver, s.idx.st.ReceiverURL = rcv.Version, rcv.Asset.URL
+	}
 	s.idx.mu.Unlock()
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))

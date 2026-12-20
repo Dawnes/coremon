@@ -703,7 +703,7 @@ func TestNotifyLogOnly(t *testing.T) {
 	cfg.Targets = []*NotifyTarget{{Type: notifyLog, On: true}}
 	cfg.Rules = []*NotifyRule{{Name: "Log", On: true, Events: []string{"ping"}, MinSev: sevInfo, Recover: true, Send: []RuleSend{{"log", 3}}}}
 	cfg.normalize()
-	if lt := cfg.target("log"); lt == nil || !lt.On || len(cfg.Targets) != 3 {
+	if lt := cfg.target("log"); lt == nil || !lt.On || len(cfg.Targets) != 4 || cfg.Targets[3] != lt || cfg.Targets[2].Type != notifyReceiver {
 		t.Fatalf("targets: %+v", cfg.Targets)
 	}
 	sent := 0
@@ -812,7 +812,7 @@ func TestWebhookAddDelete(t *testing.T) {
 	n.Rules = []*NotifyRule{{ID: "r_00000001", Name: "Only", On: true, Events: []string{"ping"}, Send: []RuleSend{{ids[0], 3}}},
 		{ID: "r_00000002", Name: "Both", On: true, Events: []string{"ping"}, Send: []RuleSend{{ids[1], 3}, {"ntfy", 3}}}}
 	s.st.mu.Unlock()
-	if last.Type != notifyLog || len(n.Targets) != 8 {
+	if last.Type != notifyLog || len(n.Targets) != 9 || n.Targets[7].Type != notifyReceiver {
 		t.Fatalf("order: last %s, %d targets", last.Type, len(n.Targets))
 	}
 	if code, body := c.do("POST", "/api/ui/notify/webhook/delete", `{"id":"`+ids[0]+`"}`); code != 409 || !strings.Contains(body, "Only") {

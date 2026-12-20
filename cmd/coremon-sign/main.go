@@ -29,7 +29,7 @@ func main() {
 	key := fs.String("key", "keys/signing.key", "private key file (or set COREMON_SIGNING_KEY)")
 	pub := fs.String("pub", "keys/signing.pub", "public key file (keygen)")
 	dir := fs.String("dir", "", "release directory")
-	track := fs.String("track", "", "index: agent or master")
+	track := fs.String("track", "", "index: agent, master or receiver")
 	version := fs.String("version", "", "index: version to add")
 	base := fs.String("base", "", "index: download URL prefix of the release assets")
 	in := fs.String("in", "versions.json", "index: current index (may be missing)")
@@ -62,7 +62,7 @@ func main() {
 		}
 		priv := loadKey(*key)
 		n := 0
-		for _, tr := range []string{"agent", "master"} {
+		for _, tr := range []string{"agent", "master", "receiver"} {
 			kind, name, _ := release.TrackInfo(tr)
 			files, _ := filepath.Glob(filepath.Join(*dir, kind, "*", "*", name))
 			for _, f := range files {
@@ -90,7 +90,8 @@ func main() {
 
 func AssetName(track, version, plat string) string {
 	_, name, _ := release.TrackInfo(track)
-	return fmt.Sprintf("%s-%s-%s", name, version, plat)
+	stem := strings.TrimSuffix(name, ".exe")
+	return fmt.Sprintf("%s-%s-%s%s", stem, version, plat, name[len(stem):])
 }
 
 func index(priv ed25519.PrivateKey, track, version, dir, base, in, out string) error {
@@ -154,12 +155,8 @@ func index(priv ed25519.PrivateKey, track, version, dir, base, in, out string) e
 	if err := os.WriteFile(out+".sig", []byte(release.SignIndex(priv, b)+"\n"), 0o644); err != nil {
 		return err
 	}
-	list := idx.Agent
-	if track == "master" {
-		list = idx.Master
-	}
 	vs := []string{}
-	for _, e := range list {
+	for _, e := range idx.List(track) {
 		vs = append(vs, e.Version)
 	}
 	plats := []string{}

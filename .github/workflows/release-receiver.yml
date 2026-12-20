@@ -1,0 +1,51 @@
+# Builds, signs and publishes a Coremon Receiver release (the Windows tray app) when a receiver-v* tag is pushed.
+
+name: release-receiver
+
+on:
+  push:
+    tags: ["receiver-v*.*.*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-index # never update the index twice at the same time
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable # newest Go release; go.mod only sets the minimum
+          check-latest: true
+          cache: false
+
+      - name: Build, test, sign
+        env:
+          COREMON_SIGNING_KEY: ${{ secrets.COREMON_SIGNING_KEY }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#receiver-v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          sh ./build.sh receiver "$VERSION"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/assets/* \
+            --repo "$GITHUB_REPOSITORY" --title "Coremon Receiver $VERSION" --latest=false \
+            --notes "Coremon Receiver $VERSION: the Windows tray app for notifications. Download coremon-receiver-$VERSION-windows-amd64.exe; pair it in Coremon under Settings > Notifications > Receiver."
+
+      - name: Update version index
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COREMON_SIGNING_KEY: ${{ secrets.COREMON_SIGNING_KEY }}
+        run: sh ./deploy/update-index.sh receiver "$VERSION"

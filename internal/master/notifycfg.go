@@ -17,7 +17,8 @@ import (
 const (
 	notifyNtfy     = "ntfy"
 	notifyPushover = "pushover"
-	notifyLog      = "log" // writes to Activity → Notifications only
+	notifyLog      = "log"      // writes to Activity → Notifications only
+	notifyReceiver = "receiver" // every paired Coremon Receiver (receiver.go)
 
 	authNone  = "none"
 	authToken = "token"
@@ -78,7 +79,7 @@ type NotifyTarget struct {
 	Secret   string      `json:"secret,omitempty"`
 }
 
-var notifyTypes = []string{notifyNtfy, notifyPushover, notifyWebhook, notifyLog} // the order of the endpoint tabs
+var notifyTypes = []string{notifyNtfy, notifyPushover, notifyWebhook, notifyReceiver, notifyLog} // the order of the endpoint tabs
 
 type RuleSend struct {
 	Target string `json:"target"`
