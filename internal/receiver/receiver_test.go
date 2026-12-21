@@ -7,20 +7,20 @@ import (
 
 func TestNormAddress(t *testing.T) {
 	for in, want := range map[string]string{
-		"192.168.1.10":                 "https://192.168.1.10:8443",
+		"192.168.1.10":                 "https://192.168.1.10:8444",
 		" coremon.home:8443 ":          "https://coremon.home:8443",
-		"https://coremon.home/#/cards": "https://coremon.home:8443",
+		"https://coremon.home/#/cards": "https://coremon.home:8444",
 		"[fd00::5]:443":                "https://[fd00::5]:443",
-		"fd00::5":                      "https://[fd00::5]:8443",
+		"fd00::5":                      "https://[fd00::5]:8444",
 	} {
 		if got, err := NormAddress(in); err != nil || got != want {
 			t.Errorf("%q: %q %v", in, got, err)
 		}
 	}
 	for in, want := range map[string]string{
-		"https://192.168.1.10:8443": "192.168.1.10",
-		"https://coremon.home:443":  "coremon.home:443",
-		"https://[fd00::5]:8443":    "fd00::5",
+		"https://192.168.1.10:8444": "192.168.1.10",
+		"https://coremon.home:8443": "coremon.home:8443",
+		"https://[fd00::5]:8444":    "fd00::5",
 	} {
 		if got := ShowAddress(in); got != want {
 			t.Errorf("show %q: %q", in, got)

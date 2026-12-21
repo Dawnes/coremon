@@ -8,13 +8,14 @@ package master
 //
 // Trust: the app pins the master's own Coremon CA. At pairing it proves which
 // CA it saw with an HMAC keyed with the pairing code, so a connection that is
-// intercepted (another CA) cannot pair.
+// intercepted (another CA) cannot pair; the master answers with its own HMAC
+// (rcvproto.Confirm), so whoever answers without knowing the code cannot
+// become the app's master. Pairing errors say no more than "Pairing failed."
 
 import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -72,6 +73,7 @@ type rcvApp struct {
 	IP        string   `json:"ip,omitempty"`
 	Seq       int64    `json:"seq"`
 	Queue     []rcvMsg `json:"queue,omitempty"`
+	OldPort   bool     `json:"-"` // TRANSITION-8444: its last poll came in on the website port
 }
 
 type rcvFile struct {
@@ -214,11 +216,16 @@ func (s *Server) handleReceiverHello(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleReceiverPair(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Proof   string `json:"proof"`
+		Nonce   string `json:"nonce"`
 		Host    string `json:"host"`
 		User    string `json:"user"`
 		Version string `json:"version"`
 	}
 	if !readJSON(w, r, &req, 4096) {
+		return
+	}
+	if !rcvproto.ValidNonce(req.Nonce) {
+		http.Error(w, "Pairing failed.", http.StatusBadRequest)
 		return
 	}
 	der, _, err := s.caDER()
@@ -232,7 +239,7 @@ func (s *Server) handleReceiverPair(w http.ResponseWriter, r *http.Request) {
 	if c == nil || time.Now().After(c.until) {
 		rc.code = nil
 		rc.mu.Unlock()
-		http.Error(w, "no pairing code is active: create one in Coremon under Settings → Notifications → Receiver", http.StatusForbidden)
+		http.Error(w, "Pairing failed.", http.StatusForbidden)
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(strings.ToLower(req.Proof)), []byte(rcvproto.Proof(c.code, der))) != 1 {
@@ -241,7 +248,7 @@ func (s *Server) handleReceiverPair(w http.ResponseWriter, r *http.Request) {
 			rc.code = nil
 		}
 		rc.mu.Unlock()
-		http.Error(w, "the pairing code is wrong, or the connection to the master is being intercepted", http.StatusForbidden)
+		http.Error(w, "Pairing failed.", http.StatusForbidden)
 		return
 	}
 	if len(rc.f.Apps) >= maxReceivers {
@@ -263,27 +270,28 @@ func (s *Server) handleReceiverPair(w http.ResponseWriter, r *http.Request) {
 	rc.save()
 	rc.mu.Unlock()
 	s.audit.write(c.by, clientIP(r), "receiver.paired", a.Host, "Coremon Receiver paired: "+a.Host+`\`+a.User)
-	writeJSON(w, map[string]any{"id": a.ID, "token": tok, "key": base64.StdEncoding.EncodeToString(s.repo.pub), "master_url": s.receiverAddress(r)})
+	writeJSON(w, map[string]any{"id": a.ID, "token": tok, "confirm": rcvproto.Confirm(c.code, der, req.Nonce, a.ID, tok), "master_url": s.receiverWebsite(r)})
 }
 
-func (s *Server) receiverAddress(r *http.Request) string {
+// receiverWebsite is the website the Receiver's Open Coremon button opens.
+func (s *Server) receiverWebsite(r *http.Request) string {
 	s.st.mu.Lock()
 	u := s.st.st.Settings.MasterURL
 	s.st.mu.Unlock()
 	if u == "" {
-		u = "https://" + r.Host
+		u = s.derivedURL(r)
 	}
 	return strings.TrimRight(u, "/")
 }
 
-// receiverShowAddress is what to type in the Receiver: the host, with the port only
-// when it is not 8443 or 443 (the Receiver always connects on 8443 by itself).
+// receiverShowAddress is what to type in the Receiver: the host, with the port
+// only when it is not 8444 (the Receiver's own default).
 func receiverShowAddress(u string) string {
 	p, err := url.Parse(u)
 	if err != nil || p.Host == "" {
 		return strings.TrimPrefix(u, "https://")
 	}
-	if port := p.Port(); port != "" && port != "8443" && port != "443" {
+	if port := p.Port(); port != "" && port != defaultOutsidePort {
 		return p.Host
 	}
 	return p.Hostname()
@@ -326,6 +334,7 @@ func (s *Server) handleReceiverPoll(w http.ResponseWriter, r *http.Request) {
 		a.Host, changed = h, true
 	}
 	a.Seen, a.IP = time.Now().Unix(), clientIP(r)
+	a.OldPort = onOldPort(r) // TRANSITION-8444
 	a.prune(time.Now())
 	if changed || time.Since(rc.saved) > receiverSeenSave {
 		rc.save()
@@ -372,7 +381,11 @@ func (s *Server) handleReceiverPoll(w http.ResponseWriter, r *http.Request) {
 		latest = o.Version
 	}
 	s.idx.mu.Unlock()
-	writeJSON(w, map[string]any{"msgs": msgs, "master": s.cfg.Version, "receiver": latest})
+	out := map[string]any{"msgs": msgs, "master": s.cfg.Version, "receiver": latest}
+	if onOldPort(r) {
+		out["port"] = s.outsidePortNum() // TRANSITION-8444
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) handleReceiverUnpair(w http.ResponseWriter, r *http.Request) {
@@ -403,7 +416,7 @@ func (s *Server) handleReceiverUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"version": o.Version, "url": o.Asset.URL, "size": o.Asset.Size, "sha256": o.Asset.SHA256,
-		"signature": o.Asset.Signature, "key": base64.StdEncoding.EncodeToString(s.repo.pub)})
+		"signature": o.Asset.Signature})
 }
 
 // ---- Coremon's side (admins) ----
@@ -419,18 +432,19 @@ type rcvView struct {
 	IP        string `json:"ip"`
 	Connected bool   `json:"connected"`
 	Waiting   int    `json:"waiting"`
+	OldPort   bool   `json:"old_port,omitempty"` // TRANSITION-8444
 }
 
 func (s *Server) handleReceiversGet(w http.ResponseWriter, r *http.Request) {
 	rc := &s.rcv
 	now := time.Now()
-	addr := receiverShowAddress(s.receiverAddress(r))
+	addr := receiverShowAddress(s.baseURL(r))
 	rc.mu.Lock()
 	apps := []rcvView{}
 	for _, a := range rc.f.Apps {
 		a.prune(now)
 		apps = append(apps, rcvView{ID: a.ID, Host: a.Host, User: a.User, Version: a.Version, Paired: a.Paired, PairedBy: a.PairedBy,
-			Seen: a.Seen, IP: a.IP, Connected: rc.polling[a.ID] > 0 || now.Unix()-a.Seen < receiverOnline, Waiting: len(a.Queue)})
+			Seen: a.Seen, IP: a.IP, Connected: rc.polling[a.ID] > 0 || now.Unix()-a.Seen < receiverOnline, Waiting: len(a.Queue), OldPort: a.OldPort})
 	}
 	out := map[string]any{"apps": apps, "max": maxReceivers, "address": addr}
 	if c := rc.code; c != nil && now.Before(c.until) {

@@ -28,13 +28,14 @@ import (
 var webFS embed.FS
 
 type Config struct {
-	Listen     string
-	HTTPListen string
-	DataDir    string
-	ReleaseDir string
-	SANs       []string
-	Version    string
-	BuildDate  string
+	Listen        string // the website
+	OutsideListen string // agents, installs, Passive Push and Receivers
+	HTTPListen    string
+	DataDir       string
+	ReleaseDir    string
+	SANs          []string
+	Version       string
+	BuildDate     string
 
 	SigningKeyPath string
 
@@ -142,7 +143,7 @@ func (s *Server) ownIPs() map[string]bool {
 	return m
 }
 
-func (s *Server) agentPort() string {
+func (s *Server) websitePort() string {
 	_, port, err := net.SplitHostPort(s.cfg.Listen)
 	if err != nil || port == "" {
 		return "8443"
@@ -157,7 +158,7 @@ func (s *Server) applyUIPort(handler http.Handler) {
 	s.uiMu.Lock()
 	defer s.uiMu.Unlock()
 
-	need := want == 443 && s.agentPort() != "443"
+	need := want == 443 && s.websitePort() != "443"
 	if s.uiSrv != nil && !need {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		s.uiSrv.Shutdown(ctx)
@@ -379,20 +380,7 @@ func securityHeaders(h http.Handler) http.Handler {
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("POST /api/agent/v5", s.handleSealed)
-	mux.HandleFunc("GET /dl/core/{version}/{plat}", s.handlePublicCore)
-	mux.HandleFunc("GET /install.sh", s.handleInstallScript)
-	mux.HandleFunc("GET /dl/agent/{plat}", s.handlePublicAgent)
-	for _, m := range []string{"GET", "POST"} {
-		mux.HandleFunc(m+" /api/push/{secret}", s.handlePush(false))
-		mux.HandleFunc(m+" /api/push/{secret}/fail", s.handlePush(true))
-	}
-
-	mux.HandleFunc("GET /api/receiver/hello", s.handleReceiverHello)
-	mux.HandleFunc("POST /api/receiver/pair", s.handleReceiverPair)
-	mux.HandleFunc("GET /api/receiver/poll", s.handleReceiverPoll)
-	mux.HandleFunc("POST /api/receiver/unpair", s.handleReceiverUnpair)
-	mux.HandleFunc("GET /api/receiver/update", s.handleReceiverUpdate)
+	s.outsideRoutes(mux, true) // TRANSITION-8444: the website port still serves agents and the rest
 
 	mux.HandleFunc("GET /api/ui/session", s.handleSession)
 	mux.HandleFunc("POST /api/ui/login", s.handleLogin)
@@ -607,12 +595,15 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.netScanLoop(stop)
 	go s.portScanLoop(stop)
 	go s.ouiLoop(stop)
+	go s.unblockLoop(stop)
 	handler := s.routes()
 	s.handler = handler
 	s.applyUIPort(handler)
 	srv := s.newHTTPSServer(handler, s.cfg.Listen)
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	go func() { errc <- srv.ListenAndServeTLS("", "") }()
+	outside := s.newHTTPSServer(s.outsideHandler(), s.outsideListen())
+	go func() { errc <- outside.ListenAndServeTLS("", "") }()
 	var plain *http.Server
 	if s.cfg.HTTPListen != "" {
 		host, _, err := net.SplitHostPort(s.cfg.HTTPListen)
@@ -625,6 +616,7 @@ func (s *Server) Run(ctx context.Context) error {
 		log.Printf("plain HTTP UI on http://%s (loopback only, for a local reverse proxy)", s.cfg.HTTPListen)
 	}
 	log.Printf("coremon master %s listening on https://%s", s.cfg.Version, s.cfg.Listen)
+	log.Printf("agents, installs, Passive Push and Receivers on https://%s", s.outsideListen())
 	log.Printf("agent pin: sha256//%s", s.currentPin())
 	var err error
 	select {
@@ -632,6 +624,7 @@ func (s *Server) Run(ctx context.Context) error {
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		srv.Shutdown(sctx)
+		outside.Shutdown(sctx)
 		s.uiMu.Lock()
 		if s.uiSrv != nil {
 			s.uiSrv.Shutdown(sctx)

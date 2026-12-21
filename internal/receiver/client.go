@@ -4,14 +4,18 @@
 //
 // The app trusts only the master's own Coremon CA. It fetches that CA once,
 // unverified, and proves to the master with the pairing code which CA it saw;
-// from then on every connection must carry a certificate issued by that CA.
+// the master proves in its answer that it knows the code too. From then on
+// every connection must carry a certificate issued by that CA.
 package receiver
 
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -29,6 +33,9 @@ import (
 
 var ErrUnpaired = errors.New("this Receiver is no longer paired with the master")
 
+// ErrNotVerified: the answer to a pairing did not show that the master knows the code.
+var ErrNotVerified = errors.New("Could not verify the master.")
+
 type Msg struct {
 	Seq   int64  `json:"seq"`
 	At    int64  `json:"at"`
@@ -45,12 +52,11 @@ type Pairing struct {
 	OpenURL string `json:"open_url"` // the master's website, for Open in Coremon
 	CA      string `json:"ca"`       // PEM of the master's Coremon CA
 	ID      string `json:"id"`
-	Key     string `json:"key,omitempty"` // release signing key of the master
 	Token   string `json:"-"`
 }
 
-// DefaultPort is where a master always listens; an address without a port means it.
-const DefaultPort = "8443"
+// DefaultPort is the master's port for devices; an address without a port means it.
+const DefaultPort = "8444"
 
 // NormAddress turns "host", "host:port" or "https://host[:port]/…" into https://host:port.
 func NormAddress(s string) (string, error) {
@@ -80,7 +86,7 @@ func NormAddress(s string) (string, error) {
 	return "https://" + net.JoinHostPort(u.Hostname(), port), nil
 }
 
-// ShowAddress is the address as people see it: no https://, and no port when it is 8443.
+// ShowAddress is the address as people see it: no https://, and no port when it is 8444.
 func ShowAddress(addr string) string {
 	h := strings.TrimPrefix(addr, "https://")
 	if host, port, err := net.SplitHostPort(h); err == nil && port == DefaultPort {
@@ -214,7 +220,12 @@ func Pair(ctx context.Context, address, code, host, user, version string) (*Pair
 	if err != nil {
 		return nil, err
 	}
-	body, _ := json.Marshal(map[string]string{"proof": rcvproto.Proof(code, der), "host": host, "user": user, "version": version})
+	nb := make([]byte, 32)
+	if _, err := rand.Read(nb); err != nil {
+		return nil, err
+	}
+	nonce := hex.EncodeToString(nb)
+	body, _ := json.Marshal(map[string]string{"proof": rcvproto.Proof(code, der), "nonce": nonce, "host": host, "user": user, "version": version})
 	req, _ = http.NewRequestWithContext(ctx, http.MethodPost, addr+"/api/receiver/pair", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err = hc.Do(req)
@@ -228,17 +239,18 @@ func Pair(ctx context.Context, address, code, host, user, version string) (*Pair
 	var out struct {
 		ID        string `json:"id"`
 		Token     string `json:"token"`
-		Key       string `json:"key"`
+		Confirm   string `json:"confirm"`
 		MasterURL string `json:"master_url"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil || out.Token == "" {
-		return nil, errors.New("the master gave an unexpected answer")
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil || out.Token == "" ||
+		!hmac.Equal([]byte(strings.ToLower(out.Confirm)), []byte(rcvproto.Confirm(code, der, nonce, out.ID, out.Token))) {
+		return nil, ErrNotVerified
 	}
 	openURL := out.MasterURL
 	if u, err := url.Parse(openURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") {
 		openURL = addr
 	}
-	return &Pairing{Address: addr, OpenURL: openURL, CA: hello.CA, ID: out.ID, Key: out.Key, Token: out.Token}, nil
+	return &Pairing{Address: addr, OpenURL: openURL, CA: hello.CA, ID: out.ID, Token: out.Token}, nil
 }
 
 func authed(ctx context.Context, p *Pairing, method, path string, host, version string) *http.Request {
@@ -252,6 +264,25 @@ func authed(ctx context.Context, p *Pairing, method, path string, host, version 
 type PollResult struct {
 	Msgs   []Msg  `json:"msgs"`
 	Latest string `json:"receiver"` // newest Receiver the master knows of
+	Port   int    `json:"port"`     // TRANSITION-8444: set while this app polls the website port
+}
+
+// TryPort is TRANSITION-8444: it polls the master once on another port and
+// returns the address with that port when the master answers there.
+func TryPort(ctx context.Context, hc *http.Client, p *Pairing, port int, after int64, host, version string) (string, error) {
+	u, err := url.Parse(p.Address)
+	if err != nil || port < 1 || port > 65535 {
+		return "", errors.New("bad address")
+	}
+	q := *p
+	q.Address = "https://" + net.JoinHostPort(u.Hostname(), strconv.Itoa(port))
+	if q.Address == p.Address {
+		return "", errors.New("same address")
+	}
+	if _, err := Poll(ctx, hc, &q, after, true, host, version); err != nil {
+		return "", err
+	}
+	return q.Address, nil
 }
 
 // Poll waits up to about 50 seconds for messages newer than after; with

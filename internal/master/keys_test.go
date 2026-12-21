@@ -99,9 +99,9 @@ func TestReadOnlyCannotRotate(t *testing.T) {
 	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
 	admin := newUIClient(t, srv.URL)
 	admin.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
-	admin.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcde"}`)
+	admin.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcdef"}`)
 	ro := newUIClient(t, srv.URL)
-	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
+	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcdef"}`)
 	cur := s.desiredPins()[0]
 	s.st.mu.Lock()
 	s.st.st.Agents["a_1"] = &Agent{ID: "a_1", Name: "web-01", Status: StatusActive, Protocol: 5, Pins: [2]string{cur, "x"}, PinsAt: 1}

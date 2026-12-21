@@ -72,7 +72,7 @@ func TestInputHardening(t *testing.T) {
 	if code, _ := c.do("POST", "/api/ui/users", `{"name":"forty","role":"viewer","password":`+q(strings.Repeat("€", 40))+`}`); code != 200 {
 		t.Error("40-character password refused")
 	}
-	if code, _ := c.do("POST", "/api/ui/users", `{"name":"ok","role":"viewer","password":"abcde"}`); code != 200 {
+	if code, _ := c.do("POST", "/api/ui/users", `{"name":"ok","role":"viewer","password":"abcdef"}`); code != 200 {
 		t.Fatal("create user")
 	}
 	var uid string

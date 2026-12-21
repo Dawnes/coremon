@@ -77,13 +77,14 @@ type sessions struct {
 	mu   sync.Mutex
 	m    map[string]session
 	fail map[string][]int64
+	acct map[string]*acctWait // failed sign-ins per user name (loginwait.go)
 }
 
 const sessionTTL = 12 * time.Hour
 const cookieName = "cm_session"
 
 func newSessions() *sessions {
-	return &sessions{m: map[string]session{}, fail: map[string][]int64{}}
+	return &sessions{m: map[string]session{}, fail: map[string][]int64{}, acct: map[string]*acctWait{}}
 }
 
 func (s *sessions) create(userID string) string {
@@ -145,7 +146,18 @@ const (
 	hashAtOnce  = 4
 )
 
+// loginKey is what the IP limits count: an IPv6 address by its /64, since
+// one connection usually holds a whole /64 to pick addresses from.
+func loginKey(ip string) string {
+	a := net.ParseIP(ip)
+	if a == nil || a.To4() != nil {
+		return ip
+	}
+	return (&net.IPNet{IP: a.Mask(net.CIDRMask(64, 128)), Mask: net.CIDRMask(64, 128)}).String()
+}
+
 func (s *sessions) reserveLogin(ip string) bool {
+	ip = loginKey(ip)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cut := time.Now().Add(-loginWindow).Unix()
@@ -164,6 +176,7 @@ func (s *sessions) reserveLogin(ip string) bool {
 }
 
 func (s *sessions) forgiveLogin(ip string) {
+	ip = loginKey(ip)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if l := s.fail[ip]; len(l) > 1 {
@@ -183,6 +196,7 @@ func (s *sessions) sweep() {
 			delete(s.fail, ip)
 		}
 	}
+	s.sweepAccounts(now.Unix())
 	for h, se := range s.m {
 		if now.Unix() > se.exp {
 			delete(s.m, h)

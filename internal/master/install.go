@@ -143,14 +143,12 @@ if [ "$ENROLLED" = 0 ]; then
 fi
 `))
 
+// baseURL is the address in install commands and agent configs (port 8444).
 func (s *Server) baseURL(r *http.Request) string {
 	s.st.mu.Lock()
-	u := s.st.st.Settings.MasterURL
+	set := s.st.st.Settings
 	s.st.mu.Unlock()
-	if u != "" {
-		return strings.TrimRight(u, "/")
-	}
-	return s.derivedURL(r)
+	return s.outsideBaseOf(set, r)
 }
 
 var hostNameRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,252}[A-Za-z0-9])?$`)
@@ -175,10 +173,10 @@ func (s *Server) derivedURL(r *http.Request) string {
 	if host == "" {
 		return ""
 	}
-	return "https://" + net.JoinHostPort(host, s.agentPort())
+	return "https://" + net.JoinHostPort(host, s.websitePort())
 }
 
-const badHostMsg = "the address this page was opened with is not a plain host name or IP address; set the Master URL under Settings > General"
+const badHostMsg = "the address this page was opened with is not a plain host name or IP address; set the Address for outside devices under Settings > General"
 
 func (s *Server) renderInstall(base string) []byte {
 	latest := s.repo.coreLatest()

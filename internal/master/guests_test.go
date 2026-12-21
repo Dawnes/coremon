@@ -79,9 +79,9 @@ func TestGuestService(t *testing.T) {
 	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
 	c := newUIClient(t, srv.URL)
 	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
-	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcde"}`)
+	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcdef"}`)
 	ro := newUIClient(t, srv.URL)
-	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
+	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcdef"}`)
 
 	if code, body := c.do("POST", "/api/ui/agents/a_pve/guests/100/monitor", `{}`); code != 200 || !strings.Contains(body, `"name":"LXC 100 ct"`) {
 		t.Fatalf("monitor: %d %s", code, body)
@@ -144,9 +144,9 @@ func TestGuestsRefresh(t *testing.T) {
 	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
 	c := newUIClient(t, srv.URL)
 	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
-	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcde"}`)
+	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcdef"}`)
 	ro := newUIClient(t, srv.URL)
-	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
+	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcdef"}`)
 
 	go func() {
 		for i := 0; i < 100; i++ {

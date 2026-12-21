@@ -17,9 +17,9 @@ func TestFoldsPerUser(t *testing.T) {
 	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
 	c := newUIClient(t, srv.URL)
 	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
-	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcde"}`)
+	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcdef"}`)
 	ro := newUIClient(t, srv.URL)
-	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
+	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcdef"}`)
 
 	if code, body := c.do("POST", "/api/ui/account/folds", `{"page":"cards","folded":["g_one","","g_gone","g_one"]}`); code != 200 || !strings.Contains(body, `"cards":["g_one",""]`) {
 		t.Fatalf("save: %d %s", code, body)

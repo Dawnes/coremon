@@ -20,13 +20,15 @@ const service = "coremon-master.service"
 
 const resetHelp = `Options:
   -user <name>   reset another user (default: admin)
+  -unblock       only clear the user's sign-in wait; no new password, no restart
   -y             do not ask; confirm in advance (for scripts)
   -data <dir>    data folder (default: /var/lib/coremon-master)
 
 Examples:
-  coremon-reset                 new password for admin
-  coremon-reset -user john      new password for john
-  coremon-reset -user john -y   the same, without the question
+  coremon-reset                      new password for admin
+  coremon-reset -user john           new password for john
+  coremon-reset -user john -y        the same, without the question
+  coremon-reset -user john -unblock  john may try to sign in again at once
 `
 
 func resetMain(args []string) int {
@@ -44,6 +46,7 @@ func resetRun(args []string, in io.Reader, out io.Writer, terminal bool) int {
 	user := fs.String("user", "admin", "user whose password is reset")
 	data := fs.String("data", "/var/lib/coremon-master", "data folder")
 	yes := fs.Bool("y", false, "confirm in advance")
+	unblock := fs.Bool("unblock", false, "only clear the sign-in wait")
 	fs.Usage = func() {
 		fmt.Fprintf(out, "coremon-reset gives a user of the Coremon website a new password.\n\n%s", resetHelp)
 	}
@@ -59,6 +62,22 @@ func resetRun(args []string, in io.Reader, out io.Writer, terminal bool) int {
 		return fail("%v", err)
 	}
 	// Files are read and changed as the master's user, never as root.
+	if *unblock {
+		c := exec.Command(exe, "unblock-apply", "-user", *user, "-data", *data)
+		if err := runAsOwner(c, *data); err != nil {
+			return fail("%v", err)
+		}
+		var e bytes.Buffer
+		c.Stderr = &e
+		if err := c.Run(); err != nil {
+			if e.Len() == 0 {
+				return fail("%v", err)
+			}
+			return fail("%s", strings.TrimSpace(e.String()))
+		}
+		fmt.Fprintf(out, "The sign-in wait of %s is cleared within a few seconds (if the master is running).\n", strings.ToLower(strings.TrimSpace(*user)))
+		return 0
+	}
 	child := func(cmd string) (string, string, error) {
 		c := exec.Command(exe, cmd, "-user", *user, "-data", *data)
 		if err := runAsOwner(c, *data); err != nil {
@@ -131,7 +150,7 @@ func explainReset(info master.AccountInfo) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "coremon-reset will do the following for %s (%s):\n\n", info.Name, role)
 	b.WriteString("  • give it a new random password, shown here once;\n    it must be changed at the next sign-in\n")
-	b.WriteString("  • sign it out in every browser\n")
+	b.WriteString("  • sign it out in every browser, and clear any sign-in wait\n")
 	if info.Locked {
 		b.WriteString("  • unlock the account (it is locked now)\n")
 	}

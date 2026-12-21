@@ -160,7 +160,7 @@ func (s *Server) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.sess.reserveLogin(ip) {
-		http.Error(w, "too many failed attempts; try again later", http.StatusTooManyRequests)
+		http.Error(w, tooManyText, http.StatusTooManyRequests)
 		return
 	}
 	uid, ok := s.tfa.ticket(req.Ticket, ip, time.Now())

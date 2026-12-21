@@ -107,6 +107,7 @@ IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo
 echo "Coremon master $(/usr/local/bin/coremon-master version) is running."
 echo "  UI:       https://${IP:-<this-host>}:8443"
+echo "  devices:  https://${IP:-<this-host>}:8444   (agents, installs, Passive Push, Receivers)"
 if [ -f "$DATA/initial-password.txt" ]; then
   echo "  user:     admin"
   echo "  password: $(cat "$DATA/initial-password.txt")   (generated; you must change it at the first sign-in)"

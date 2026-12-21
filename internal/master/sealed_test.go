@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,4 +190,36 @@ func TestSealedReplayAndForgery(t *testing.T) {
 	if code := post(wrong); code != http.StatusMisdirectedRequest {
 		t.Fatalf("request sealed to an unknown master key: %d", code)
 	}
+}
+
+// TRANSITION-8444: an agent on the website port is told the device port,
+// checks that the master answers there and saves the new address.
+func TestAgentMovesPort(t *testing.T) {
+	s, url := liveMaster(t)
+	out := httptest.NewUnstartedServer(s.outsideHandler())
+	out.TLS = &tls.Config{Certificates: []tls.Certificate{*s.keys.cert}}
+	out.StartTLS()
+	defer out.Close()
+	s.cfg.OutsideListen = strings.TrimPrefix(out.URL, "https://")
+	s.st.mu.Lock()
+	s.st.st.Tokens[sha256hex("abc123")] = &EnrollToken{Hash: sha256hex("abc123"), Prefix: "abc123", Expires: time.Now().Add(time.Hour).Unix()}
+	s.st.mu.Unlock()
+	dir, stop := runAgent(t, map[string]any{"master_url": url, "master_keys": s.desiredPins(), "token": "abc123"}, nil)
+	defer stop()
+	waitFor(t, "the agent saves the device port", 30*time.Second, func() bool {
+		var cfg struct {
+			MasterURL string `json:"master_url"`
+		}
+		b, _ := os.ReadFile(filepath.Join(dir, "agent.json"))
+		json.Unmarshal(b, &cfg)
+		return cfg.MasterURL == out.URL
+	})
+	waitFor(t, "the agent polls the device port", 30*time.Second, func() bool {
+		s.st.mu.Lock()
+		defer s.st.mu.Unlock()
+		for _, a := range s.st.st.Agents {
+			return a.Protocol >= 5 && !a.OldPort && s.online(a, time.Now().Unix())
+		}
+		return false
+	})
 }

@@ -545,8 +545,8 @@ document.addEventListener('submit', (e) => {
   Promise.resolve(h(f, e)).catch((err) => { if (was && f.isConnected) dirtyForms.add(f); fail(err); });
 });
 
-let session = { version: '', min_password: 5, max_password: 40 };
-const pwMin = () => session.min_password || 5, pwMax = () => session.max_password || 40;
+let session = { version: '', min_password: 6, max_password: 40 };
+const pwMin = () => session.min_password || 6, pwMax = () => session.max_password || 40;
 const pwRange = () => `${pwMin()}–${pwMax()} characters`;
 const canChange = () => !!session.can_change;
 const ifChange = (x) => (canChange() ? x : '');
@@ -957,10 +957,12 @@ function verPill(a) {
 const roBadge = (a) => (a.report_locked
   ? html`<span class="badge info" title="Report only, locked on the device itself.">${icon('lock')} report locked</span>`
   : html`<span class="badge info" title="Only reports: no checks, installs or reboots">${icon('pause')} report only</span>`);
+const oldPortBadge = (tip) => html`<span class="badge upd" title="${tip}">still on the old port</span>`; // TRANSITION-8444
 function updBadges(a) {
   const u = a.updates;
   const out = [];
   if (a.status === 'report_only') out.push(roBadge(a));
+  if (a.old_port) out.push(oldPortBadge('This agent still connects on the website port. From agent 0.3.40 on it moves to the device port by itself once it can reach it; make sure it can before the website port stops serving agents.')); // TRANSITION-8444
   if (u?.security) out.push(html`<span class="badge sec">${u.security} security</span>`);
   const cve = cveBadge(a);
   if (cve) out.push(cve);
@@ -5449,7 +5451,7 @@ function SettingsNotify() {
     const left = code ? Math.max(0, Math.ceil((d.code_until * 1000 - Date.now()) / 60000)) : 0;
     setHTML(box, html`
       ${d.apps.length ? html`<table class="tbl"><thead><tr><th>PC</th><th>Windows user</th><th>Paired</th><th>Last seen</th><th>Version</th><th></th></tr></thead>
-        <tbody>${d.apps.map((a) => html`<tr><td><span class="dot ${a.connected ? 'on' : 'unk'}" title="${a.connected ? 'Connected' : 'Not connected'}"></span> <b>${a.host}</b>${a.waiting ? html` <span class="dim small">(${a.waiting} waiting)</span>` : ''}</td>
+        <tbody>${d.apps.map((a) => html`<tr><td><span class="dot ${a.connected ? 'on' : 'unk'}" title="${a.connected ? 'Connected' : 'Not connected'}"></span> <b>${a.host}</b>${a.waiting ? html` <span class="dim small">(${a.waiting} waiting)</span>` : ''}${a.old_port ? html` ${oldPortBadge('This Receiver still connects on the website port. From Receiver 0.1.9 on it moves to the device port by itself once it can reach it.')}` : ''}</td>
           <td>${a.user}</td><td class="muted small">${fmtDate(a.paired)}<div class="dim">by ${a.paired_by}</div></td>
           <td class="muted small">${a.connected ? html`<span class="c-green">connected</span>` : a.seen ? when(a.seen, '') : '—'}${a.ip ? html`<div class="dim mono">${a.ip}</div>` : ''}</td>
           <td class="mono small">${a.version || '—'}</td>
@@ -6037,19 +6039,21 @@ function SettingsGeneral() {
     setHTML($('#tfa-never-hint'), u.length ? html`<span class="c-amber">${u.join(', ')}</span> <span class="dim">${u.length === 1 ? 'is' : 'are'} not in a trusted network: no effect.</span>` : '');
   }
   const meFrom = (x) => ({ ip: x.client_ip, trusted: x.client_trusted, never: x.client_never, unused: x.tfa_never_unused });
-  function urlBox() {
-    const d = st.d, auto = !st.url;
-    const lbl = 'Master URL used in install commands';
-    const autoBtn = html`<button type="button" class="btn ghost sm" data-act="url-auto">Use automatic</button>`;
-    setHTML($('#url-box'), st.editing
-      ? html`<label class="field">${lbl}<input type="text" name="url" value="${st.url || d.suggested_url}" placeholder="https://host:${d.agent_port}" autofocus></label>
+  function urlBox(k) {
+    const d = st.d, v = st.addr[k], auto = !v, edit = st.edit[k];
+    const lbl = k === 'url' ? 'Website address' : 'Address for outside devices';
+    const sug = k === 'url' ? d.suggested_url : d.suggested_outside;
+    const port = k === 'url' ? d.website_port : d.outside_port;
+    const autoBtn = html`<button type="button" class="btn ghost sm" data-act="url-auto" data-k="${k}">Use automatic</button>`;
+    setHTML($(`#${k}-box`), edit
+      ? html`<label class="field">${lbl}<input type="text" name="${k}" value="${v || sug}" placeholder="https://host:${port}" autofocus></label>
           <div class="row">${autoBtn}<span class="dim small">Saved with the Save button.</span></div>`
       : html`<label class="field">${lbl}<div class="row">
-          <input type="text" readonly tabindex="-1" style="flex:1;opacity:.75" value="${auto ? (d.suggested_url || 'not available: open this page by host name or IP, or set it by hand') : st.url}">
+          <input type="text" readonly tabindex="-1" style="flex:1;opacity:.75" value="${auto ? (sug || 'not available: open this page by host name or IP, or set it by hand') : v}">
           ${auto ? html`<span class="badge mute">automatic</span>` : html`<span class="badge upd">set by hand</span>`}
-          ${ifChange(html`<button type="button" class="btn sm" data-act="url-change">${icon('edit')} Change</button>`)}
+          ${ifChange(html`<button type="button" class="btn sm" data-act="url-change" data-k="${k}">${icon('edit')} Change</button>`)}
           ${!auto ? ifChange(autoBtn) : ''}</div></label>`);
-    if (st.editing) $('#url-box input[name=url]').focus();
+    if (edit) $(`#${k}-box input[name=${k}]`).focus();
   }
   return {
     async mount(el) {
@@ -6084,10 +6088,12 @@ function SettingsGeneral() {
             <label class="field">Website port<select name="port">
               <option value="8443" ${s.ui_port !== 443 ? 'selected' : ''}>8443 (default)</option>
               <option value="443" ${s.ui_port === 443 ? 'selected' : ''}>443 (https)</option></select></label>
-            <div class="dim small">Agents always connect on port ${d.agent_port}; this only changes where the website is offered. With 443 the website is also still reachable on ${d.agent_port}.</div>
+            <div class="dim small">Only changes where the website is offered. With 443 the website is also still reachable on ${d.website_port}. Agents, installs, Passive Push and Receivers always use port ${d.outside_port}.</div>
             ${d.ui_port_error ? html`<div class="notice red" style="margin:0">${d.ui_port_error}</div>` : ''}
             <div id="url-box"></div>
-            <div class="dim small">Automatic: the address your browser uses, with the agent port. Change it only if agents reach the master under a different name.</div>
+            <div class="dim small">Used in links in notifications and by the Receiver's Open Coremon button. Automatic: the address your browser uses.</div>
+            <div id="out-box"></div>
+            <div class="dim small">Used in install commands, Passive Push addresses and the Receiver pairing hint. Automatic: the website's host with port ${d.outside_port}. Forward only this port when devices outside your network need the master.</div>
             <label class="field">Ask for the 2FA code<select name="tfamode">
               <option value="" ${s.tfa_mode !== 'untrusted' ? 'selected' : ''}>Always</option>
               <option value="untrusted" ${s.tfa_mode === 'untrusted' ? 'selected' : ''}>From untrusted networks</option></select></label>
@@ -6135,9 +6141,9 @@ function SettingsGeneral() {
       const empty = () => !fa.tfanets.value.trim();
       fa.tfanets.addEventListener('input', () => { if (empty() && fa.tfamode.value) fa.tfamode.value = ''; });
       fa.tfamode.addEventListener('change', () => { if (fa.tfamode.value && empty()) { fa.tfamode.value = ''; toast('Enter a trusted network first', 'err'); } });
-      st.url = s.master_url || '';
-      st.editing = false;
-      urlBox();
+      st.addr = { url: s.master_url || '', out: s.outside_url || '' };
+      st.edit = { url: false, out: false };
+      urlBox('url'); urlBox('out');
       osInfoBox(d.os_info);
       vulnBox(d.vulns);
       st.ouiOff = !!s.oui_off;
@@ -6198,8 +6204,8 @@ function SettingsGeneral() {
         st.d.vulns = (await POST('vulns/nvdkey', { key: '' })).vulns;
         vulnBox(st.d.vulns); toast('NVD API key removed', 'ok');
       },
-      'url-change': () => { st.editing = true; urlBox(); },
-      'url-auto': () => { st.url = ''; st.editing = false; urlBox(); toast('Automatic address — press Save to apply'); },
+      'url-change': (el) => { const k = el.dataset.k; st.edit[k] = true; urlBox(k); },
+      'url-auto': (el) => { const k = el.dataset.k; st.addr[k] = ''; st.edit[k] = false; urlBox(k); toast('Automatic address — press Save to apply'); },
       'save-agents': async (f) => {
         await POST('settings/agents', { heartbeat_sec: +f.hb.value, check_interval_hours: +f.interval.value, min_agent_version: f.minagent?.value || '' });
         toast('Agents settings saved', 'ok');
@@ -6210,12 +6216,12 @@ function SettingsGeneral() {
       },
       'save-access': async (f) => {
         if (!f.tfanets.value.trim()) f.tfamode.value = '';
-        const url = st.editing ? f.url.value.trim() : st.url;
-        const res = await POST('settings/access', { ui_port: +f.port.value, master_url: url, tfa_mode: f.tfamode.value, tfa_trusted: f.tfanets.value, tfa_never: f.tfanever.value });
+        const val = (k) => (st.edit[k] ? f[k].value.trim() : st.addr[k]);
+        const res = await POST('settings/access', { ui_port: +f.port.value, master_url: val('url'), outside_url: val('out'), tfa_mode: f.tfamode.value, tfa_trusted: f.tfanets.value, tfa_never: f.tfanever.value });
         const s = res.settings;
-        st.url = s.master_url || '';
-        st.editing = false;
-        urlBox();
+        st.addr = { url: s.master_url || '', out: s.outside_url || '' };
+        st.edit = { url: false, out: false };
+        urlBox('url'); urlBox('out');
         f.tfamode.value = s.tfa_mode || '';
         f.tfanets.value = (s.tfa_trusted || []).join(', ');
         f.tfanever.value = (s.tfa_never || []).join(', ');

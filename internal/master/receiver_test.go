@@ -9,10 +9,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"coremon/internal/rcvproto"
 	"coremon/internal/receiver"
 )
 
@@ -50,15 +52,15 @@ func TestReceiverCodeCancel(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("cancel: %d", w.Code)
 	}
-	if _, err := receiver.Pair(context.Background(), ts.URL, code, "PC1", `HOME\me`, "0.1.0"); err == nil || !strings.Contains(err.Error(), "no pairing code") {
+	if _, err := receiver.Pair(context.Background(), ts.URL, code, "PC1", `HOME\me`, "0.1.0"); err == nil || err.Error() != "Pairing failed." {
 		t.Fatalf("cancelled code: %v", err)
 	}
 	for in, want := range map[string]string{
-		"https://192.168.5.108:8443": "192.168.5.108",
+		"https://192.168.5.108:8444": "192.168.5.108",
 		"https://coremon.lan":        "coremon.lan",
-		"https://coremon.lan:443":    "coremon.lan",
+		"https://coremon.lan:8443":   "coremon.lan:8443",
 		"https://proxy.lan:9443":     "proxy.lan:9443",
-		"https://[fd00::1]:8443":     "fd00::1",
+		"https://[fd00::1]:8444":     "fd00::1",
 	} {
 		if got := receiverShowAddress(in); got != want {
 			t.Errorf("%q: %q", in, got)
@@ -73,14 +75,14 @@ func TestReceiverPairAndPoll(t *testing.T) {
 	s, ts := receiverMaster(t)
 	ctx := context.Background()
 
-	if _, err := receiver.Pair(ctx, ts.URL, "ABCD-EFGH-JKLM", "PC1", `HOME\me`, "0.1.0"); err == nil || !strings.Contains(err.Error(), "no pairing code") {
+	if _, err := receiver.Pair(ctx, ts.URL, "ABCD-EFGH-JKLM", "PC1", `HOME\me`, "0.1.0"); err == nil || err.Error() != "Pairing failed." {
 		t.Fatalf("pairing without a code: %v", err)
 	}
 	code, st := receiverCode(t, s)
 	if st != 200 || len(code) != 14 {
 		t.Fatalf("code %q (%d)", code, st)
 	}
-	if _, err := receiver.Pair(ctx, ts.URL, "ABCD-EFGH-JKLN", "PC1", `HOME\me`, "0.1.0"); err == nil || !strings.Contains(err.Error(), "wrong") {
+	if _, err := receiver.Pair(ctx, ts.URL, "ABCD-EFGH-JKLN", "PC1", `HOME\me`, "0.1.0"); err == nil || err.Error() != "Pairing failed." {
 		t.Fatalf("wrong code: %v", err)
 	}
 	p, err := receiver.Pair(ctx, strings.TrimPrefix(ts.URL, "https://"), strings.ToLower(code), "PC1", `HOME\me`, "0.1.0")
@@ -169,7 +171,7 @@ func TestReceiverPairIntercepted(t *testing.T) {
 		io.Copy(w, resp.Body)
 	}))
 	defer mitm.Close()
-	if _, err := receiver.Pair(context.Background(), mitm.URL, code, "PC1", "me", "0.1.0"); err == nil || !strings.Contains(err.Error(), "intercepted") {
+	if _, err := receiver.Pair(context.Background(), mitm.URL, code, "PC1", "me", "0.1.0"); err == nil || err.Error() != "Pairing failed." {
 		t.Fatalf("intercepted pairing: %v", err)
 	}
 	if s.rcv.count() != 0 {
@@ -195,6 +197,95 @@ func TestReceiverLimit(t *testing.T) {
 		a.prune(time.Now())
 		if len(a.Queue) != receiverQueueMax {
 			t.Fatalf("queue %d", len(a.Queue))
+		}
+	}
+}
+
+// Whoever answers at the master's address without knowing the code cannot
+// pair: its answer lacks the master's proof (or proves something else).
+func TestReceiverPairFakeMaster(t *testing.T) {
+	const code = "ABCD-EFGH-JKLM"
+	for name, confirm := range map[string]func(der []byte, nonce, id, tok string) string{
+		"no confirm":    func([]byte, string, string, string) string { return "" },
+		"random":        func([]byte, string, string, string) string { return randHex(32) },
+		"wrong code":    func(der []byte, n, id, tok string) string { return rcvproto.Confirm("ZZZZ-ZZZZ-ZZZZ", der, n, id, tok) },
+		"other nonce":   func(der []byte, _, id, tok string) string { return rcvproto.Confirm(code, der, randHex(32), id, tok) },
+		"other token":   func(der []byte, n, id, _ string) string { return rcvproto.Confirm(code, der, n, id, randHex(32)) },
+		"the app proof": func(der []byte, _, _, _ string) string { return rcvproto.Proof(code, der) },
+	} {
+		var fake *httptest.Server
+		fake = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			der := fake.Certificate().Raw
+			if r.URL.Path == "/api/receiver/hello" {
+				json.NewEncoder(w).Encode(map[string]string{"ca": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))})
+				return
+			}
+			var req struct {
+				Nonce string `json:"nonce"`
+			}
+			json.NewDecoder(r.Body).Decode(&req)
+			id, tok := "rc_1", randHex(32)
+			json.NewEncoder(w).Encode(map[string]string{"id": id, "token": tok, "confirm": confirm(der, req.Nonce, id, tok)})
+		}))
+		p, err := receiver.Pair(context.Background(), fake.URL, code, "PC1", "me", "0.1.0")
+		fake.Close()
+		if p != nil || err != receiver.ErrNotVerified || err.Error() != "Could not verify the master." {
+			t.Errorf("%s: %v %v", name, p, err)
+		}
+	}
+}
+
+func TestReceiverPairNeedsNonce(t *testing.T) {
+	s, _ := receiverMaster(t)
+	code, _ := receiverCode(t, s)
+	der, _, _ := s.caDER()
+	w := httptest.NewRecorder()
+	s.handleReceiverPair(w, httptest.NewRequest("POST", "/api/receiver/pair", strings.NewReader(`{"proof":"`+rcvproto.Proof(code, der)+`"}`)))
+	if w.Code != 400 || strings.TrimSpace(w.Body.String()) != "Pairing failed." || s.rcv.count() != 0 {
+		t.Fatalf("pairing without a nonce: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// TRANSITION-8444: a Receiver on the website port is told the device port and
+// moves there; the device port serves only what devices use.
+func TestReceiverMovesPort(t *testing.T) {
+	s, ts := receiverMaster(t)
+	cert, _, _ := loadOrCreateCert(s.cfg.DataDir, nil)
+	out := httptest.NewUnstartedServer(s.outsideHandler())
+	out.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	out.StartTLS()
+	defer out.Close()
+	code, _ := receiverCode(t, s)
+	ctx := context.Background()
+	p, err := receiver.Pair(ctx, ts.URL, code, "PC1", "me", "0.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc, _ := receiver.Client(p.CA, 10*time.Second)
+	res, err := receiver.Poll(ctx, hc, p, 0, true, "PC1", "0.1.9")
+	if err != nil || res.Port != s.outsidePortNum() || !s.rcv.f.Apps[0].OldPort {
+		t.Fatalf("poll on the website port: %v %+v", err, res)
+	}
+	_, port, _ := strings.Cut(strings.TrimPrefix(out.URL, "https://127.0.0.1"), ":")
+	n, _ := strconv.Atoi(port)
+	addr, err := receiver.TryPort(ctx, hc, p, n, 0, "PC1", "0.1.9")
+	if err != nil || addr != out.URL {
+		t.Fatalf("try port: %q %v", addr, err)
+	}
+	q := *p
+	q.Address = addr
+	res, err = receiver.Poll(ctx, hc, &q, 0, true, "PC1", "0.1.9")
+	if err != nil || res.Port != 0 || s.rcv.f.Apps[0].OldPort {
+		t.Fatalf("poll on the device port: %v %+v", err, res)
+	}
+	for _, path := range []string{"/", "/api/ui/session", "/app.js"} {
+		resp, err := hc.Get(out.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 404 {
+			t.Errorf("%s on the device port: %d", path, resp.StatusCode)
 		}
 	}
 }

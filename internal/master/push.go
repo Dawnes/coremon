@@ -403,8 +403,8 @@ func (s *Server) handlePush(fail bool) http.HandlerFunc {
 	}
 }
 
-func (s *Server) pushBase() string {
-	return strings.TrimRight(s.st.st.Settings.MasterURL, "/")
+func (s *Server) pushBase(r *http.Request) string {
+	return s.outsideBaseOf(s.st.st.Settings, r)
 }
 
 func (s *Server) handlePushAddrs(w http.ResponseWriter, r *http.Request) {
@@ -419,7 +419,7 @@ func (s *Server) handlePushAddrs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Passive Push not found", http.StatusNotFound)
 		return
 	}
-	writeJSON(w, map[string]string{"base": s.pushBase(), "path": "/api/push/" + sv.Secret})
+	writeJSON(w, map[string]string{"base": s.pushBase(r), "path": "/api/push/" + sv.Secret})
 }
 
 func (s *Server) handlePushSecret(w http.ResponseWriter, r *http.Request) {
@@ -437,5 +437,5 @@ func (s *Server) handlePushSecret(w http.ResponseWriter, r *http.Request) {
 	sv.Secret = randHex(pushSecretBytes)
 	s.st.markDirty()
 	s.writeDevAudit(r, "device.push_address", d.ID, d.Name, sv.Name+": new address, the old one no longer works")
-	writeJSON(w, map[string]string{"base": s.pushBase(), "path": "/api/push/" + sv.Secret})
+	writeJSON(w, map[string]string{"base": s.pushBase(r), "path": "/api/push/" + sv.Secret})
 }

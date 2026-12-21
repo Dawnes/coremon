@@ -49,6 +49,7 @@ type Agent struct {
 	running   map[string]bool
 	heartbeat int
 	exitReq   chan int
+	portTried time.Time // TRANSITION-8444
 	agentKey  ed25519.PrivateKey
 	mode      Mode
 	locked    bool // report_only_locked from agent.json, read at start
@@ -304,6 +305,9 @@ func (a *Agent) pollLoop(ctx context.Context) {
 		}
 		if a.tokenPending() {
 			a.dropToken()
+		}
+		if resp.AgentPort != 0 {
+			a.movePort(ctx, resp.AgentPort) // TRANSITION-8444
 		}
 
 		for _, c := range resp.Commands {

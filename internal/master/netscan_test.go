@@ -79,9 +79,9 @@ func TestNetScan(t *testing.T) {
 	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
 	c := newUIClient(t, srv.URL)
 	c.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pw))+`"}`)
-	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcde"}`)
+	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcdef"}`)
 	ro := newUIClient(t, srv.URL)
-	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
+	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcdef"}`)
 
 	for b, want := range map[string]int{
 		`{"on":true,"interval_min":60,"keep_min":480,"forget_days":14,"subnets":[{"cidr":"8.8.8.0/24","on":true}]}`:                                                                                      400,

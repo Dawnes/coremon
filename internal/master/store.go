@@ -20,6 +20,7 @@ type Settings struct {
 	RetentionDays      int      `json:"retention_days"`
 	UIPort             int      `json:"ui_port"`
 	MasterURL          string   `json:"master_url"`
+	OutsideURL         string   `json:"outside_url,omitempty"` // address for agents, installs, Passive Push and Receivers (port 8444)
 	GitHubRepo         string   `json:"github_repo"`
 	GitHubSeeded       bool     `json:"github_seeded"`
 	OSInfoDays         int      `json:"os_info_days"`
@@ -157,6 +158,7 @@ type Agent struct {
 	ProbeAt     int64                      `json:"-"` // when it confirmed that list
 	ReportOnly  bool                       `json:"-"`
 	ReportLock  bool                       `json:"-"` // report-only is locked in the device's agent.json
+	OldPort     bool                       `json:"-"` // TRANSITION-8444: its last request came in on the website port
 	ConsoleOff  bool                       `json:"-"` // console_disabled in the device's agent.json
 	RebootOff   bool                       `json:"-"` // reboot_disabled in the device's agent.json
 	Pins        [2]string                  `json:"-"`

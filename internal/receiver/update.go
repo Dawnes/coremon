@@ -75,7 +75,7 @@ func verifyBinary(pub ed25519.PublicKey, o *Offer, body []byte) error {
 // Download fetches and verifies the offered version.
 func Download(ctx context.Context, o *Offer, pub ed25519.PublicKey) ([]byte, error) {
 	if len(pub) != ed25519.PublicKeySize {
-		return nil, errors.New("this Receiver has no release key to check updates with")
+		return nil, errors.New("Updates are not available for this build.")
 	}
 	if !strings.HasPrefix(o.URL, "https://") || o.Size <= 0 || o.Size > maxDownload {
 		return nil, errors.New("the master offers an unusable download")

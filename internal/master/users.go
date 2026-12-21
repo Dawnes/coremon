@@ -156,27 +156,42 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Counted before the password check, so parallel attempts cannot bypass the limit.
+	name := strings.ToLower(strings.TrimSpace(req.Username))
+	if len(name) > 32 {
+		name = name[:32]
+	}
+	key := name
+	s.st.mu.Lock()
+	nearby := trustedIP(s.st.st.Settings, ip)
+	s.st.mu.Unlock()
+
+	// Counted before the password check, so parallel attempts cannot bypass the limits.
 	if !s.sess.reserveLogin(ip) {
-		http.Error(w, "too many failed attempts; try again later", http.StatusTooManyRequests)
+		http.Error(w, tooManyText, http.StatusTooManyRequests)
 		return
+	}
+	ok, prev := s.sess.reserveAccount(key, nearby, time.Now())
+	if !ok {
+		s.sess.forgiveLogin(ip)
+		http.Error(w, tooManyText, http.StatusTooManyRequests)
+		return
+	}
+	forgive := func() {
+		s.sess.forgiveLogin(ip)
+		s.sess.forgiveAccount(key, prev)
 	}
 
 	select {
 	case s.hashSem <- struct{}{}:
 		defer func() { <-s.hashSem }()
 	case <-time.After(5 * time.Second):
-		s.sess.forgiveLogin(ip)
+		forgive()
 		w.Header().Set("Retry-After", "5")
 		http.Error(w, "busy, try again", http.StatusServiceUnavailable)
 		return
 	case <-r.Context().Done():
-		s.sess.forgiveLogin(ip)
+		forgive()
 		return
-	}
-	name := strings.ToLower(strings.TrimSpace(req.Username))
-	if len(name) > 32 {
-		name = name[:32]
 	}
 	s.st.mu.Lock()
 	u := s.st.userByName(name)
@@ -187,11 +202,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Unlock()
 	if !checkPassword(hash, req.Password) || uid == "" {
 		s.audit.write(cleanText(name, 32), ip, "login.failed", "", "")
+		if n := prev.n + 1; n >= acctFreeTries {
+			s.audit.write(cleanText(name, 32), ip, "login.backoff", "", fmt.Sprintf("%d failed sign-ins: must wait %s", n, pushDur(int64(acctWaitFor(n, nearby)/time.Second))))
+		}
 		time.Sleep(400 * time.Millisecond)
 		http.Error(w, "wrong user name or password", http.StatusUnauthorized)
 		return
 	}
 
+	s.sess.clearAccount(key)
 	// Only told with the right password: reveals nothing about accounts.
 	if locked {
 		s.audit.write(name, ip, "login.locked", "", "account is locked")

@@ -49,8 +49,8 @@ func TestLoginLimitHoldsInParallel(t *testing.T) {
 	if codes[401] != loginFails || codes[429] != 40-loginFails {
 		t.Fatalf("40 parallel wrong logins: %v, want %d checked and the rest refused", codes, loginFails)
 	}
-	if n := len(s.audit.list("", "", 100)); n != loginFails {
-		t.Errorf("%d audit entries, want %d", n, loginFails)
+	if n := len(s.audit.list("", "", 100)); n != loginFails+1 {
+		t.Errorf("%d audit entries, want %d failed sign-ins and one wait", n, loginFails)
 	}
 	s2 := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	srv2 := httptest.NewTLSServer(s2.routes())

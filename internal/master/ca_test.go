@@ -137,9 +137,9 @@ func TestCertNamesAPI(t *testing.T) {
 	if blk, _ := pem.Decode([]byte(body)); code != 200 || blk == nil || blk.Type != "CERTIFICATE" {
 		t.Fatalf("download %d", code)
 	}
-	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcde"}`)
+	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcdef"}`)
 	ro := newUIClient(t, srv.URL)
-	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
+	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcdef"}`)
 	if code, _ := ro.do("GET", "/api/ui/identity/ca.crt", ""); code != 200 {
 		t.Error("read-only user cannot download the CA")
 	}

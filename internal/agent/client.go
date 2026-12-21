@@ -45,6 +45,19 @@ func newSealedClient(base string, keys [2]string, agentKey ed25519.PrivateKey) *
 	return c
 }
 
+func (c *client) baseURL() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.base
+}
+
+// setBase is TRANSITION-8444: the agent moves to the master's device port.
+func (c *client) setBase(b string) {
+	c.mu.Lock()
+	c.base = b
+	c.mu.Unlock()
+}
+
 func (c *client) getPins() (pins [2]string, last string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -65,7 +78,7 @@ type httpError struct {
 func (e *httpError) Error() string { return fmt.Sprintf("master returned %d: %s", e.Status, e.Body) }
 
 func (c *client) post(ctx context.Context, path string, body []byte) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL()+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +164,7 @@ func (c *client) postJSON(ctx context.Context, path string, in, out any, timeout
 func (c *client) download(ctx context.Context, path string, w io.Writer, max int64) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL()+path, nil)
 	if err != nil {
 		return err
 	}

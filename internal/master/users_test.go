@@ -64,12 +64,12 @@ func TestUsersAndRoles(t *testing.T) {
 	if code, _ := admin.do("POST", "/api/ui/login", `{"username":"Admin","password":"`+strings.TrimSpace(string(pw))+`"}`); code != 200 {
 		t.Fatalf("admin login: %d", code)
 	}
-	if code, body := admin.do("POST", "/api/ui/users", `{"name":"viewer1","role":"viewer","password":"abcde"}`); code != 200 {
+	if code, body := admin.do("POST", "/api/ui/users", `{"name":"viewer1","role":"viewer","password":"abcdef"}`); code != 200 {
 		t.Fatalf("create viewer: %d %s", code, body)
 	}
 
 	ro := newUIClient(t, srv.URL)
-	if code, _ := ro.do("POST", "/api/ui/login", `{"username":"viewer1","password":"abcde"}`); code != 200 {
+	if code, _ := ro.do("POST", "/api/ui/login", `{"username":"viewer1","password":"abcdef"}`); code != 200 {
 		t.Fatal("viewer login failed")
 	}
 	_, sess := ro.do("GET", "/api/ui/session", "")
@@ -95,7 +95,7 @@ func TestUsersAndRoles(t *testing.T) {
 			t.Errorf("viewer %s %s: %d %q, want 403", c[0], c[1], code, body)
 		}
 	}
-	if code, body := ro.do("POST", "/api/ui/password", `{"current":"abcde","new":"fghij"}`); code != 200 {
+	if code, body := ro.do("POST", "/api/ui/password", `{"current":"abcdef","new":"fghijk"}`); code != 200 {
 		t.Errorf("viewer own password: %d %s", code, body)
 	}
 

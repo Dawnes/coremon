@@ -31,6 +31,30 @@ func Proof(code string, caDER []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// Confirm is the master's answer to a pairing: it shows the app that the
+// master knows the code too, for the CA the app saw, this request (nonce) and
+// the ID and token it hands out. The label keeps it apart from Proof.
+func Confirm(code string, caDER []byte, nonce, id, token string) string {
+	sum := sha256.Sum256(caDER)
+	h := hmac.New(sha256.New, []byte(NormCode(code)))
+	h.Write([]byte("coremon-receiver master confirm v1\x00"))
+	h.Write(sum[:])
+	for _, s := range []string{nonce, id, token} {
+		h.Write([]byte(s))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// ValidNonce is 64 hex characters (32 random bytes).
+func ValidNonce(n string) bool {
+	if len(n) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(n)
+	return err == nil
+}
+
 // Level is the tray colour of a message: red for High and Urgent, else amber.
 func Level(prio int) string {
 	if prio >= 4 {

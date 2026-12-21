@@ -23,6 +23,7 @@ type settingsBlock struct {
 	MinAgentVersion    string `json:"min_agent_version"`
 	UIPort             int    `json:"ui_port"`
 	MasterURL          string `json:"master_url"`
+	OutsideURL         string `json:"outside_url"`
 	TFAMode            string `json:"tfa_mode"`
 	TFATrusted         string `json:"tfa_trusted"`
 	TFANever           string `json:"tfa_never"`
@@ -71,7 +72,12 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 		}
 		req.MasterURL = strings.TrimRight(strings.TrimSpace(req.MasterURL), "/")
 		if req.MasterURL != "" && !masterURLRe.MatchString(req.MasterURL) {
-			bad("master URL must look like https://host:port")
+			bad("the website address must look like https://host:port")
+			return
+		}
+		req.OutsideURL = strings.TrimRight(strings.TrimSpace(req.OutsideURL), "/")
+		if req.OutsideURL != "" && !masterURLRe.MatchString(req.OutsideURL) {
+			bad("the address for outside devices must look like https://host:port")
 			return
 		}
 		if req.TFAMode != tfaAlways && req.TFAMode != tfaUntrusted {
@@ -155,8 +161,8 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 		set.CheckIntervalHours, set.HeartbeatSec = req.CheckIntervalHours, req.HeartbeatSec
 		detail = fmt.Sprintf("heartbeat=%ds check=%dh min-agent=%s", set.HeartbeatSec, set.CheckIntervalHours, set.MinAgentVersion)
 	case "access":
-		set.UIPort, set.MasterURL, set.TFAMode, set.TFATrusted, set.TFANever = req.UIPort, req.MasterURL, req.TFAMode, nets, never
-		detail = fmt.Sprintf("port=%d url=%q", set.UIPort, set.MasterURL)
+		set.UIPort, set.MasterURL, set.OutsideURL, set.TFAMode, set.TFATrusted, set.TFANever = req.UIPort, req.MasterURL, req.OutsideURL, req.TFAMode, nets, never
+		detail = fmt.Sprintf("port=%d url=%q outside=%q", set.UIPort, set.MasterURL, set.OutsideURL)
 	case "lookups":
 		set.OSInfoDays, set.VulnDays, set.GitHubRepo, set.GitHubSeeded, set.OUIOff = req.OSInfoDays, req.VulnDays, req.GitHubRepo, true, !req.OUIList
 		detail = fmt.Sprintf("os-info=%dd vulns=%dd repo=%q vendor-list=%s", set.OSInfoDays, set.VulnDays, set.GitHubRepo, onOff(req.OUIList))

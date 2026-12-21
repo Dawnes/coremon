@@ -31,7 +31,8 @@ func main() {
 		cmd, args = args[0], args[1:]
 	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
-	listen := fs.String("listen", ":8443", "listen address (HTTPS, used by agents and the UI)")
+	listen := fs.String("listen", ":8443", "listen address of the website (HTTPS)")
+	outside := fs.String("outside", "", "listen address for agents, installs, Passive Push and Receivers (HTTPS; default: the -listen host with port 8444)")
 	httpListen := fs.String("http", "", "optional plain-HTTP UI listener for a local reverse proxy; loopback only, e.g. 127.0.0.1:8080")
 	data := fs.String("data", "/var/lib/coremon-master", "data directory")
 	release := fs.String("release", "", "release directory (default <data>/release)")
@@ -54,6 +55,11 @@ func main() {
 			os.Exit(1)
 		}
 		json.NewEncoder(os.Stdout).Encode(info)
+	case "unblock-apply":
+		if err := master.RequestUnblock(*data, *user); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "reset-apply":
 		pw, err := master.ResetPassword(*data, *user)
 		if err != nil {
@@ -80,7 +86,7 @@ func main() {
 			sanList = strings.Split(*sans, ",")
 		}
 		s, err := master.New(master.Config{
-			Listen: *listen, HTTPListen: *httpListen, DataDir: *data, ReleaseDir: *release,
+			Listen: *listen, OutsideListen: *outside, HTTPListen: *httpListen, DataDir: *data, ReleaseDir: *release,
 			SANs: sanList, Version: version, BuildDate: buildDate, SigningKeyPath: *key, GitHubRepo: *github, IndexURL: *indexURL,
 		})
 		if err != nil {

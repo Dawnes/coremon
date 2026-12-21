@@ -70,9 +70,9 @@ func TestCertRotation(t *testing.T) {
 	if e := s.audit.list("", "", 5); len(e) == 0 || e[0].Action != "identity.cert" || !strings.Contains(e[0].Detail, shortPin(pin)) {
 		t.Fatalf("audit: %+v", e)
 	}
-	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcde"}`)
+	c.do("POST", "/api/ui/users", `{"name":"ro","role":"viewer","password":"abcdef"}`)
 	ro := newUIClient(t, srv.URL)
-	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcde"}`)
+	ro.do("POST", "/api/ui/login", `{"username":"ro","password":"abcdef"}`)
 	if code, _ := ro.do("POST", "/api/ui/identity/cert", `{}`); code != 403 {
 		t.Fatalf("read-only user replaced the certificate: %d", code)
 	}

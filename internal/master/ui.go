@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	minPasswordLen = 5
+	minPasswordLen = 6
 	maxPasswordLen = 40
 	maxTokenHours  = 3
 )
@@ -51,6 +51,7 @@ type agentView struct {
 	IsMaster     bool                       `json:"is_master"`
 	AgentReport  bool                       `json:"agent_report_only"`
 	ReportLock   bool                       `json:"report_locked,omitempty"` // report only, locked on the device itself
+	OldPort      bool                       `json:"old_port,omitempty"`      // TRANSITION-8444
 	ConsoleOff   bool                       `json:"console_disabled,omitempty"`
 	RebootOff    bool                       `json:"reboot_disabled,omitempty"`
 	OSSupport    *osSupport                 `json:"os_support,omitempty"`
@@ -103,6 +104,7 @@ func (s *Server) view(a *Agent, full bool) agentView {
 	v.CoreIsLatest = v.CoreLatest != "" && a.CoreVersion == v.CoreLatest
 	v.AgentReport = a.ReportOnly
 	v.ReportLock = a.ReportLock
+	v.OldPort = a.OldPort // TRANSITION-8444
 	v.ConsoleOff = a.ConsoleOff
 	v.RebootOff = a.RebootOff
 	v.OSSupport = s.supportFor(a.Facts.OSID, a.Facts.OSVersion, time.Now())
@@ -819,11 +821,11 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	tv := tfaView(s.st.st.Settings, clientIP(r))
 	reg, conn := s.deviceCounts(time.Now().Unix())
 	writeJSON(w, map[string]any{"settings": s.st.st.Settings, "devices": map[string]int{"registered": reg, "connected": conn, "max": maxAgentDevices}, "client_ip": tv["client_ip"], "client_trusted": tv["client_trusted"],
-		"client_never": tv["client_never"], "tfa_never_unused": tv["tfa_never_unused"], "pin": s.currentPin(), "suggested_url": s.derivedURL(r), "index_url": url, "vulns": vs,
+		"client_never": tv["client_never"], "tfa_never_unused": tv["tfa_never_unused"], "pin": s.currentPin(), "suggested_url": s.derivedURL(r), "suggested_outside": s.outsideBaseOf(Settings{MasterURL: s.st.st.Settings.MasterURL}, r), "index_url": url, "vulns": vs,
 		"os_info": s.osInfoStatus(s.st.st.Settings.OSInfoDays), "os_info_choices": osInfoChoices,
 		"vuln_choices":   vulnChoices,
 		"agent_versions": s.repo.coreVersions(), "min_agent": s.minAgent(),
-		"next_purge": s.nextPurgeAt().Unix(), "agent_port": s.agentPort(), "ui_port_error": s.uiPortError(),
+		"next_purge": s.nextPurgeAt().Unix(), "website_port": s.websitePort(), "outside_port": s.outsidePort(), "ui_port_error": s.uiPortError(),
 		"limits": map[string]int{"heartbeat_min": minHeartbeat, "heartbeat_max": maxHeartbeat, "retention_min": minRetention, "retention_max": maxRetention,
 			"check_history_min": minCheckHistDays, "check_history_max": maxCheckHistDays}})
 }

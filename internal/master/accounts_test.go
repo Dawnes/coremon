@@ -70,9 +70,9 @@ func TestForcedChangeAndPermanentAdmin(t *testing.T) {
 		t.Fatal("overview after the change")
 	}
 
-	c.do("POST", "/api/ui/users", `{"name":"boss","role":"admin","password":"abcde"}`)
+	c.do("POST", "/api/ui/users", `{"name":"boss","role":"admin","password":"abcdef"}`)
 	c2 := newUIClient(t, srv.URL)
-	c2.do("POST", "/api/ui/login", `{"username":"boss","password":"abcde"}`)
+	c2.do("POST", "/api/ui/login", `{"username":"boss","password":"abcdef"}`)
 	var adminID string
 	s.st.mu.Lock()
 	adminID = s.st.userByName("admin").ID
