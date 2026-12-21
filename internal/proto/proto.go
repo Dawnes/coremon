@@ -326,7 +326,6 @@ type ProbeAck struct {
 type PollResponse struct {
 	Commands  []Command `json:"commands"`
 	Heartbeat int       `json:"heartbeat,omitempty"`
-	AgentPort int       `json:"agent_port,omitempty"` // TRANSITION-8444: the port agents should move to
 }
 
 const (

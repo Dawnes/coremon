@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +25,7 @@ func receiverMaster(t *testing.T) (*Server, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewUnstartedServer(s.routes())
+	ts := httptest.NewUnstartedServer(testRoutes(s))
 	ts.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	ts.StartTLS()
 	t.Cleanup(ts.Close)
@@ -246,46 +245,32 @@ func TestReceiverPairNeedsNonce(t *testing.T) {
 	}
 }
 
-// TRANSITION-8444: a Receiver on the website port is told the device port and
-// moves there; the device port serves only what devices use.
-func TestReceiverMovesPort(t *testing.T) {
-	s, ts := receiverMaster(t)
-	cert, _, _ := loadOrCreateCert(s.cfg.DataDir, nil)
-	out := httptest.NewUnstartedServer(s.outsideHandler())
-	out.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
-	out.StartTLS()
-	defer out.Close()
-	code, _ := receiverCode(t, s)
-	ctx := context.Background()
-	p, err := receiver.Pair(ctx, ts.URL, code, "PC1", "me", "0.1.0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	hc, _ := receiver.Client(p.CA, 10*time.Second)
-	res, err := receiver.Poll(ctx, hc, p, 0, true, "PC1", "0.1.9")
-	if err != nil || res.Port != s.outsidePortNum() || !s.rcv.f.Apps[0].OldPort {
-		t.Fatalf("poll on the website port: %v %+v", err, res)
-	}
-	_, port, _ := strings.Cut(strings.TrimPrefix(out.URL, "https://127.0.0.1"), ":")
-	n, _ := strconv.Atoi(port)
-	addr, err := receiver.TryPort(ctx, hc, p, n, 0, "PC1", "0.1.9")
-	if err != nil || addr != out.URL {
-		t.Fatalf("try port: %q %v", addr, err)
-	}
-	q := *p
-	q.Address = addr
-	res, err = receiver.Poll(ctx, hc, &q, 0, true, "PC1", "0.1.9")
-	if err != nil || res.Port != 0 || s.rcv.f.Apps[0].OldPort {
-		t.Fatalf("poll on the device port: %v %+v", err, res)
-	}
-	for _, path := range []string{"/", "/api/ui/session", "/app.js"} {
-		resp, err := hc.Get(out.URL + path)
+// The website serves no device paths, and the device port nothing else.
+func TestPortsSplit(t *testing.T) {
+	s, _ := receiverMaster(t)
+	web := httptest.NewServer(s.routes())
+	defer web.Close()
+	dev := httptest.NewServer(s.outsideHandler())
+	defer dev.Close()
+	get := func(base, path string) int {
+		resp, err := http.Get(base + path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != 404 {
-			t.Errorf("%s on the device port: %d", path, resp.StatusCode)
+		return resp.StatusCode
+	}
+	for _, path := range []string{"/install.sh", "/api/receiver/hello", "/api/push/" + strings.Repeat("0", 40), "/dl/agent/linux-amd64"} {
+		if code := get(web.URL, path); code != 404 && code != 405 {
+			t.Errorf("website %s: %d", path, code)
 		}
+	}
+	for _, path := range []string{"/", "/api/ui/session", "/app.js", "/login.js"} {
+		if code := get(dev.URL, path); code != 404 {
+			t.Errorf("device port %s: %d", path, code)
+		}
+	}
+	if code := get(dev.URL, "/api/receiver/hello"); code != 200 {
+		t.Errorf("device port hello: %d", code)
 	}
 }

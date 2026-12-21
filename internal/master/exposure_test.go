@@ -22,7 +22,7 @@ import (
 func TestLoginLimitHoldsInParallel(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
-	srv := httptest.NewTLSServer(s.routes())
+	srv := httptest.NewTLSServer(testRoutes(s))
 	defer srv.Close()
 	hc := srv.Client()
 	var wg sync.WaitGroup
@@ -53,7 +53,7 @@ func TestLoginLimitHoldsInParallel(t *testing.T) {
 		t.Errorf("%d audit entries, want %d failed sign-ins and one wait", n, loginFails)
 	}
 	s2 := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
-	srv2 := httptest.NewTLSServer(s2.routes())
+	srv2 := httptest.NewTLSServer(testRoutes(s2))
 	defer srv2.Close()
 	pw, _ := os.ReadFile(filepath.Join(s2.cfg.DataDir, "initial-password.txt"))
 	for i := 0; i < 8; i++ {
@@ -93,7 +93,7 @@ func TestIntakeLimits(t *testing.T) {
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	s.intake.largeTotal = 1
 	s.intake.try("203.0.113.9", true)
-	srv := httptest.NewTLSServer(s.routes())
+	srv := httptest.NewTLSServer(testRoutes(s))
 	defer srv.Close()
 	big := bytes.Repeat([]byte("A"), intakeLargeFrom+10)
 	s.intake.wait = 300 * time.Millisecond
@@ -206,7 +206,7 @@ func TestNothingForStrangers(t *testing.T) {
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "9.8.7")
 	apub, _, _ := ed25519.GenerateKey(rand.Reader)
 	s.st.st.Agents["a_known"] = &Agent{ID: "a_known", AgentKey: seal.AgentKey(apub)}
-	srv := httptest.NewTLSServer(s.routes())
+	srv := httptest.NewTLSServer(testRoutes(s))
 	defer srv.Close()
 	get := func(p string) (int, string) {
 		resp, err := srv.Client().Get(srv.URL + p)

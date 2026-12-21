@@ -380,8 +380,6 @@ func securityHeaders(h http.Handler) http.Handler {
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 
-	s.outsideRoutes(mux, true) // TRANSITION-8444: the website port still serves agents and the rest
-
 	mux.HandleFunc("GET /api/ui/session", s.handleSession)
 	mux.HandleFunc("POST /api/ui/login", s.handleLogin)
 	mux.HandleFunc("POST /api/ui/login/code", s.handleLoginCode)

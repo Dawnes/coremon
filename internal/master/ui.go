@@ -51,7 +51,6 @@ type agentView struct {
 	IsMaster     bool                       `json:"is_master"`
 	AgentReport  bool                       `json:"agent_report_only"`
 	ReportLock   bool                       `json:"report_locked,omitempty"` // report only, locked on the device itself
-	OldPort      bool                       `json:"old_port,omitempty"`      // TRANSITION-8444
 	ConsoleOff   bool                       `json:"console_disabled,omitempty"`
 	RebootOff    bool                       `json:"reboot_disabled,omitempty"`
 	OSSupport    *osSupport                 `json:"os_support,omitempty"`
@@ -104,7 +103,6 @@ func (s *Server) view(a *Agent, full bool) agentView {
 	v.CoreIsLatest = v.CoreLatest != "" && a.CoreVersion == v.CoreLatest
 	v.AgentReport = a.ReportOnly
 	v.ReportLock = a.ReportLock
-	v.OldPort = a.OldPort // TRANSITION-8444
 	v.ConsoleOff = a.ConsoleOff
 	v.RebootOff = a.RebootOff
 	v.OSSupport = s.supportFor(a.Facts.OSID, a.Facts.OSVersion, time.Now())

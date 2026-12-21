@@ -24,7 +24,7 @@ func TestPurgeAfterChange(t *testing.T) {
 	}
 }
 
-func TestInstallURLUsesAgentPort(t *testing.T) {
+func TestDerivedWebsiteURL(t *testing.T) {
 	s := &Server{cfg: Config{Listen: ":8443"}}
 	for _, host := range []string{"192.168.5.108", "192.168.5.108:443", "coremon.lan:8443"} {
 		r := httptest.NewRequest("GET", "https://"+host+"/", nil)

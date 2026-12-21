@@ -73,7 +73,6 @@ type rcvApp struct {
 	IP        string   `json:"ip,omitempty"`
 	Seq       int64    `json:"seq"`
 	Queue     []rcvMsg `json:"queue,omitempty"`
-	OldPort   bool     `json:"-"` // TRANSITION-8444: its last poll came in on the website port
 }
 
 type rcvFile struct {
@@ -334,7 +333,6 @@ func (s *Server) handleReceiverPoll(w http.ResponseWriter, r *http.Request) {
 		a.Host, changed = h, true
 	}
 	a.Seen, a.IP = time.Now().Unix(), clientIP(r)
-	a.OldPort = onOldPort(r) // TRANSITION-8444
 	a.prune(time.Now())
 	if changed || time.Since(rc.saved) > receiverSeenSave {
 		rc.save()
@@ -381,11 +379,7 @@ func (s *Server) handleReceiverPoll(w http.ResponseWriter, r *http.Request) {
 		latest = o.Version
 	}
 	s.idx.mu.Unlock()
-	out := map[string]any{"msgs": msgs, "master": s.cfg.Version, "receiver": latest}
-	if onOldPort(r) {
-		out["port"] = s.outsidePortNum() // TRANSITION-8444
-	}
-	writeJSON(w, out)
+	writeJSON(w, map[string]any{"msgs": msgs, "master": s.cfg.Version, "receiver": latest})
 }
 
 func (s *Server) handleReceiverUnpair(w http.ResponseWriter, r *http.Request) {
@@ -432,7 +426,6 @@ type rcvView struct {
 	IP        string `json:"ip"`
 	Connected bool   `json:"connected"`
 	Waiting   int    `json:"waiting"`
-	OldPort   bool   `json:"old_port,omitempty"` // TRANSITION-8444
 }
 
 func (s *Server) handleReceiversGet(w http.ResponseWriter, r *http.Request) {
@@ -444,7 +437,7 @@ func (s *Server) handleReceiversGet(w http.ResponseWriter, r *http.Request) {
 	for _, a := range rc.f.Apps {
 		a.prune(now)
 		apps = append(apps, rcvView{ID: a.ID, Host: a.Host, User: a.User, Version: a.Version, Paired: a.Paired, PairedBy: a.PairedBy,
-			Seen: a.Seen, IP: a.IP, Connected: rc.polling[a.ID] > 0 || now.Unix()-a.Seen < receiverOnline, Waiting: len(a.Queue), OldPort: a.OldPort})
+			Seen: a.Seen, IP: a.IP, Connected: rc.polling[a.ID] > 0 || now.Unix()-a.Seen < receiverOnline, Waiting: len(a.Queue)})
 	}
 	out := map[string]any{"apps": apps, "max": maxReceivers, "address": addr}
 	if c := rc.code; c != nil && now.Before(c.until) {

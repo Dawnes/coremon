@@ -51,13 +51,6 @@ func (c *client) baseURL() string {
 	return c.base
 }
 
-// setBase is TRANSITION-8444: the agent moves to the master's device port.
-func (c *client) setBase(b string) {
-	c.mu.Lock()
-	c.base = b
-	c.mu.Unlock()
-}
-
 func (c *client) getPins() (pins [2]string, last string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

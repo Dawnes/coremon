@@ -264,25 +264,6 @@ func authed(ctx context.Context, p *Pairing, method, path string, host, version 
 type PollResult struct {
 	Msgs   []Msg  `json:"msgs"`
 	Latest string `json:"receiver"` // newest Receiver the master knows of
-	Port   int    `json:"port"`     // TRANSITION-8444: set while this app polls the website port
-}
-
-// TryPort is TRANSITION-8444: it polls the master once on another port and
-// returns the address with that port when the master answers there.
-func TryPort(ctx context.Context, hc *http.Client, p *Pairing, port int, after int64, host, version string) (string, error) {
-	u, err := url.Parse(p.Address)
-	if err != nil || port < 1 || port > 65535 {
-		return "", errors.New("bad address")
-	}
-	q := *p
-	q.Address = "https://" + net.JoinHostPort(u.Hostname(), strconv.Itoa(port))
-	if q.Address == p.Address {
-		return "", errors.New("same address")
-	}
-	if _, err := Poll(ctx, hc, &q, after, true, host, version); err != nil {
-		return "", err
-	}
-	return q.Address, nil
 }
 
 // Poll waits up to about 50 seconds for messages newer than after; with

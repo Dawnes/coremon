@@ -14,7 +14,7 @@ import (
 func TestPassivePush(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
-	srv := httptest.NewTLSServer(s.routes())
+	srv := httptest.NewTLSServer(testRoutes(s))
 	defer srv.Close()
 	pw, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
 	c := newUIClient(t, srv.URL)

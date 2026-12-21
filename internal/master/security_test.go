@@ -34,7 +34,7 @@ func rawGet(t *testing.T, srvURL, path, host string) (int, string) {
 func TestInstallScriptHostInjection(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.2.7")
-	srv := httptest.NewTLSServer(s.routes())
+	srv := httptest.NewTLSServer(testRoutes(s))
 	defer srv.Close()
 
 	for _, evil := range []string{"x$(reboot)", "x`id`", "a;b", "x'y", "x&y"} {
@@ -140,7 +140,7 @@ func TestAgentReportLimits(t *testing.T) {
 func TestLoginNameLengthInAudit(t *testing.T) {
 	pub, _ := keys(t)
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.2.7")
-	srv := httptest.NewTLSServer(s.routes())
+	srv := httptest.NewTLSServer(testRoutes(s))
 	defer srv.Close()
 	c := newUIClient(t, srv.URL)
 	c.do("POST", "/api/ui/login", `{"username":"`+strings.Repeat("a", 3000)+`","password":"x"}`)

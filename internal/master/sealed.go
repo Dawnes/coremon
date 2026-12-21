@@ -119,21 +119,8 @@ func (s *Server) handleSealed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := clientIP(r)
-	old := onOldPort(r) // TRANSITION-8444
-	if env.Agent != "" {
-		s.st.mu.Lock()
-		if a := s.st.st.Agents[env.Agent]; a != nil {
-			a.OldPort = old
-		}
-		s.st.mu.Unlock()
-	}
 	var reply any = struct{}{}
 	switch msg.Op {
-	case "hello": // TRANSITION-8444: an agent trying the new port
-		if env.Agent == "" {
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
-		}
 	case "enroll":
 		var req proto.EnrollRequest
 		var extra struct {
@@ -160,9 +147,6 @@ func (s *Server) handleSealed(w http.ResponseWriter, r *http.Request) {
 				writeAPIError(w, err)
 			}
 			return
-		}
-		if old {
-			resp.AgentPort = s.outsidePortNum() // TRANSITION-8444
 		}
 		reply = resp
 	case "output":

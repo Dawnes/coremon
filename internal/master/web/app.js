@@ -953,16 +953,15 @@ function verPill(a) {
   const latest = a.core_is_latest;
   const tip = a.core_latest ? (latest ? 'latest agent version' : `latest is ${a.core_latest}`) : 'no agent files on the master yet';
   return html`<span class="verpill ${latest ? 'ok' : 'old'}" title="${tip}">agent ${a.core_version}</span>${a.desired_core ? html`<span class="verpill busy" title="change requested"><span class="spin" style="width:9px;height:9px"></span> → ${a.desired_core}</span>` : ''}`;
+
 }
 const roBadge = (a) => (a.report_locked
   ? html`<span class="badge info" title="Report only, locked on the device itself.">${icon('lock')} report locked</span>`
   : html`<span class="badge info" title="Only reports: no checks, installs or reboots">${icon('pause')} report only</span>`);
-const oldPortBadge = (tip) => html`<span class="badge upd" title="${tip}">still on the old port</span>`; // TRANSITION-8444
 function updBadges(a) {
   const u = a.updates;
   const out = [];
   if (a.status === 'report_only') out.push(roBadge(a));
-  if (a.old_port) out.push(oldPortBadge('This agent still connects on the website port. From agent 0.3.40 on it moves to the device port by itself once it can reach it; make sure it can before the website port stops serving agents.')); // TRANSITION-8444
   if (u?.security) out.push(html`<span class="badge sec">${u.security} security</span>`);
   const cve = cveBadge(a);
   if (cve) out.push(cve);
@@ -5451,7 +5450,7 @@ function SettingsNotify() {
     const left = code ? Math.max(0, Math.ceil((d.code_until * 1000 - Date.now()) / 60000)) : 0;
     setHTML(box, html`
       ${d.apps.length ? html`<table class="tbl"><thead><tr><th>PC</th><th>Windows user</th><th>Paired</th><th>Last seen</th><th>Version</th><th></th></tr></thead>
-        <tbody>${d.apps.map((a) => html`<tr><td><span class="dot ${a.connected ? 'on' : 'unk'}" title="${a.connected ? 'Connected' : 'Not connected'}"></span> <b>${a.host}</b>${a.waiting ? html` <span class="dim small">(${a.waiting} waiting)</span>` : ''}${a.old_port ? html` ${oldPortBadge('This Receiver still connects on the website port. From Receiver 0.1.9 on it moves to the device port by itself once it can reach it.')}` : ''}</td>
+        <tbody>${d.apps.map((a) => html`<tr><td><span class="dot ${a.connected ? 'on' : 'unk'}" title="${a.connected ? 'Connected' : 'Not connected'}"></span> <b>${a.host}</b>${a.waiting ? html` <span class="dim small">(${a.waiting} waiting)</span>` : ''}</td>
           <td>${a.user}</td><td class="muted small">${fmtDate(a.paired)}<div class="dim">by ${a.paired_by}</div></td>
           <td class="muted small">${a.connected ? html`<span class="c-green">connected</span>` : a.seen ? when(a.seen, '') : '—'}${a.ip ? html`<div class="dim mono">${a.ip}</div>` : ''}</td>
           <td class="mono small">${a.version || '—'}</td>

@@ -1480,10 +1480,6 @@ func (a *app) pollLoop() {
 			a.latest = res.Latest
 			a.mu.Unlock()
 			a.setConn(true, "")
-			if res.Port != 0 && time.Since(portTried) > time.Hour { // TRANSITION-8444
-				portTried = time.Now()
-				a.movePort(hc, p, res.Port)
-			}
 			if len(fresh) > 0 {
 				postMsg(a.hwnd, wmNew, 0, 0)
 			} else if newLatest {
@@ -1491,30 +1487,6 @@ func (a *app) pollLoop() {
 			}
 		}
 	}
-}
-
-// TRANSITION-8444: the master still answers on the website port; move to the
-// device port when the master answers there, else try again in an hour.
-var portTried time.Time
-
-func (a *app) movePort(hc *http.Client, p *receiver.Pairing, port int) {
-	a.mu.Lock()
-	after := a.st.After
-	a.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	addr, err := receiver.TryPort(ctx, hc, p, port, after, a.host, version)
-	cancel()
-	if err != nil {
-		return
-	}
-	a.mu.Lock()
-	if a.st.Pairing == p {
-		np := *p
-		np.Address = addr
-		a.st.Pairing = &np
-		a.save()
-	}
-	a.mu.Unlock()
 }
 
 func (a *app) sleep(d time.Duration) {
