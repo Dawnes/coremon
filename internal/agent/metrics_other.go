@@ -28,7 +28,7 @@ func readMetrics() ([]proto.DiskInfo, *proto.MetricSample) {
 	rootPct := force("COREMON_FAKE_DISK", 62+wave(7200, 3))
 	memPct := force("COREMON_FAKE_MEM", 45+wave(3600, 15))
 	load := force("COREMON_FAKE_LOAD", 0.35+wave(1800, 0.25)) * float64(cpus)
-	disks := []proto.DiskInfo{{Mount: "/", FS: "ext4", Size: 100 * gb}, {Mount: "/var", FS: "xfs", Size: 400 * gb}}
+	disks := []proto.DiskInfo{{Mount: "/", Dev: "/dev/sda1", FS: "ext4", Size: 100 * gb}, {Mount: "/var", Dev: "/dev/sdb1", FS: "xfs", Size: 400 * gb}}
 	use := func(size uint64, pct float64) proto.DiskUse {
 		free := uint64(float64(size) * (100 - pct) / 100)
 		return proto.DiskUse{Size: size, Free: free, Avail: free}

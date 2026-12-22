@@ -23,7 +23,7 @@ func readMetrics() ([]proto.DiskInfo, *proto.MetricSample) {
 		}
 	}
 	var disks []proto.DiskInfo
-	if b, err := os.ReadFile("/proc/self/mounts"); err == nil {
+	if b, err := os.ReadFile("/proc/self/mountinfo"); err == nil {
 		disks = []proto.DiskInfo{}
 		for _, m := range parseMounts(string(b)) {
 			var st syscall.Statfs_t
@@ -32,7 +32,7 @@ func readMetrics() ([]proto.DiskInfo, *proto.MetricSample) {
 			}
 			bs := uint64(st.Bsize)
 			size := st.Blocks * bs
-			disks = append(disks, proto.DiskInfo{Mount: m.mount, FS: m.fs, Size: size})
+			disks = append(disks, proto.DiskInfo{Mount: m.mount, Dev: m.source, FS: m.fs, Size: size})
 			s.Disks = append(s.Disks, proto.DiskUse{Mount: m.mount, Size: size, Free: st.Bfree * bs, Avail: st.Bavail * bs})
 		}
 		ok = true

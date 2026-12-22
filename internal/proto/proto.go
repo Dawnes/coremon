@@ -198,6 +198,7 @@ type Metrics struct {
 
 type DiskInfo struct {
 	Mount string `json:"mount"`
+	Dev   string `json:"dev"` // the device, or the ZFS dataset
 	FS    string `json:"fs"`
 	Size  uint64 `json:"size"` // bytes
 }

@@ -29,6 +29,7 @@ async function start() {
 }
 
 function showForm(s) {
+  try { sessionStorage.removeItem('coremon.reporting'); } catch {} // Reporting is in progress: hidden again after a sign-in
   $('#app').innerHTML = `
     <div class="login">${backdrop()}<div class="panel">
       <div class="brand"><img src="favicon.svg" alt=""><span>Coremon</span></div>

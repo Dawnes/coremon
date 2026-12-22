@@ -275,6 +275,7 @@ func (s *Server) pollCore(ctx context.Context, agentID string, req proto.PollReq
 	} else {
 		a.Facts = sanitizeFacts(req.Facts)
 		if a.setBoot(now) {
+			s.noteReboot(a.ID, time.Unix(now, 0))
 			if s.bootCheck == nil {
 				s.bootCheck = map[string]bool{}
 			}
@@ -497,6 +498,9 @@ func (s *Server) resultCore(agentID string, res proto.Result, ip string) {
 			}
 			a.State[j.Feature] = state
 			a.StateAt[j.Feature] = now
+			if j.Feature == "updates" {
+				s.noteUpdates(a.ID, state, time.Unix(now, 0))
+			}
 		}
 		for feat, raw := range d.States {
 			if !extraStates[feat] || feat == j.Feature || len(raw) == 0 || string(raw) == "null" {
@@ -515,6 +519,9 @@ func (s *Server) resultCore(agentID string, res proto.Result, ip string) {
 			}
 			a.State[feat] = state
 			a.StateAt[feat] = now
+			if feat == "updates" {
+				s.noteUpdates(a.ID, state, time.Unix(now, 0))
+			}
 		}
 		if _, ok := a.StateAt["apps"]; ok && a.StateAt["apps"] == now {
 			s.kickVulns()

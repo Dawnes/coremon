@@ -75,7 +75,7 @@ func TestAgentMetrics(t *testing.T) {
 			Disks: []proto.DiskUse{{Mount: "/", Size: 100 * g, Free: free, Avail: free}, {Mount: "/var", Size: 400 * g, Free: 5 * g, Avail: 5 * g}}}
 	}
 	s.st.mu.Lock()
-	s.metricIntake(a, &proto.Metrics{Disks: []proto.DiskInfo{{Mount: "/", FS: "ext4", Size: 100 * g}, {Mount: "/var", FS: "xfs", Size: 400 * g}},
+	s.metricIntake(a, &proto.Metrics{Disks: []proto.DiskInfo{{Mount: "/", Dev: "/dev/sda1", FS: "ext4", Size: 100 * g}, {Mount: "/var", FS: "xfs", Size: 400 * g}},
 		Samples: []proto.MetricSample{sample(180000, 95), sample(120000, 95)}}, now)
 	if !root.Up && root.Checked || root.Fails != 2 || root.Value != 95 {
 		t.Errorf("after 2 readings: %+v", root)
@@ -92,7 +92,7 @@ func TestAgentMetrics(t *testing.T) {
 	}
 	v := s.view(a, true)
 	s.st.mu.Unlock()
-	if len(v.Disks) != 2 || v.Checks == nil || v.Checks.SvcDown != 2 || len(v.Checks.Services[0].Vals) == 0 || v.Checks.Services[0].Unit != "% used" {
+	if len(v.Disks) != 2 || v.Disks[0].Dev != "/dev/sda1" || v.Checks == nil || v.Checks.SvcDown != 2 || len(v.Checks.Services[0].Vals) == 0 || v.Checks.Services[0].Unit != "% used" {
 		t.Errorf("view: %+v", v.Checks)
 	}
 	s.st.mu.Lock()

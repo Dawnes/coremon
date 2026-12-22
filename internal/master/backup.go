@@ -61,6 +61,7 @@ var backupFiles = []struct {
 	{"jobs.dat", false},
 	{netScanFileName, false},  // network scan: addresses, names given, change log
 	{receiverFileName, false}, // paired Coremon Receivers and their waiting messages
+	{reportsFileName, false},  // Reporting: daily counters per device, 13 months
 }
 
 var backupSchedules = []string{"off", "daily", "weekly", "monthly"}

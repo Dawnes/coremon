@@ -215,7 +215,7 @@ func (s *Server) metricIntake(a *Agent, m *proto.Metrics, now time.Time) {
 				break
 			}
 			if mt := cleanText(d.Mount, 256); strings.HasPrefix(mt, "/") {
-				disks = append(disks, proto.DiskInfo{Mount: mt, FS: cleanText(d.FS, 32), Size: d.Size})
+				disks = append(disks, proto.DiskInfo{Mount: mt, Dev: cleanText(d.Dev, 128), FS: cleanText(d.FS, 32), Size: d.Size})
 			}
 		}
 		a.Disks = disks
@@ -237,6 +237,7 @@ func (s *Server) metricIntake(a *Agent, m *proto.Metrics, now time.Time) {
 			}
 			val, has, text, fail := sv.reading(smp)
 			s.storeMetric(sv, val, has, text, fail, at)
+			s.noteMetric(a.ID, sv, smp, at)
 		}
 	}
 }

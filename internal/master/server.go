@@ -95,6 +95,7 @@ type Server struct {
 	up            upstreamState
 	ntf           notifyState
 	rcv           receivers
+	rep           reports
 	sysm          sysmonState
 	net           netScanState
 	ports         portState
@@ -233,6 +234,7 @@ func New(cfg Config) (*Server, error) {
 	s.archiveHistory(time.Now())
 	s.loadNotify()
 	s.loadReceivers()
+	s.loadReports()
 	s.loadSysmon()
 	s.loadNetScan()
 	s.loadPorts()
@@ -394,6 +396,8 @@ func (s *Server) routes() http.Handler {
 	view("POST /api/ui/account/2fa/enable", s.handle2FAEnable)
 	view("POST /api/ui/account/2fa/disable", s.handle2FADisable)
 	view("GET /api/ui/overview", s.handleOverview)
+	change("GET /api/ui/reports/top", s.handleTopLists)
+	change("GET /api/ui/reports/health", s.handleHealth)
 	view("GET /api/ui/agents/{id}", s.handleAgentGet)
 	view("GET /api/ui/history/{id}", s.handleHistory)
 	view("GET /api/ui/checkhistory", s.handleCheckHistoryPreview)
@@ -594,6 +598,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.portScanLoop(stop)
 	go s.ouiLoop(stop)
 	go s.unblockLoop(stop)
+	go s.reportsLoop(stop)
 	handler := s.routes()
 	s.handler = handler
 	s.applyUIPort(handler)

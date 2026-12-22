@@ -46,21 +46,37 @@ var localFS = map[string]bool{
 	"jfs": true, "reiserfs": true, "vfat": true, "exfat": true, "ntfs": true, "ntfs3": true, "fuseblk": true,
 }
 
-type mountEntry struct{ source, mount, fs string }
+type mountEntry struct {
+	source, mount, fs string
+	whole             bool // the whole filesystem, not a folder of it
+}
 
+// better: which mount stands for a filesystem that is mounted more than once.
+func (e mountEntry) better(old mountEntry) bool {
+	if (e.mount == "/") != (old.mount == "/") {
+		return e.mount == "/"
+	}
+	if e.whole != old.whole {
+		return e.whole
+	}
+	return len(e.mount) < len(old.mount)
+}
+
+// parseMounts reads /proc/self/mountinfo: one mount per filesystem.
 func parseMounts(s string) []mountEntry {
 	bySrc := map[string]mountEntry{}
 	sc := bufio.NewScanner(strings.NewReader(s))
 	for sc.Scan() {
-		f := strings.Fields(sc.Text())
-		if len(f) < 3 || !localFS[f[2]] {
+		mnt, dev, found := strings.Cut(sc.Text(), " - ")
+		f, d := strings.Fields(mnt), strings.Fields(dev)
+		if !found || len(f) < 6 || len(d) < 2 || !localFS[d[0]] {
 			continue
 		}
-		e := mountEntry{source: f[0], mount: unescapeMount(f[1]), fs: f[2]}
+		e := mountEntry{source: unescapeMount(d[1]), mount: unescapeMount(f[4]), fs: d[0], whole: f[3] == "/"}
 		if strings.HasPrefix(e.mount, "/snap/") || strings.HasPrefix(e.mount, "/var/lib/docker/") || strings.HasPrefix(e.mount, "/run/") {
 			continue
 		}
-		if old, seen := bySrc[e.source]; !seen || len(e.mount) < len(old.mount) {
+		if old, seen := bySrc[e.source]; !seen || e.better(old) {
 			bySrc[e.source] = e
 		}
 	}

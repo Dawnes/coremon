@@ -29,26 +29,35 @@ func TestParseMetrics(t *testing.T) {
 	if tot, av, ok := parseMeminfo(mi); !ok || tot != 16303428*1024 || av != 9876544*1024 {
 		t.Errorf("meminfo: %d %d %v", tot, av, ok)
 	}
-	mounts := `rpool/data/subvol-101-disk-0 / zfs rw,relatime,xattr,posixacl 0 0
-proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
-tmpfs /dev/shm tmpfs rw,nosuid,nodev 0 0
-/dev/sda2 /boot ext4 rw,relatime 0 0
-/dev/sdb1 /srv/my\040data xfs rw,relatime 0 0
-/dev/sdb1 /mnt/bind xfs rw,relatime 0 0
-/dev/loop3 /snap/core/123 squashfs ro 0 0
-overlay /var/lib/docker/overlay2/x/merged overlay rw 0 0
-/dev/sdc1 /var/lib/docker/volumes ext4 rw 0 0
-server:/export /mnt/nfs nfs4 rw 0 0
+	mounts := `30 1 0:28 / / rw,relatime shared:1 - zfs rpool/data/subvol-101-disk-0 rw,xattr,posixacl
+31 30 0:5 / /proc rw,nosuid - proc proc rw
+32 30 0:23 / /dev/shm rw,nosuid shared:4 - tmpfs tmpfs rw
+33 30 8:2 / /boot rw,relatime shared:5 - ext4 /dev/sda2 rw
+34 30 8:17 / /srv/my\040data rw,relatime shared:6 master:2 - xfs /dev/sdb1 rw
+35 30 8:17 /share /export/a rw,relatime shared:6 - xfs /dev/sdb1 rw
+36 30 8:17 / /srv/longer/my\040data rw,relatime - xfs /dev/sdb1 rw
+37 30 8:33 /b /mnt/longer rw,relatime - ext4 /dev/sdc1 rw
+38 30 8:33 /a /mnt/a rw,relatime - ext4 /dev/sdc1 rw
+39 30 7:3 / /snap/core/123 ro - squashfs /dev/loop3 ro
+40 30 0:50 / /var/lib/docker/overlay2/x/merged rw - overlay overlay rw
+41 30 8:49 / /var/lib/docker/volumes rw - ext4 /dev/sdd1 rw
+42 30 0:60 / /mnt/nfs rw - nfs4 server:/export rw
+43 30 8:65
 `
 	got := parseMounts(mounts)
-	want := []string{"/", "/boot", "/mnt/bind"}
+	want := []string{"/ rpool/data/subvol-101-disk-0", "/boot /dev/sda2", "/mnt/a /dev/sdc1", "/srv/my data /dev/sdb1"}
 	if len(got) != len(want) {
 		t.Fatalf("mounts: %+v", got)
 	}
 	for i, m := range got {
-		if m.mount != want[i] {
-			t.Errorf("mount %d: %q, want %q", i, m.mount, want[i])
+		if m.mount+" "+m.source != want[i] {
+			t.Errorf("mount %d: %+v, want %q", i, m, want[i])
 		}
+	}
+	// btrfs: the system's own folder is /, also when the whole disk is mounted.
+	btrfs := "1 0 0:30 / /mnt/top rw - btrfs /dev/sda1 rw\n2 0 0:30 /@ / rw - btrfs /dev/sda1 rw\n3 0 0:30 /@home /home rw - btrfs /dev/sda1 rw\n"
+	if got := parseMounts(btrfs); len(got) != 1 || got[0].mount != "/" {
+		t.Errorf("btrfs: %+v", got)
 	}
 	if s := unescapeMount(`/srv/my\040data\134x`); s != `/srv/my data\x` {
 		t.Errorf("unescape: %q", s)

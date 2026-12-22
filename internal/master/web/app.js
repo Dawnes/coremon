@@ -25,6 +25,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const ICONS = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>',
+  report: '<path d="M3 21h18"/><path d="M6 17V10"/><path d="M11 17V5"/><path d="M16 17v-4"/><path d="M21 17V8"/>',
   dash: '<rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/>',
   server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
   jobs: '<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="17" r="3"/>',
@@ -500,6 +501,7 @@ const globalActs = {
   'open-job': (t) => openJob(t.dataset.id),
   menu: (t) => openMenu(t, view?.menu?.(t.dataset.menu) || []),
   logout: async () => { await POST('logout').catch(() => {}); navOpen.reset(); showLogin(); },
+  version: () => versionClick(),
   'nav-fold': (t) => {
     const sec = t.dataset.sec;
     if (matchMedia('(max-width: 860px)').matches || !SUBNAV[sec]) { location.hash = '#/' + sec; return; }
@@ -564,6 +566,7 @@ const NAV = [
   ['devices', 'dash', 'Devices'],
   ['network', 'network', 'Network'],
   ['activity', 'jobs', 'Activity'],
+  ['reporting', 'report', 'Reporting'],
   ['settings', 'cog', 'Settings'],
   ['about', 'info', 'About'],
 ];
@@ -572,11 +575,13 @@ const SUBNAV = {
   network: () => [['list', 'List'], ['matrix', 'Matrix'], ['macs', 'MAC Addresses'], ...(canChange() ? [['reach', 'Reachabilitizer']] : [])],
   about: () => [['about', 'About'], ['license', 'License']],
   activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
+  reporting: () => [['top', 'Top lists'], ['health', 'Health']],
   settings: () => [['general', 'General'], ['upstream', 'Upstream'], ...(canChange() ? [['network', 'Network scan'], ['notifications', 'Notifications']] : []), ...(canChange() ? [['users', 'Users']] : []), ['identity', 'Identity'], ...(canChange() ? [['backups', 'Backups'], ['system', 'System']] : []), ['updates', 'Updates']],
 };
 const crumbs = (name) => html`<div class="crumbs"><a href="#/devices/${backSub()}">${icon('back')}${SUBNAV.devices().find(([k]) => k === backSub())[1]}</a><span class="sep">›</span><span class="cur">${name}</span></div>`;
 function currentRoute() {
   const p = location.hash.replace(/^#\/?/, '').split('/');
+  if (p[0] === 'reporting' && !reportingOn()) return ['devices', devicesHome()];
   if (SUBNAV[p[0]]) {
     const items = SUBNAV[p[0]]();
     if (items.some(([k]) => k === p[1])) return [p[0], p[1]];
@@ -601,6 +606,16 @@ const navOpen = {
   set(s) { navMem = [...s]; try { localStorage.setItem(NAV_KEY, JSON.stringify(navMem)); } catch {} },
   reset() { this.set(new Set(['devices'])); },
 };
+function navItems() {
+  const [active, sub] = currentRoute(), open = navOpen.get();
+  return html`${NAV.filter(([h]) => h !== 'reporting' || reportingOn()).map(([h, ic, lbl]) => html`<a href="#/${h}" class="${active === h ? 'active' : ''} ${open.has(h) ? '' : 'shut'}" data-act="nav-fold" data-sec="${h}" aria-expanded="${open.has(h)}">${icon(ic)}<span class="lbl">${lbl}</span>${h === 'devices' ? html`<span id="nav-pending-main"></span>` : ''}${SUBNAV[h] ? html`<span class="chev">${icon('down')}</span>` : ''}</a>
+          ${SUBNAV[h] ? html`<div class="subnav ${open.has(h) ? '' : 'folded'}" data-sec="${h}">${SUBNAV[h]().map(([k, l]) => html`<a href="#/${h}/${k}" class="${active === h && sub === k ? 'active' : ''}">${l}${h === 'devices' && k === 'list' ? html`<span id="nav-pending"></span>` : ''}</a>`)}</div>` : ''}`)}
+          <a href="#/account" class="mobonly ${active === 'account' ? 'active' : ''}" title="My Account">${icon('user')}</a>`;
+}
+function renderNav() {
+  setHTML($('.side .nav'), navItems());
+  setPending(pendingCount);
+}
 function renderShell() {
   const [active, sub] = currentRoute();
   const open = navOpen.get();
@@ -609,11 +624,9 @@ function renderShell() {
     <div class="shell">
       <aside class="side">
         <div class="brand"><img src="favicon.svg" alt=""><span>Coremon</span></div>
-        <nav class="nav">${NAV.map(([h, ic, lbl]) => html`<a href="#/${h}" class="${active === h ? 'active' : ''} ${open.has(h) ? '' : 'shut'}" data-act="nav-fold" data-sec="${h}" aria-expanded="${open.has(h)}">${icon(ic)}<span class="lbl">${lbl}</span>${h === 'devices' ? html`<span id="nav-pending-main"></span>` : ''}${SUBNAV[h] ? html`<span class="chev">${icon('down')}</span>` : ''}</a>
-          ${SUBNAV[h] ? html`<div class="subnav ${open.has(h) ? '' : 'folded'}" data-sec="${h}">${SUBNAV[h]().map(([k, l]) => html`<a href="#/${h}/${k}" class="${active === h && sub === k ? 'active' : ''}">${l}${h === 'devices' && k === 'list' ? html`<span id="nav-pending"></span>` : ''}</a>`)}</div>` : ''}`)}
-          <a href="#/account" class="mobonly ${active === 'account' ? 'active' : ''}" title="My Account">${icon('user')}</a></nav>
+        <nav class="nav">${navItems()}</nav>
         <div class="foot"><div class="verinfo"><a class="who ${active === 'account' ? 'active' : ''}" href="#/account" title="My Account: password, 2FA and notification email">${icon('user')}<span><b>${session.user?.name}</b>${canChange() ? '' : html` <span class="badge info">read-only</span>`}<span class="dim small">My Account</span></span></a>
-          <span title="Website and master version">Coremon v${session.version}</span>${releasedLabel() ? html`<span class="dim">${releasedLabel()}</span>` : ''}<span id="clock" class="dim" title="${clockTitle()}">Local time: ${hhmm(Date.now() / 1000)}</span></div>
+          <span title="Website and master version" data-act="version">Coremon v${session.version}</span>${releasedLabel() ? html`<span class="dim">${releasedLabel()}</span>` : ''}<span id="clock" class="dim" title="${clockTitle()}">Local time: ${hhmm(Date.now() / 1000)}</span></div>
           <button class="btn ghost sm iconbtn" data-act="logout" title="Sign out">${icon('logout')}</button></div>
       </aside>
       <main class="main" id="view"></main>
@@ -639,6 +652,7 @@ function route() {
   const subViews = {
     settings: { general: SettingsGeneral, upstream: SettingsUpstream, network: NetScanPage, notifications: SettingsNotify, updates: SettingsUpdates, users: SettingsUsers, backups: SettingsBackups, system: SettingsSystem, identity: SettingsIdentity },
     activity: { jobs: Jobs, probes: RemoteProbes, notifications: NotifyLog, audit: Audit },
+    reporting: { top: TopLists, health: HealthReport },
     devices: { cards: Dashboard, list: DeviceList, grouping: GroupingPage, apps: AppList, map: MapPage },
     network: { list: NetListPage, matrix: NetMapPage, macs: NetMacPage, reach: ReachPage },
     about: { about: AboutPage, license: LicensePage },
@@ -3147,7 +3161,7 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
     const mounts = disks.some((d) => d.mount === mount) ? disks : [{ mount, fs: '', size: 0 }, ...disks];
     setHTML($('#svc-metric'), html`
       <label class="field">Name<input type="text" name="mname" value="${keep ? svc.name : p.name}" maxlength="48" required></label>
-      ${m === 'disk' ? html`<label class="field">Filesystem<select name="mount">${mounts.map((d) => html`<option value="${d.mount}" ${d.mount === mount ? 'selected' : ''}>${d.mount}${d.fs ? ` — ${d.fs}, ${bytes(d.size)}` : ''}</option>`)}</select></label>` : ''}
+      ${m === 'disk' ? html`<label class="field">Filesystem<select name="mount">${mounts.map((d) => html`<option value="${d.mount}" ${d.mount === mount ? 'selected' : ''}>${d.mount}${d.fs ? ` — ${d.dev ? `${d.dev}, ` : ''}${d.fs}, ${bytes(d.size)}` : ''}</option>`)}</select></label>` : ''}
       <div class="row" style="gap:12px;align-items:flex-end">
         ${m === 'disk' ? html`<label class="field" style="flex:1">Limit on<select name="kind" data-change="mkind"><option value="used" ${kind === 'used' ? 'selected' : ''}>Percent used</option><option value="free" ${kind === 'free' ? 'selected' : ''}>GB free</option></select></label>` : ''}
         <label class="field" style="flex:1"><span id="m-lim-lbl"></span><input type="number" name="limit" step="any" min="0" value="${keep ? svc.limit : metricDef[m][0]}" required></label>
@@ -5935,6 +5949,211 @@ function NotifyLog() {
   };
 }
 
+// ---- Reporting (in progress: hidden until five clicks on the version) ----
+const REPORT_KEY = 'coremon.reporting';
+let reportMem = false;
+const reportingOn = () => {
+  if (!canChange()) return false;
+  try { return sessionStorage.getItem(REPORT_KEY) === '1'; } catch { return reportMem; }
+};
+function setReporting(on) {
+  reportMem = on;
+  try { if (on) sessionStorage.setItem(REPORT_KEY, '1'); else sessionStorage.removeItem(REPORT_KEY); } catch {}
+}
+let verClicks = [];
+function versionClick() {
+  if (!canChange()) return;
+  const t = Date.now();
+  verClicks = [...verClicks.filter((x) => t - x < 3000), t];
+  if (verClicks.length < 5) return;
+  verClicks = [];
+  const on = !reportingOn();
+  setReporting(on);
+  toast(on ? 'Reporting is shown in this tab' : 'Reporting is hidden', 'ok');
+  if (!on && location.hash.startsWith('#/reporting')) location.hash = '#/devices'; else renderNav();
+}
+const dmy = (s) => (s ? s.split('-').reverse().join('-') : '');
+const upPct = (x) => (x.up + x.down > 0 ? (100 * x.up) / (x.up + x.down) : null);
+// Never rounds a device that was down up to 100%.
+const rpPct = (p) => (p === null ? '—' : p === 100 ? '100%' : `${Math.min(p, 99.99).toFixed(2)}%`);
+// Small columns, one per day (or per few days in a long period).
+function dayCols(days, val, text, label) {
+  const per = Math.ceil(days.length / 45), cols = [];
+  for (let i = 0; i < days.length; i += per) {
+    const g = days.slice(i, i + per);
+    cols.push({ v: g.reduce((a, x) => a + val(x), 0), from: g[0].day, to: g[g.length - 1].day });
+  }
+  const top = Math.max(...cols.map((c) => c.v), 0);
+  return html`<div class="rp-cols" role="img" aria-label="${label}">${cols.map((c) => html`<span title="${dmy(c.from)}${c.to !== c.from ? ` – ${dmy(c.to)}` : ''}: ${text(c.v)}"><i style="height:${top > 0 && c.v > 0 ? Math.max(6, (c.v / top) * 100).toFixed(1) : 0}%"></i></span>`)}</div>`;
+}
+const PERIODS = [['last7', 'Last 7 days'], ['last30', 'Last 30 days'], ['week', 'This week'], ['lastweek', 'Last week'], ['month', 'This month'], ['lastmonth', 'Last month'], ['custom', 'Custom…']];
+const periodQuery = (st) => (st.period === 'custom' ? `from=${st.from}&to=${st.to}` : `period=${st.period}`);
+const periodHTML = (st) => html`<select name="period" aria-label="Period" data-change="rp-period">${PERIODS.map(([k, l]) => html`<option value="${k}" ${k === st.period ? 'selected' : ''}>${l}</option>`)}</select>
+  ${st.period === 'custom' ? html`<input type="date" name="from" aria-label="From" value="${st.from}" data-change="rp-date"><span class="muted">to</span><input type="date" name="to" aria-label="To" value="${st.to}" data-change="rp-date">` : ''}`;
+// The parts every report shares: the period, its dates in the head, loading.
+function reportPage(tab, title, path, st, render) {
+  const controls = () => setHTML($('#rp-ctl'), periodHTML(st));
+  async function load() {
+    if (st.period === 'custom' && (!st.from || !st.to)) return;
+    const q = periodQuery(st), d = await GET(`reports/${path}?${q}`);
+    if (q !== periodQuery(st) || !$('#rp-range')) return;
+    st.d = d;
+    if (st.period !== 'custom') { st.from = d.from; st.to = d.to; }
+    $('#rp-range').textContent = `${dmy(d.from)} – ${dmy(d.to)}`;
+    render();
+  }
+  return {
+    interval: 60000,
+    mount(el) {
+      el.innerHTML = r(html`${subTabs('reporting', tab)}<div class="page-head"><div><h1>${title}</h1><div class="sub" id="rp-range"></div></div><span class="spacer"></span><div class="row" id="rp-ctl"></div></div><div id="rp"></div>`);
+      controls();
+    },
+    refresh: load,
+    acts: {
+      'rp-period': (t) => { st.period = t.value; st.sel = null; controls(); return load(); },
+      'rp-date': (t) => { st[t.name] = t.value; st.sel = null; return load(); },
+    },
+  };
+}
+function TopLists() {
+  const st = { period: 'last7', from: '', to: '', sort: 'name', dir: 1, all: false, d: null };
+  const COLS = [
+    ['name', 'Device', (x) => x.name.toLowerCase(), 1],
+    ['group', 'Group', (x) => (x.group || '').toLowerCase(), 1],
+    ['up', 'Uptime', (x) => upPct(x) ?? 101, 1],
+    ['outs', 'Outages', (x) => x.outs, -1],
+    ['long', 'Longest outage', (x) => x.long, -1],
+    ['svc', 'Services up', (x) => upPct({ up: x.svc_up, down: x.svc_down }) ?? 101, 1],
+    ['recv', 'Updates received', (x) => (x.agent ? x.recv : -1), -1],
+    ['inst', 'Updates installed', (x) => (x.agent ? x.inst : -1), -1],
+    ['sec', 'Days with security updates', (x) => (x.agent ? x.sec_days : -1), -1],
+    ['boots', 'Reboots', (x) => (x.agent ? x.boots : -1), -1],
+    ['jobs', 'Failed jobs', (x) => (x.agent ? x.jobs : -1), -1],
+  ];
+  const none = html`<span class="dim">—</span>`;
+  function ranked(title, sub, rows, val, text, empty) {
+    const list = rows.filter((x) => val(x) > 0).sort((a, b) => val(b) - val(a) || a.name.localeCompare(b.name)).slice(0, 5);
+    const top = list.length ? val(list[0]) : 0;
+    return html`<div class="panel panel-pad"><h2>${title} <span class="muted small">${sub}</span></h2>
+      ${list.length ? html`<div class="rp-rank">${list.map((x) => html`<a href="#/device/${x.id}" title="${x.name}: ${text(x)}"><span class="nm">${x.name}</span><span class="v">${text(x)}</span><span class="tr"><i style="width:${Math.max(2, (val(x) / top) * 100).toFixed(1)}%"></i></span></a>`)}</div>` : html`<div class="dim small">${empty}</div>`}</div>`;
+  }
+  function table(rows) {
+    const col = COLS.find((c) => c[0] === st.sort) || COLS[0];
+    const list = [...rows].sort((a, b) => { const x = col[2](a), y = col[2](b); return (x < y ? -1 : x > y ? 1 : 0) * st.dir || a.name.localeCompare(b.name); });
+    const th = ([k, t, , first]) => html`<th class="sortable ${st.sort === k ? 'on' : ''} ${k === 'name' || k === 'group' ? '' : 'num'}" data-act="tl-sort" data-k="${k}" data-first="${first}" title="Sort by ${t.toLowerCase()}">${t}${st.sort === k ? (st.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
+    const n = (x, v) => (x.agent && x.has_data ? String(v) : none);
+    return html`<div class="panel rp-table"><table class="tbl"><thead><tr>${COLS.map(th)}</tr></thead><tbody>
+      ${list.map((x) => html`<tr><td><a href="#/device/${x.id}"><b>${x.name}</b></a></td><td class="muted small">${x.group || html`<span class="dim">Ungrouped</span>`}</td>
+        <td class="num">${rpPct(upPct(x))}</td><td class="num">${upPct(x) === null ? none : String(x.outs)}</td><td class="num">${x.long ? dur(x.long) : none}</td><td class="num">${rpPct(upPct({ up: x.svc_up, down: x.svc_down }))}</td>
+        <td class="num">${n(x, x.recv)}</td><td class="num">${n(x, x.inst)}</td><td class="num">${n(x, x.sec_days)}</td><td class="num">${n(x, x.boots)}</td><td class="num">${n(x, x.jobs)}</td></tr>`)}</tbody></table></div>`;
+  }
+  function render() {
+    const d = st.d;
+    if (!d) return;
+    if (!d.rows.length) { setHTML($('#rp'), html`<div class="panel empty">No devices yet.</div>`); return; }
+    const sum = (k) => d.rows.reduce((a, x) => a + x[k], 0);
+    const total = upPct({ up: sum('up'), down: sum('down') });
+    const tile = (cls, label, value, note, cols) => html`<div class="panel stat ${cls}"><div class="label">${label}</div><div class="value">${value}</div><div class="statnote">${note}</div>${cols}</div>`;
+    setHTML($('#rp'), html`
+      <div class="stats rp-stats">
+        ${tile('c-cyan', 'Updates installed', sum('inst'), `${sum('recv')} received`, dayCols(d.days, (x) => x.inst, (v) => nOf(v, 'update') + ' installed', 'Updates installed per day'))}
+        ${tile('c-cyan', 'Reboots', sum('boots'), `on ${nOf(d.rows.filter((x) => x.boots).length, 'device')}`, dayCols(d.days, (x) => x.boots, (v) => nOf(v, 'reboot'), 'Reboots per day'))}
+        ${tile('c-cyan', 'Average uptime', rpPct(total), `${sum('down') ? dur(sum('down')) : 'no'} downtime in all`, dayCols(d.days, (x) => x.down, (v) => (v ? dur(v) : 'no') + ' downtime', 'Downtime per day'))}
+        ${tile('c-cyan', 'Outages', sum('outs'), `on ${nOf(d.rows.filter((x) => x.outs).length, 'device')}`, dayCols(d.days, (x) => x.outs, (v) => nOf(v, 'outage'), 'Outages per day'))}
+      </div>
+      <div class="rp-cards">
+        ${ranked('Most updates', 'installed', d.rows, (x) => x.inst, (x) => String(x.inst), 'No updates installed in this period.')}
+        ${ranked('Most reboots', '', d.rows, (x) => x.boots, (x) => String(x.boots), 'No reboots in this period.')}
+        ${ranked('Lowest uptime', 'bar: downtime', d.rows, (x) => { const p = upPct(x); return p === null ? 0 : 100 - p; }, (x) => rpPct(upPct(x)), 'No downtime in this period.')}
+        ${ranked('Most outages', '', d.rows, (x) => x.outs, (x) => String(x.outs), 'No outages in this period.')}
+      </div>
+      <button class="btn ghost" data-act="tl-all" aria-expanded="${st.all}">${st.all ? 'Hide the table' : `Show all devices (${d.rows.length})`}</button>
+      ${st.all ? table(d.rows) : ''}`);
+  }
+  const page = reportPage('top', 'Top lists', 'top', st, render);
+  Object.assign(page.acts, {
+    'tl-all': () => { st.all = !st.all; render(); },
+    'tl-sort': (t) => {
+      const k = t.dataset.k;
+      if (st.sort === k) st.dir = -st.dir; else { st.sort = k; st.dir = +t.dataset.first; }
+      render();
+    },
+  });
+  return page;
+}
+
+function HealthReport() {
+  const st = { period: 'last30', from: '', to: '', all: false, sel: null, d: null };
+  const WORD = { r: 'needs action', a: 'attention', g: 'healthy', '-': 'no data' }, RANK = { '-': 0, g: 1, a: 2, r: 3 };
+  const addDays = (s, n) => { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const legend = html`<div class="rp-legend">${[['g', 'Healthy'], ['a', 'Attention'], ['r', 'Needs action'], ['-', 'No data']].map(([k, l]) => html`<span><i class="rp-sq ${k === '-' ? 'n' : k}"></i>${l}</span>`)}</div>`;
+  function history(d) {
+    const bad = d.rows.filter((x) => /[ra]/.test(x.days)), rows = st.all ? d.rows : bad;
+    const n = d.rows[0]?.days.length || 0, per = Math.max(1, Math.ceil(n / 62));
+    const row = (x) => {
+      const cells = [];
+      for (let i = 0; i < n; i += per) {
+        const part = [...x.days.slice(i, i + per)], k = part.reduce((a, c) => (RANK[c] > RANK[a] ? c : a), '-');
+        const from = addDays(d.from, i), to = addDays(d.from, i + part.length - 1), on = st.sel?.id === x.id && st.sel.from === from;
+        cells.push(html`<button class="rp-sq ${k === '-' ? 'n' : k} ${on ? 'on' : ''}" data-act="hr-day" data-id="${x.id}" data-from="${from}" data-to="${to}" aria-pressed="${on}" title="${dmy(from)}${to !== from ? ` – ${dmy(to)}` : ''}: ${WORD[k]}" aria-label="${x.name}, ${dmy(from)}: ${WORD[k]}"></button>`);
+      }
+      return html`<div class="rp-hrow"><a href="#/device/${x.id}" title="${x.name}">${x.name}</a><div class="rp-days">${cells}</div></div>${st.sel?.id === x.id ? why(x) : ''}`;
+    };
+    return html`<div class="panel panel-pad rp-block"><div class="rp-top"><h2>Health history</h2>${legend}</div>
+      ${rows.length ? html`<div class="rp-hist">${rows.map(row)}</div><div class="rp-hrow rp-axis"><span></span><div><span>${dmy(d.from)}</span><span>${dmy(d.to)}</span></div></div>` : html`<div class="dim small">${d.rows.length ? 'No device had a problem in this period.' : 'No devices yet.'}</div>`}
+      ${d.rows.length > bad.length ? html`<button class="btn ghost sm" data-act="hr-all" aria-expanded="${st.all}" style="margin-top:10px">${st.all ? 'Show only devices with a problem' : `Show all devices (${d.rows.length})`}</button>` : ''}</div>`;
+  }
+  function why(x) {
+    const { from, to } = st.sel, days = Object.keys(x.why).filter((k) => k >= from && k <= to).sort().reverse();
+    return html`<div class="rp-hrow"><span></span><div class="rp-why">${days.length ? days.map((k) => html`<div><b class="small">${dmy(k)}</b>${x.why[k].map((y) => html`<span class="badge ${y.level === 'red' ? 'sec' : 'upd'}">${y.text}</span>`)}</div>`) : html`<div><b class="small">${dmy(from)}${to !== from ? ` – ${dmy(to)}` : ''}</b><span class="muted small">${[...x.days.slice(Math.round((Date.parse(from) - Date.parse(st.d.from)) / 864e5), Math.round((Date.parse(to) - Date.parse(st.d.from)) / 864e5) + 1)].includes('g') ? 'Healthy' : 'No data'}</span></div>`}</div></div>`;
+  }
+  function trend(label, list, k) {
+    const W = 200, H = 60, v = list.map((x) => x[k]), top = Math.max(...v, 1), cur = v[v.length - 1], was = v[0];
+    const x = (i) => (v.length > 1 ? (i / (v.length - 1)) * W : W), y = (n) => H - 2 - (n / top) * (H - 6);
+    const pts = v.map((n, i) => `${x(i).toFixed(1)},${y(n).toFixed(1)}`).join(' '), w = W / Math.max(v.length, 1);
+    return html`<div class="panel panel-pad"><h2>${label}</h2>
+      ${v.length ? html`<div class="rp-now"><b>${cur}</b>${v.length > 1 ? html`<span class="muted small">${was === cur ? 'unchanged' : `was ${was}`}</span>` : ''}</div>
+      ${v.length > 1 ? html`<svg class="rp-trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${label}: ${was} on ${dmy(list[0].day)}, ${cur} on ${dmy(list[list.length - 1].day)}"><polygon points="0,${H} ${pts} ${W},${H}"/><polyline points="${pts}"/>${v.map((n, i) => html`<rect x="${(i * w).toFixed(2)}" y="0" width="${w.toFixed(2)}" height="${H}"><title>${dmy(list[i].day)}: ${n}</title></rect>`)}</svg>
+      <div class="rp-ends"><span>${dmy(list[0].day)}</span><span>${dmy(list[list.length - 1].day)}</span></div>` : html`<div class="dim small">The graph starts tomorrow.</div>`}` : html`<div class="dim small">No data in this period.</div>`}</div>`;
+  }
+  const forecast = (list) => html`<div class="panel panel-pad rp-block"><h2>Disk forecast</h2>
+    ${list.length ? html`<div class="rp-disks">${list.map((x) => html`<div><a href="#/device/${x.id}">${x.name}</a><span class="mono small muted">${x.mount}</span><span class="tr"><i style="width:${Math.min(100, x.last).toFixed(1)}%"></i></span><b>${Math.round(x.last)}%</b><span class="${x.full_in && x.full_in <= 7 ? 'c-red' : x.full_in && x.full_in <= 30 ? 'c-amber' : 'muted'} small">${x.full_in ? `Full in about ${nOf(x.full_in, 'day')}` : x.known ? 'Not filling up' : 'Forecast after a week'}</span></div>`)}</div>`
+      : html`<div class="dim small">Add a disk check to a device to see it here.</div>`}</div>`;
+  // One point per day: the average as a line, a band up to the day's highest.
+  function useGraph(name, kind, u, d) {
+    const label = kind === 'load' ? 'Load' : 'Memory', f = (n) => (kind === 'load' ? n.toFixed(2) : `${Math.round(n)}%`);
+    if (!u) return html`<div class="rp-use none"></div>`;
+    if (!u.days.length) return html`<div class="rp-use"><div class="rp-uh"><span class="muted">${label}</span><span class="dim small">No data in this period</span></div></div>`;
+    const W = 300, H = 60, span = Math.max(1, (Date.parse(d.to) - Date.parse(d.from)) / 864e5), w = W / (span + 1);
+    const top = kind === 'load' ? Math.max(u.limit, u.max) * 1.1 : 100;
+    const x = (k) => (((Date.parse(k) - Date.parse(d.from)) / 864e5 + 0.5) * w).toFixed(1), y = (n) => (H - (Math.min(n, top) / top) * H).toFixed(1);
+    // A single day has no line to draw: give it the width of its day.
+    const pts = (k, list) => (list.length === 1 ? [-w / 2, w / 2].map((o) => `${(+x(list[0].day) + o).toFixed(1)},${y(list[0][k])}`) : list.map((p) => `${x(p.day)},${y(p[k])}`));
+    return html`<div class="rp-use"><div class="rp-uh"><span class="muted">${label}</span><b>${f(u.avg)}</b><span class="muted small">highest ${f(u.max)}</span><span class="spacer"></span><span class="dim small">limit ${f(u.limit)}</span></div>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${name}, ${label.toLowerCase()}: average ${f(u.avg)}, highest ${f(u.max)}, limit ${f(u.limit)}">
+        <polygon points="${[...pts('max', u.days), ...pts('avg', u.days).reverse()].join(' ')}"/><polyline points="${pts('avg', u.days).join(' ')}"/><line x1="0" x2="${W}" y1="${y(u.limit)}" y2="${y(u.limit)}"/>
+        ${u.days.map((p) => html`<rect x="${(x(p.day) - w / 2).toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${H}"><title>${dmy(p.day)}: average ${f(p.avg)}, highest ${f(p.max)}</title></rect>`)}</svg></div>`;
+  }
+  const loads = (d) => (d.loads.length ? html`<div class="panel panel-pad rp-block"><div class="rp-top"><h2>Memory and load</h2><div class="rp-legend"><span><i class="rp-k line"></i>Average per day</span><span><i class="rp-k band"></i>Up to the highest</span><span><i class="rp-k lim"></i>Your limit</span><span class="dim">Load is per core</span></div></div>
+    <div class="rp-loads">${d.loads.map((x) => html`<div><a href="#/device/${x.id}" title="${x.name}">${x.name}</a>${useGraph(x.name, 'memory', x.memory, d)}${useGraph(x.name, 'load', x.load, d)}</div>`)}</div></div>` : '');
+  function render() {
+    const d = st.d;
+    if (!d) return;
+    setHTML($('#rp'), html`${history(d)}
+      <div class="rp-trends">${trend('Open security updates', d.trends, 'sec')}${trend('Critical vulnerabilities', d.trends, 'crit')}${trend('Devices waiting for a reboot', d.trends, 'reboot')}</div>
+      ${forecast(d.disks)}${loads(d)}`);
+  }
+  const page = reportPage('health', 'Health', 'health', st, render);
+  Object.assign(page.acts, {
+    'hr-all': () => { st.all = !st.all; render(); },
+    'hr-day': (t) => {
+      const { id, from, to } = t.dataset;
+      st.sel = st.sel?.id === id && st.sel.from === from ? null : { id, from, to };
+      render();
+    },
+  });
+  return page;
+}
 function zoneItems(cur) {
   let zones = [];
   try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = []; }
