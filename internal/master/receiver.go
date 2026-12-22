@@ -94,6 +94,7 @@ type receivers struct {
 	wake    map[string]chan struct{}
 	polling map[string]int
 	saved   time.Time
+	frozen  bool // a restore is in progress: the restored file stays
 }
 
 func (s *Server) loadReceivers() {
@@ -106,7 +107,23 @@ func (s *Server) loadReceivers() {
 	r.f.Apps = slices.DeleteFunc(r.f.Apps, func(a *rcvApp) bool { return a == nil || a.ID == "" || a.TokenHash == "" })
 }
 
+// forBackup leaves out the waiting messages: they would be old news.
+func (r *receivers) forBackup() ([]byte, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	f := rcvFile{Apps: []*rcvApp{}}
+	for _, a := range r.f.Apps {
+		c := *a
+		c.Queue = nil
+		f.Apps = append(f.Apps, &c)
+	}
+	return json.Marshal(f)
+}
+
 func (r *receivers) save() {
+	if r.frozen {
+		return
+	}
 	b, err := json.MarshalIndent(r.f, "", " ")
 	if err == nil {
 		writeAtomic(r.path, b)
@@ -322,7 +339,13 @@ func (s *Server) handleReceiverPoll(w http.ResponseWriter, r *http.Request) {
 	id := a.ID
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 	changed := false
-	if n := len(a.Queue); n > 0 {
+	if after > a.Seq { // Coremon was restored from a backup: number on from what the app has
+		for i := range a.Queue {
+			after++
+			a.Queue[i].Seq = after
+		}
+		a.Seq, changed = after, true
+	} else if n := len(a.Queue); n > 0 {
 		a.Queue = slices.DeleteFunc(a.Queue, func(m rcvMsg) bool { return m.Seq <= after })
 		changed = len(a.Queue) != n
 	}

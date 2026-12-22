@@ -368,6 +368,12 @@ func (s *Server) restore(p *preparedRestore, who, ip string) error {
 	s.st.mu.Lock()
 	s.st.frozen = true
 	s.st.mu.Unlock()
+	s.rcv.mu.Lock()
+	s.rcv.frozen = true
+	s.rcv.mu.Unlock()
+	s.rep.mu.Lock()
+	s.rep.frozen = true
+	s.rep.mu.Unlock()
 	s.keyMu.Lock()
 	defer s.keyMu.Unlock()
 	for _, f := range backupFiles {

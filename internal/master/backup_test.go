@@ -239,3 +239,89 @@ func TestBackupRefusesNewerAndDamaged(t *testing.T) {
 		t.Error("garbage accepted")
 	}
 }
+
+func TestBackupHasEveryFile(t *testing.T) {
+	pub, _ := keys(t)
+	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.25")
+	for _, f := range backupFiles {
+		p := filepath.Join(s.cfg.DataDir, f.name)
+		if _, err := os.Stat(p); err != nil {
+			os.WriteFile(p, []byte("x"), 0o600)
+		}
+	}
+	files, _, err := s.snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range backupFiles {
+		if len(files[f.name]) == 0 {
+			t.Errorf("%s is not in the backup", f.name)
+		}
+	}
+}
+
+func TestRestoreOnFreshInstall(t *testing.T) {
+	pub, _ := keys(t)
+	old := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.25")
+	if _, _, err := loadOrCreateCert(old.cfg.DataDir, nil); err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.Repeat("ab", 32)
+	old.rcv.f.Apps = []*rcvApp{{ID: "r1", Host: "PC1", TokenHash: tokenHash(tok), Seq: 30, Queue: []rcvMsg{{Seq: 30, At: time.Now().Unix(), Title: "old news"}}}}
+	old.rep.day("a_1", "2026-12-01").Boots = 3
+	files, m, err := old.snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(old.rcv.f.Apps[0].Queue) != 1 {
+		t.Error("the backup emptied the live queue")
+	}
+	archive, _ := packBackup(files, m)
+	files, m, err = unpackBackup(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.25")
+	if _, _, err := loadOrCreateCert(s.cfg.DataDir, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.rcv.f.Apps = []*rcvApp{{ID: "other", TokenHash: "x"}}
+	if err := s.restore(&preparedRestore{files: files, m: m, source: "x"}, "admin", ""); err != nil {
+		t.Fatal(err)
+	}
+	// The master still runs for a moment: it must not write over the restored files.
+	s.rcv.push(notifyMsg{Title: "late"})
+	s.rep.day("a_2", "2026-12-02").Boots = 1
+	s.rep.dirty = true
+	s.rep.save(time.Now())
+
+	s.rcv.f, s.rep.f, s.rcv.frozen = rcvFile{}, repFile{}, false
+	s.loadReceivers()
+	s.loadReports()
+	if d := s.rep.f.Devices["a_1"]; d == nil || d.Days["2026-12-01"].Boots != 3 || s.rep.f.Devices["a_2"] != nil {
+		t.Errorf("counters after the restore: %+v", s.rep.f.Devices)
+	}
+	if ca := loadCA(s.cfg.DataDir); ca == nil || caFingerprint(ca.cert) != caFingerprint(loadCA(old.cfg.DataDir).cert) {
+		t.Error("the CA was not restored")
+	}
+	if a := s.rcv.app("r1"); a == nil || len(s.rcv.f.Apps) != 1 || len(a.Queue) != 0 || a.Seq != 30 {
+		t.Fatalf("receivers after the restore: %+v", s.rcv.f.Apps)
+	}
+
+	// The PC has already seen up to 50: the next message must still arrive.
+	s.rcv.push(notifyMsg{Title: "new"})
+	poll := func(after string) string {
+		r := httptest.NewRequest("GET", "/api/receiver/poll?wait=0&after="+after, nil)
+		r.Header.Set("Authorization", "Bearer "+tok)
+		w := httptest.NewRecorder()
+		s.handleReceiverPoll(w, r)
+		return w.Body.String()
+	}
+	if b := poll("50"); !strings.Contains(b, `"seq":51`) || !strings.Contains(b, `"new"`) {
+		t.Errorf("first poll after the restore: %s", b)
+	}
+	if b := poll("51"); strings.Contains(b, `"new"`) {
+		t.Errorf("message sent again: %s", b)
+	}
+}

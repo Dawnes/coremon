@@ -60,7 +60,7 @@ var backupFiles = []struct {
 	{"agents.dat", false},
 	{"jobs.dat", false},
 	{netScanFileName, false},  // network scan: addresses, names given, change log
-	{receiverFileName, false}, // paired Coremon Receivers and their waiting messages
+	{receiverFileName, false}, // paired Coremon Receivers, without their waiting messages
 	{reportsFileName, false},  // Reporting: daily counters per device, 13 months
 }
 
@@ -127,13 +127,6 @@ func (s *Server) snapshot() (map[string][]byte, backupManifest, error) {
 			return nil, backupManifest{}, err
 		}
 	}
-	s.keyMu.Lock()
-	for _, f := range backupFiles[1:7] {
-		if b, err := os.ReadFile(filepath.Join(s.cfg.DataDir, f.name)); err == nil {
-			files[f.name] = b
-		}
-	}
-	s.keyMu.Unlock()
 	if b, err := s.audit.raw(); err == nil {
 		files["audit.jsonl"] = b
 	}
@@ -146,6 +139,28 @@ func (s *Server) snapshot() (map[string][]byte, backupManifest, error) {
 	if nb != nil {
 		files[netScanFileName] = nb
 	}
+	if files[receiverFileName], err = s.rcv.forBackup(); err != nil {
+		return nil, backupManifest{}, err
+	}
+	s.rep.mu.Lock()
+	files[reportsFileName], err = json.Marshal(s.rep.f)
+	s.rep.mu.Unlock()
+	if err != nil {
+		return nil, backupManifest{}, err
+	}
+	// Everything else on the list, as it is on disk: the keys and certificates.
+	s.certMu.Lock()
+	s.keyMu.Lock()
+	for _, f := range backupFiles {
+		if files[f.name] != nil {
+			continue
+		}
+		if b, err := os.ReadFile(filepath.Join(s.cfg.DataDir, f.name)); err == nil {
+			files[f.name] = b
+		}
+	}
+	s.keyMu.Unlock()
+	s.certMu.Unlock()
 	if files["payload.key"] == nil {
 		return nil, backupManifest{}, errors.New("payload.key missing")
 	}

@@ -81,10 +81,11 @@ type repFile struct {
 }
 
 type reports struct {
-	mu    sync.Mutex
-	path  string
-	f     repFile
-	dirty bool
+	mu     sync.Mutex
+	path   string
+	f      repFile
+	dirty  bool
+	frozen bool // a restore is in progress: the restored file stays
 }
 
 func (s *Server) loadReports() {
@@ -182,7 +183,7 @@ func (s *Server) noteReboot(id string, now time.Time) {
 func (r *reports) save(now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.dirty {
+	if !r.dirty || r.frozen {
 		return
 	}
 	cut := now.AddDate(0, 0, -reportKeepDays).Format(dayLayout)
