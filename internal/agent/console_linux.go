@@ -55,6 +55,7 @@ var consoleRunKeep = []string{"/run/log", "/run/utmp"}
 // raw disks, kernel memory), load kernel code, or cut the device off.
 var consoleDropCaps = []uintptr{
 	2,  // CAP_DAC_READ_SEARCH (open_by_handle_at)
+	7,  // CAP_SETUID (the /proc files of another user's processes)
 	12, // CAP_NET_ADMIN (routes, firewall, interfaces)
 	16, // CAP_SYS_MODULE
 	17, // CAP_SYS_RAWIO
@@ -64,6 +65,12 @@ var consoleDropCaps = []uintptr{
 	25, // CAP_SYS_TIME (the clock)
 	27, // CAP_MKNOD
 }
+
+// The whole /dev of a console line, by the numbers their devices always have.
+var (
+	consoleDevKeep = []string{"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty"}
+	consoleDevNums = map[uint64]bool{1<<8 | 3: true, 1<<8 | 5: true, 1<<8 | 7: true, 1<<8 | 8: true, 1<<8 | 9: true, 5 << 8: true}
+)
 
 const consoleRunDir = "/run/coremon-console"
 
@@ -91,6 +98,9 @@ func ConsoleExec(args []string) {
 	if err := consoleHide(); err != nil {
 		fail(err)
 	}
+	// Extra layers: a kernel without them still runs the line.
+	consoleLimitCalls()
+	consoleLimitReach()
 	if err := consoleLimitCaps(); err != nil {
 		fail(err)
 	}
@@ -180,11 +190,21 @@ func consoleHide() error {
 			return fmt.Errorf("hiding %s: %w", d, err)
 		}
 	}
-	if err := consoleCoverRun(); err != nil {
+	keep := append([]string{}, consoleRunKeep...)
+	if real, err := filepath.EvalSymlinks("/etc/resolv.conf"); err == nil && strings.HasPrefix(real, "/run/") {
+		keep = append(keep, filepath.Dir(real))
+	}
+	if err := consoleCoverDir("/run", keep); err != nil {
 		return fmt.Errorf("covering /run: %w", err)
+	}
+	if err := consoleOwnDev(); err != nil {
+		return fmt.Errorf("hiding the disks: %w", err)
 	}
 	if err := consoleAllReadOnly(); err != nil {
 		return err
+	}
+	if err := consoleCoverProcs(); err != nil {
+		return fmt.Errorf("hiding the disks: %w", err)
 	}
 	for _, d := range consoleScratch {
 		if st, err := os.Stat(d); err != nil || !st.IsDir() {
@@ -197,11 +217,20 @@ func consoleHide() error {
 	return nil
 }
 
-func consoleCoverRun() error {
-	keep := append([]string{}, consoleRunKeep...)
-	if real, err := filepath.EvalSymlinks("/etc/resolv.conf"); err == nil && strings.HasPrefix(real, "/run/") {
-		keep = append(keep, filepath.Dir(real))
+// consoleOwnDev gives the line a /dev without disks or other hardware.
+func consoleOwnDev() error {
+	if err := consoleCoverDir("/dev", consoleDevKeep); err != nil {
+		return err
 	}
+	for name, to := range map[string]string{"fd": "/proc/self/fd", "stdin": "/proc/self/fd/0", "stdout": "/proc/self/fd/1", "stderr": "/proc/self/fd/2"} {
+		if err := os.Symlink(to, "/dev/"+name); err != nil {
+			return err
+		}
+	}
+	return os.Mkdir("/dev/shm", 0o755)
+}
+
+func consoleCoverDir(dir string, keep []string) error {
 	type held struct {
 		path string
 		fd   int
@@ -224,7 +253,7 @@ func consoleCoverRun() error {
 		}
 		hold = append(hold, held{p, fd, st.IsDir()})
 	}
-	if err := syscall.Mount("tmpfs", "/run", "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "mode=0755,size=1m"); err != nil {
+	if err := syscall.Mount("tmpfs", dir, "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "mode=0755,size=1m"); err != nil {
 		return err
 	}
 	for _, h := range hold {
@@ -248,6 +277,65 @@ func consoleCoverRun() error {
 	return nil
 }
 
+// What ps shows of a process.
+var consoleProcKeep = []string{"stat", "statm", "status", "cmdline", "comm", "cgroup"}
+
+// consoleCoverProcs closes the way to the device's own files and /dev through
+// /proc/<pid>/root, cwd and fd. The kernel refuses it for a process with a
+// right the line does not have; a root process without any is covered here,
+// with what ps shows left in place. A thread also has a /proc/<tid>, not
+// listed but there.
+func consoleCoverProcs() error {
+	tasks, err := filepath.Glob("/proc/[0-9]*/task/[0-9]*")
+	if err != nil {
+		return err
+	}
+	for _, t := range tasks {
+		if !consoleOpenProc(t) {
+			continue
+		}
+		pid, tid := strings.Split(t, "/")[2], filepath.Base(t)
+		dir := "/proc/" + pid
+		if tid == pid {
+			var keep []string
+			for _, f := range consoleProcKeep {
+				keep = append(keep, dir+"/"+f)
+			}
+			err = consoleCoverDir(dir, keep)
+		} else if err = syscall.Mount("/dev/shm", "/proc/"+tid, "", syscall.MS_BIND, ""); err == nil {
+			if _, e := os.Stat(dir + "/task"); e == nil {
+				err = syscall.Mount("/dev/shm", dir+"/task", "", syscall.MS_BIND, "")
+			}
+		}
+		if err != nil && consoleOpenProc("/proc/"+tid) {
+			return err
+		}
+	}
+	return nil
+}
+
+func consoleOpenProc(dir string) bool {
+	b, err := os.ReadFile(dir + "/status")
+	if err != nil {
+		return false // ended, or covered
+	}
+	root, open := false, false
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		switch {
+		case len(f) >= 4 && f[0] == "Uid:":
+			root = f[1] == "0" && f[2] == "0" && f[3] == "0"
+		case len(f) == 2 && f[0] == "CapPrm:":
+			has, err := strconv.ParseUint(f[1], 16, 64)
+			open = err == nil
+			for _, c := range consoleDropCaps {
+				open = open && has&(1<<c) == 0
+			}
+		}
+	}
+	return root && open
+}
+
 func consoleAllReadOnly() error {
 	b, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
@@ -259,6 +347,14 @@ func consoleAllReadOnly() error {
 			continue
 		}
 		mp, opts := consoleUnescape(f[4]), f[5]
+		if strings.Contains(line, " - proc ") && !strings.HasPrefix(mp+"/", "/proc/") {
+			if _, err := os.Stat(mp); err == nil { // a second /proc, without the covers
+				if err := consoleCover(mp, true); err != nil {
+					return fmt.Errorf("protecting %s: %w", mp, err)
+				}
+			}
+			continue
+		}
 		if consoleRemountRO(mp, opts) == nil {
 			continue
 		}
@@ -277,14 +373,20 @@ func consoleAllReadOnly() error {
 }
 
 func consoleRemountRO(mp, opts string) error {
-	flags := uintptr(syscall.MS_BIND | syscall.MS_REMOUNT | syscall.MS_RDONLY)
+	// Read-only does not stop writing to a disk through its device file;
+	// nodev keeps every device file from opening, wherever it is.
+	flags := uintptr(syscall.MS_BIND | syscall.MS_REMOUNT | syscall.MS_RDONLY | syscall.MS_NODEV)
+	var st syscall.Stat_t
+	if syscall.Lstat(mp, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFCHR && consoleDevNums[uint64(st.Rdev)] {
+		flags &^= syscall.MS_NODEV
+	}
 	atime := false
 	for _, o := range strings.Split(opts, ",") {
 		switch o {
 		case "nosuid":
 			flags |= syscall.MS_NOSUID
 		case "nodev":
-			flags |= syscall.MS_NODEV
+			flags |= syscall.MS_NODEV // may not be taken away in a container
 		case "noexec":
 			flags |= syscall.MS_NOEXEC
 		case "noatime":

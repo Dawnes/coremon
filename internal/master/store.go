@@ -34,6 +34,7 @@ type Settings struct {
 	TFAMode            string   `json:"tfa_mode,omitempty"`
 	TFATrusted         []string `json:"tfa_trusted,omitempty"`
 	TFANever           []string `json:"tfa_never,omitempty"`
+	SessionHours       int      `json:"session_hours"`
 	TimeZone           string   `json:"time_zone,omitempty"`
 	CertNames          []string `json:"cert_names,omitempty"`
 	RemoteCmds         bool     `json:"remote_commands,omitempty"`
@@ -66,6 +67,9 @@ const (
 func (s *Settings) normalize() {
 	if s.CheckIntervalHours <= 0 {
 		s.CheckIntervalHours = 6
+	}
+	if !validSessionHours(s.SessionHours) {
+		s.SessionHours = defaultSessionHours
 	}
 	if s.HeartbeatSec == 0 {
 		s.HeartbeatSec = defaultHeartbeat

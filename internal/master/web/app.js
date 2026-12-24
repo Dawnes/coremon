@@ -126,6 +126,8 @@ async function api(method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
   });
+  const left = res.headers.get('X-Session-Left');
+  if (res.ok && left) noteSession(+left);
   if (res.status === 401 && !['login', 'login/code', 'password'].includes(path) && !path.startsWith('account/2fa/')) {
     showLogin();
     throw new Error('Session expired');
@@ -247,8 +249,30 @@ function toast(msg, kind = '', sticky = false, action = null) {
   el.offsetHeight;
   el.classList.remove('entering');
   if (!toastState.open && !document.hidden) toastTimer(t, true);
+  return t;
 }
 const fail = (e) => toast(e.message || String(e), 'err');
+
+// When this session ends (the master decides and tells with every answer):
+// a message 5 minutes before, then the sign-in page.
+const signOut = { at: 0, timer: 0, note: null };
+function noteSession(left) {
+  signOut.at = Date.now() + left * 1000;
+  clearTimeout(signOut.timer);
+  if (left > 300) {
+    if (signOut.note) { dropToast(signOut.note); signOut.note = null; }
+    signOut.timer = setTimeout(sessionTick, (left - 300) * 1000);
+  } else sessionTick();
+}
+function sessionTick() {
+  const left = Math.round((signOut.at - Date.now()) / 1000);
+  if (!signOut.note && left > 0) {
+    const min = Math.max(1, Math.round(left / 60));
+    signOut.note = toast(`You will be signed out in ${min} minute${min === 1 ? '' : 's'}.`, '', true);
+  }
+  // Asked at the end: the master may have been given a longer time.
+  signOut.timer = setTimeout(() => GET('session').then((x) => { if (!x.authenticated) showLogin(); }).catch(() => {}), Math.max(0, left + 1) * 1000);
+}
 document.addEventListener('click', async (e) => {
   const b = e.target.closest?.('[data-copy]');
   if (!b || !b.dataset.copy) return;
@@ -704,7 +728,7 @@ window.addEventListener('hashchange', () => {
 });
 
 async function boot() {
-  session = await fetch('/api/ui/session', { headers: { 'X-Coremon': '1' } }).then((r) => r.json());
+  session = await GET('session');
   if (!session.authenticated || !session.app) return showLogin();
   // The master was updated while this page was open: load the new website.
   if (!import.meta.url.endsWith('/' + session.app)) return location.reload();
@@ -6477,6 +6501,10 @@ function SettingsGeneral() {
             <div class="dim small">Comma separated, e.g. <span class="mono">192.168.5.1, 10.8.0.0/24</span>. Never trusted, also when a trusted network above contains them: use it for a reverse proxy or VPN server, through which every sign-in would otherwise look trusted. At most 20.</div>
             <div class="small" id="tfa-never-hint"></div>
             <div class="small" id="tfa-me"></div>`)}
+        ${block('security', 'Security', 'How long a sign-in lasts', html`
+            <label class="field">Sign out after<select name="hours">
+              ${[4, 12, 24].map((n) => html`<option value="${n}" ${n === s.session_hours ? 'selected' : ''}>${n} hours${n === 12 ? ' (default)' : ''}</option>`)}</select></label>
+            <div class="dim small">Counted from the sign-in, for every user, also while the website is in use.</div>`)}
         ${block('lookups', 'Online lookups', 'What the master fetches from the internet, and how often', html`
             <label class="field">Look up OS support dates<select name="osinfo">
               ${(d.os_info_choices || [3, 14, 30, 90]).map((n) => html`<option value="${n}" ${n === s.os_info_days ? 'selected' : ''}>every ${n} days${n === 14 ? ' (default)' : ''}</option>`)}</select></label>
@@ -6602,6 +6630,14 @@ function SettingsGeneral() {
         meBox();
         if (res.ui_port_error) toast(res.ui_port_error, 'err');
         else toast('Website & sign-in settings saved', 'ok');
+      },
+      'save-security': async (f) => {
+        const hours = +f.hours.value, was = st.d.settings.session_hours;
+        const since = was * 3600 - (signOut.at - Date.now()) / 1000;
+        if (since >= hours * 3600 && !(await confirmBox('Sign out now?', `You signed in more than ${hours} hours ago, so saving this signs you out at once.`, { okText: 'Save and sign out', danger: true }))) return;
+        st.d.settings.session_hours = (await POST('settings/security', { session_hours: hours })).settings.session_hours;
+        toast('Security settings saved', 'ok');
+        GET('session').then((x) => { if (!x.authenticated) showLogin(); });
       },
       'save-lookups': async (f) => {
         await POST('settings/lookups', { os_info_days: +f.osinfo.value, vuln_days: +f.vulns.value, github_repo: f.gh.value, oui_list: f.oui.checked });

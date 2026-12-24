@@ -69,48 +69,77 @@ func checkPassword(stored, pw string) bool {
 var dummyHash = hashPassword(randHex(8))
 
 type session struct {
-	user string
-	exp  int64
+	user  string
+	start int64 // the sign-in; using the website never extends a session
 }
 
 type sessions struct {
 	mu   sync.Mutex
+	life int64 // seconds from the sign-in until a session ends
 	m    map[string]session
 	fail map[string][]int64
 	acct map[string]*acctWait // failed sign-ins per user name (loginwait.go)
 }
 
-const sessionTTL = 12 * time.Hour
+const defaultSessionHours = 12
+
+func validSessionHours(h int) bool { return h == 4 || h == 12 || h == 24 }
+
 const cookieName = "cm_session"
 
 func newSessions() *sessions {
-	return &sessions{m: map[string]session{}, fail: map[string][]int64{}, acct: map[string]*acctWait{}}
+	return &sessions{life: defaultSessionHours * 3600, m: map[string]session{}, fail: map[string][]int64{}, acct: map[string]*acctWait{}}
 }
 
-func (s *sessions) create(userID string) string {
+func (s *sessions) setHours(h int) {
+	s.mu.Lock()
+	s.life = int64(h) * 3600
+	s.mu.Unlock()
+}
+
+func (s *sessions) create(userID string) string { return s.createFrom(userID, time.Now().Unix()) }
+
+func (s *sessions) createFrom(userID string, start int64) string {
 	tok := randHex(32)
 	s.mu.Lock()
-	s.m[sha256hex(tok)] = session{user: userID, exp: time.Now().Add(sessionTTL).Unix()}
+	s.m[sha256hex(tok)] = session{user: userID, start: start}
 	s.mu.Unlock()
 	return tok
 }
 
 func (s *sessions) userOf(tok string) string {
+	u, _ := s.lookup(tok)
+	return u
+}
+
+// lookup returns the user and the seconds left of a session.
+func (s *sessions) lookup(tok string) (string, int64) {
 	if tok == "" {
-		return ""
+		return "", 0
 	}
 	h := sha256hex(tok)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	se, ok := s.m[h]
-	now := time.Now()
-	if !ok || now.Unix() > se.exp {
+	left := se.start + s.life - time.Now().Unix()
+	if !ok || left <= 0 {
 		delete(s.m, h)
-		return ""
+		return "", 0
 	}
-	se.exp = now.Add(sessionTTL).Unix()
-	s.m[h] = se
-	return se.user
+	return se.user, left
+}
+
+// replaceAll ends every session of the user and returns a new one that
+// ends when tok would have ended.
+func (s *sessions) replaceAll(userID, tok string) string {
+	s.mu.Lock()
+	start := time.Now().Unix()
+	if se, ok := s.m[sha256hex(tok)]; ok {
+		start = se.start
+	}
+	s.mu.Unlock()
+	s.destroyUser(userID)
+	return s.createFrom(userID, start)
 }
 
 func (s *sessions) destroy(tok string) {
@@ -198,7 +227,7 @@ func (s *sessions) sweep() {
 	}
 	s.sweepAccounts(now.Unix())
 	for h, se := range s.m {
-		if now.Unix() > se.exp {
+		if now.Unix() >= se.start+s.life {
 			delete(s.m, h)
 		}
 	}

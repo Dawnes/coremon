@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -54,7 +55,9 @@ func (s *Server) requireUI(p perm, h http.HandlerFunc) http.HandlerFunc {
 		c, err := r.Cookie(cookieName)
 		uid := ""
 		if err == nil {
-			uid = s.sess.userOf(c.Value)
+			var left int64
+			uid, left = s.sess.lookup(c.Value)
+			sessionLeft(w, left)
 		}
 		s.st.mu.Lock()
 		u := s.st.userByID(uid)
@@ -80,6 +83,11 @@ func (s *Server) requireUI(p perm, h http.HandlerFunc) http.HandlerFunc {
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, &uc)))
 	}
+}
+
+// sessionLeft tells the page in how many seconds this session ends.
+func sessionLeft(w http.ResponseWriter, left int64) {
+	w.Header().Set("X-Session-Left", strconv.FormatInt(left, 10))
 }
 
 type userView struct {
@@ -117,7 +125,8 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	out["utc_offset"] = off
 	s.st.mu.Unlock()
 	if c, err := r.Cookie(cookieName); err == nil {
-		if uid := s.sess.userOf(c.Value); uid != "" {
+		if uid, left := s.sess.lookup(c.Value); uid != "" {
+			sessionLeft(w, left)
 			s.st.mu.Lock()
 			if u := s.st.userByID(uid); u != nil {
 				_, statErr := os.Stat(s.initialPwPath())
@@ -278,8 +287,11 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.st.markDirty()
 	s.st.mu.Unlock()
-	s.sess.destroyUser(u.ID)
-	s.setCookie(w, s.sess.create(u.ID))
+	tok := ""
+	if c, err := r.Cookie(cookieName); err == nil {
+		tok = c.Value
+	}
+	s.setCookie(w, s.sess.replaceAll(u.ID, tok))
 	s.audit.write(me.Name, clientIP(r), "password.changed", me.Name, "")
 	writeJSON(w, map[string]bool{"ok": true})
 }

@@ -1,10 +1,11 @@
 package master
 
-// Settings > General is split into four blocks, each saved on its own
+// Settings > General is split into blocks, each saved on its own
 // (POST /api/ui/settings/{block}); a block only changes its own settings
 // and writes its own audit entry.
 //   - agents:  heartbeat, update check interval, lowest allowed agent version
 //   - access:  website port, master URL, 2FA code and trusted networks
+//   - security: how long a sign-in lasts
 //   - lookups: OS support dates, vulnerability checks, GitHub repository, vendor list
 //   - history: audit log, job history and check history retention, received probe results
 //   - time:    the time zone of the installation
@@ -27,6 +28,7 @@ type settingsBlock struct {
 	TFAMode            string `json:"tfa_mode"`
 	TFATrusted         string `json:"tfa_trusted"`
 	TFANever           string `json:"tfa_never"`
+	SessionHours       int    `json:"session_hours"`
 	OSInfoDays         int    `json:"os_info_days"`
 	VulnDays           int    `json:"vuln_days"`
 	GitHubRepo         string `json:"github_repo"`
@@ -96,6 +98,11 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 		if len(nets) == 0 {
 			req.TFAMode = tfaAlways
 		}
+	case "security":
+		if !validSessionHours(req.SessionHours) {
+			bad("sign out after must be 4, 12 or 24 hours")
+			return
+		}
 	case "lookups":
 		if !validOSInfoDays(req.OSInfoDays) {
 			bad("OS support lookup must be every 3, 14, 30 or 90 days")
@@ -163,6 +170,10 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 	case "access":
 		set.UIPort, set.MasterURL, set.OutsideURL, set.TFAMode, set.TFATrusted, set.TFANever = req.UIPort, req.MasterURL, req.OutsideURL, req.TFAMode, nets, never
 		detail = fmt.Sprintf("port=%d url=%q outside=%q", set.UIPort, set.MasterURL, set.OutsideURL)
+	case "security":
+		set.SessionHours = req.SessionHours
+		s.sess.setHours(set.SessionHours)
+		detail = fmt.Sprintf("sign out after %d hours (was %d)", set.SessionHours, old.SessionHours)
 	case "lookups":
 		set.OSInfoDays, set.VulnDays, set.GitHubRepo, set.GitHubSeeded, set.OUIOff = req.OSInfoDays, req.VulnDays, req.GitHubRepo, true, !req.OUIList
 		detail = fmt.Sprintf("os-info=%dd vulns=%dd repo=%q vendor-list=%s", set.OSInfoDays, set.VulnDays, set.GitHubRepo, onOff(req.OUIList))

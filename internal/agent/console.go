@@ -8,7 +8,8 @@ package agent
 //     (no shell, plain words only).
 // In both modes the account and sudo files (consoleOffLimits) and
 // Coremon's own files are hidden from the line, lines naming the first are
-// refused, the whole file system is read-only and no signal reaches a
+// refused, the whole file system is read-only, there are no disks and no
+// other hardware (consolecalls_linux.go), and no signal reaches a
 // process outside the line, all in the line's own view only (see
 // ConsoleExec). Every line stops after
 // proto.ConsoleLimitSec seconds, gets no input and no terminal, and sends at
