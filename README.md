@@ -155,20 +155,6 @@ coremon-reset -user <name>    # for another user
 
 The new password is shown once and must be changed at the next sign-in.
 
-## Building from source
-
-Not needed for normal use: the install command above uses the signed releases.
-
-```bash
-go test ./...
-./build.sh agent 0.0.1     # signed agent build in dist/ (needs keys/signing.key)
-./build.sh master 0.0.1    # signed master package in dist/
-```
-
-Signed test builds placed in
-`/var/lib/coremon-master/testbuilds/<core|master>/<version>/<os>-<arch>/`
-(binary plus `.sig`) show up in Settings → Updates, marked "test build".
-
 ## License
 
 Coremon is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE):
