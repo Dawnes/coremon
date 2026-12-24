@@ -65,7 +65,7 @@ func (s *Server) payloadKeys() map[string]*seal.KeyPair {
 }
 
 func readPayloadKey(path string) (*seal.KeyPair, error) {
-	b, err := os.ReadFile(path)
+	b, err := readAtRest(path)
 	if err != nil {
 		return nil, err
 	}
@@ -73,11 +73,7 @@ func readPayloadKey(path string) (*seal.KeyPair, error) {
 }
 
 func writePayloadKey(path string, k *seal.KeyPair) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, k.MarshalPrivate(), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeAtRest(path, k.MarshalPrivate())
 }
 
 func (s *Server) loadKeys() error {

@@ -134,6 +134,16 @@ three steps you can follow on screen once you click Start: download from
 GitHub, verify the release signature, and install (the master restarts, you can sign
 in again afterwards).
 
+## Encryption of the data
+
+The master encrypts its settings, its keys and the backups it keeps with a key
+that lies outside the data directory: `/etc/coremon-master/data.key`. A new
+install makes that key itself.
+
+Never delete or replace the key: without it the master does not start, and its
+data cannot be read. A downloaded backup does not need the key, only the
+password you chose for it, so it can be restored on another machine.
+
 ## Forgot your password for the website?
 
 As root on the master:

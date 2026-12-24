@@ -252,7 +252,7 @@ type metricReq struct {
 func (sv *Service) setMetric(m string) {
 	sv.Method, sv.Port, sv.Greeting, sv.Reverse = m, 0, false, false
 	sv.Host, sv.Path, sv.Codes, sv.CertValid, sv.CertDays, sv.RType, sv.Expect, sv.MaxMs = "", "", "", false, 0, "", "", 0
-	sv.Mount, sv.LimitKind = "", ""
+	sv.Mount, sv.LimitKind, sv.UPS, sv.MinRuntime = "", "", "", 0
 	if m == metricDisk {
 		sv.Mount, sv.LimitKind = "/", diskUsed
 	}

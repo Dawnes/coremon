@@ -228,7 +228,7 @@ const (
 
 type ProbeCheck struct {
 	ID        string `json:"id"`   // the master's id of the check
-	Kind      string `json:"kind"` // "ping", "tcp", "https", "dns" or "cert"
+	Kind      string `json:"kind"` // "ping", "tcp", "https", "dns", "cert" or "nut"
 	Address   string `json:"address"`
 	Port      int    `json:"port,omitempty"`
 	Greeting  bool   `json:"greeting,omitempty"`
@@ -242,10 +242,12 @@ type ProbeCheck struct {
 	RType     string `json:"rtype,omitempty"`
 	Expect    string `json:"expect,omitempty"`
 	MaxMs     int    `json:"max_ms,omitempty"`
-	Interval  int    `json:"interval"`             // seconds
-	Timeout   int    `json:"timeout"`              // seconds
-	Retries   int    `json:"retries,omitempty"`    // tcp: failed checks 30 s apart before down
-	DownAfter int    `json:"down_after,omitempty"` // ping: unanswered pings before down
+	UPS       string `json:"ups,omitempty"`         // nut: the name of the UPS
+	MinRun    int    `json:"min_runtime,omitempty"` // nut: minutes, 0 = not checked
+	Interval  int    `json:"interval"`              // seconds
+	Timeout   int    `json:"timeout"`               // seconds
+	Retries   int    `json:"retries,omitempty"`     // tcp: failed checks 30 s apart before down
+	DownAfter int    `json:"down_after,omitempty"`  // ping: unanswered pings before down
 }
 
 type ProbeList struct {
@@ -264,6 +266,35 @@ type ProbeResult struct {
 	Failed string    `json:"failed,omitempty"` // the sub-probe that failed (lookup, connect, greeting, tls, cert, cert_days, http)
 	IP     string    `json:"ip,omitempty"`     // the address checked (for a name: what it resolved to)
 	Cert   *CertInfo `json:"cert,omitempty"`
+	UPS    *UPSInfo  `json:"ups,omitempty"`
+}
+
+// UPSInfo is what a NUT server reports about a UPS; nil values are not reported.
+type UPSInfo struct {
+	Status  string   `json:"status"`            // the flags, e.g. "OL CHRG"
+	Charge  *float64 `json:"charge,omitempty"`  // percent
+	Runtime *float64 `json:"runtime,omitempty"` // seconds
+	Load    *float64 `json:"load,omitempty"`    // percent
+}
+
+// CmdUPSList asks this agent which UPSes the NUT server on a device it
+// checks has; result data UPSList.
+const CmdUPSList = "nut.list"
+
+type UPSListParams struct {
+	Address string `json:"address"`
+	Port    int    `json:"port"`
+}
+
+type UPSList struct {
+	List []UPSItem `json:"list"`
+}
+
+type UPSItem struct {
+	Name  string   `json:"name"`
+	Desc  string   `json:"desc,omitempty"`
+	Info  *UPSInfo `json:"info,omitempty"`
+	Error string   `json:"error,omitempty"`
 }
 
 type CertInfo struct {

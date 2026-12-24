@@ -334,7 +334,7 @@ func immediate(t string) bool {
 }
 
 func slowImmediate(t string) bool {
-	return t == proto.CmdGuests || t == proto.CmdUnitLog || t == proto.CmdConsole || t == proto.CmdPortScan || t == proto.CmdNetPing
+	return t == proto.CmdGuests || t == proto.CmdUnitLog || t == proto.CmdConsole || t == proto.CmdPortScan || t == proto.CmdNetPing || t == proto.CmdUPSList
 }
 
 func (a *Agent) claim(id string) bool {
@@ -499,6 +499,20 @@ func (a *Agent) execute(ctx context.Context, c proto.Command) {
 			if err == nil {
 				data, _ = json.Marshal(r)
 				logf("detailed scan of %d device(s), %d ports each", len(r.Hosts), len(p.Ports))
+			}
+		}
+	case proto.CmdUPSList:
+		// Allowed in report-only mode too: it only looks at the network.
+		var p proto.UPSListParams
+		var l []proto.UPSItem
+		if err = json.Unmarshal(c.Params, &p); err == nil {
+			if err = probe.ValidAddress(p.Address); err == nil && (p.Port < 1 || p.Port > 65535) {
+				err = errors.New("invalid port")
+			}
+		}
+		if err == nil {
+			if l, err = probe.ListUPS(ctx, p.Address, p.Port, 5*time.Second); err == nil {
+				data, _ = json.Marshal(proto.UPSList{List: l})
 			}
 		}
 	case proto.CmdConsole:

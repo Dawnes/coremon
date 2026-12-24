@@ -1,7 +1,7 @@
 package agent
 
 // Remote probe: the agent checks agentless devices for the master (ping,
-// TCP, HTTPS, DNS and certificates), on its own schedule, from a complete check list the master
+// TCP, HTTPS, DNS, certificates and UPSes), on its own schedule, from a complete check list the master
 // sends. The list is kept in memory only: after a restart the agent starts
 // empty and the master sends the list again (unless an admin cleared it).
 
@@ -35,7 +35,7 @@ type probeFuncs struct {
 
 func svcSpec(c proto.ProbeCheck) probe.Service {
 	return probe.Service{Method: c.Kind, Port: c.Port, Greeting: c.Greeting, Host: c.Host, Path: c.Path, Codes: c.Codes,
-		CertValid: c.CertValid, CertDays: c.CertDays, RType: c.RType, Expect: c.Expect, MaxMs: c.MaxMs, CertTime: c.CertTime}
+		CertValid: c.CertValid, CertDays: c.CertDays, RType: c.RType, Expect: c.Expect, MaxMs: c.MaxMs, CertTime: c.CertTime, UPS: c.UPS, MinRuntime: c.MinRun}
 }
 
 type pcheck struct {
@@ -80,7 +80,7 @@ func validProbeList(l proto.ProbeList) error {
 			return fmt.Errorf("invalid or duplicate check id %q", c.ID)
 		case probe.ValidAddress(c.Address) != nil:
 			return fmt.Errorf("check %s: %q is not an IP address or name", c.ID, c.Address)
-		case c.Kind != "ping" && c.Kind != probe.MethodTCP && c.Kind != probe.MethodHTTPS && c.Kind != probe.MethodDNS && c.Kind != probe.MethodCert:
+		case c.Kind != "ping" && c.Kind != probe.MethodTCP && c.Kind != probe.MethodHTTPS && c.Kind != probe.MethodDNS && c.Kind != probe.MethodCert && c.Kind != probe.MethodNUT:
 			return fmt.Errorf("check %s: unknown kind %q", c.ID, c.Kind)
 		case c.Interval < probeMinInterval || c.Interval > 86400:
 			return fmt.Errorf("check %s: invalid interval", c.ID)
@@ -204,7 +204,7 @@ func (p *prober) run(ctx context.Context, c proto.ProbeCheck) proto.ProbeResult 
 		}
 	} else {
 		o := p.fn.svc(ctx, c.Address, svcSpec(c), timeout)
-		rtt, res.Banner, err, res.Cert, res.IP = o.RTT, o.Detail, o.Err, o.Cert, o.IP
+		rtt, res.Banner, err, res.Cert, res.UPS, res.IP = o.RTT, o.Detail, o.Err, o.Cert, o.UPS, o.IP
 		if err != nil {
 			res.Failed = o.Failed
 		}
@@ -250,12 +250,15 @@ func (p *prober) record(c proto.ProbeCheck, res proto.ProbeResult, now time.Time
 		if c.Kind != "ping" {
 			limit = c.Retries + 1
 		}
+		if c.Kind == probe.MethodNUT {
+			limit = probe.NUTRetries(res.Failed) + 1
+		}
 		if pc.fails >= max(limit, 1) {
 			state = 2
 		}
 	}
 	switch {
-	case c.Kind == "ping" || good:
+	case c.Kind == "ping" || c.Kind == probe.MethodNUT || good:
 		pc.next = now.Add(time.Duration(c.Interval) * time.Second)
 	default:
 		pc.next = now.Add(probeRetryEvery)

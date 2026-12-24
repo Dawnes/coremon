@@ -38,8 +38,20 @@ func loadOrCreateCert(dir string, extraSANs []string) (tls.Certificate, string, 
 	return loadCert(certPath, keyPath)
 }
 
+func loadKeyPair(certPath, keyPath string) (tls.Certificate, error) {
+	crt, err := os.ReadFile(certPath)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	key, err := readAtRest(keyPath)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.X509KeyPair(crt, key)
+}
+
 func loadCert(certPath, keyPath string) (tls.Certificate, string, error) {
-	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	cert, err := loadKeyPair(certPath, keyPath)
 	if err != nil {
 		return tls.Certificate{}, "", err
 	}
@@ -87,7 +99,7 @@ func createCert(certPath, keyPath string, extra []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
+	if err := writeAtRest(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb})); err != nil {
 		return err
 	}
 	return os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)

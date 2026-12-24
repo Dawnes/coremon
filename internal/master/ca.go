@@ -10,7 +10,6 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -48,7 +47,7 @@ func caPaths(dir string) (crt, key string) {
 
 func loadCA(dir string) *certAuthority {
 	crt, key := caPaths(dir)
-	pair, err := tls.LoadX509KeyPair(crt, key)
+	pair, err := loadKeyPair(crt, key)
 	if err != nil {
 		return nil
 	}
@@ -93,7 +92,7 @@ func createCA(dir string) (*certAuthority, error) {
 		return nil, err
 	}
 	crt, kp := caPaths(dir)
-	if err := os.WriteFile(kp+".new", pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
+	if err := writeAtRest(kp+".new", pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb})); err != nil {
 		return nil, err
 	}
 	if err := os.WriteFile(crt+".new", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {

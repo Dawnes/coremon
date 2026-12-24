@@ -161,3 +161,37 @@ func TestProbeListDNS(t *testing.T) {
 		t.Error("dns check with an unknown record type accepted")
 	}
 }
+
+func TestProberUPS(t *testing.T) {
+	p := newProber()
+	t0 := time.Unix(1_000_000, 0)
+	ups := proto.ProbeCheck{ID: "s_u", Kind: "nut", Address: "10.0.0.5", Port: 3493, UPS: "apc", MinRun: 15, Interval: 60, Timeout: 5, Retries: 2}
+	noName := ups
+	noName.UPS = ""
+	if p.setList(proto.ProbeList{Version: "x", Checks: []proto.ProbeCheck{noName}}, t0) == nil {
+		t.Error("a UPS check without a name accepted")
+	}
+	if err := p.setList(proto.ProbeList{Version: "v", Checks: []proto.ProbeCheck{ups}}, t0); err != nil {
+		t.Fatal(err)
+	}
+	for i, x := range []struct {
+		failed string
+		state  int
+	}{{"", 1}, {probe.StepMains, 1}, {probe.StepRuntime, 1}, {probe.StepMains, 2}, {"", 1}, {probe.StepAlarm, 2}} {
+		at := t0.Add(time.Duration(i) * time.Minute)
+		p.record(ups, proto.ProbeResult{ID: "s_u", OK: x.failed == "", Failed: x.failed}, at)
+		if c := p.checks["s_u"]; c.state != x.state || c.next != at.Add(time.Minute) {
+			t.Errorf("result %d: state %d, next after %s", i, c.state, c.next.Sub(at))
+		}
+	}
+	run := 1200.0
+	p.fn.svc = func(ctx context.Context, addr string, s probe.Service, timeout time.Duration) probe.Outcome {
+		if s.UPS != "apc" || s.MinRuntime != 15 {
+			t.Errorf("spec %+v", s)
+		}
+		return probe.Outcome{UPS: &proto.UPSInfo{Status: "OL", Runtime: &run}}
+	}
+	if r := p.run(context.Background(), ups); !r.OK || r.UPS == nil || r.UPS.Status != "OL" {
+		t.Errorf("run: %+v", r)
+	}
+}

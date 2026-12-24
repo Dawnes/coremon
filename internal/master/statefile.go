@@ -1,6 +1,7 @@
 package master
 
-// The state file: gzip-compressed and scrambled (obfuscation, not encryption).
+// The state file: gzip-compressed and scrambled (obfuscation, not encryption);
+// on disk it is also encrypted when the master has a data key (datakey.go).
 
 import (
 	"bytes"
@@ -10,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 )
 
@@ -65,7 +65,7 @@ func decodeState(b []byte) ([]byte, error) {
 }
 
 func readStateJSON(dir string) ([]byte, error) {
-	b, err := os.ReadFile(filepath.Join(dir, stateFile))
+	b, err := readAtRest(filepath.Join(dir, stateFile))
 	if err != nil {
 		return nil, err
 	}

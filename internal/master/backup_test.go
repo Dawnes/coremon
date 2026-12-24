@@ -119,8 +119,8 @@ func TestBackupDownloadAndRestore(t *testing.T) {
 	var en struct{ Secret string }
 	json.Unmarshal([]byte(body), &en)
 	admin.do("POST", "/api/ui/account/2fa/enable", `{"code":"`+totpCode(en.Secret, step())+`"}`)
-	if code, _ := admin.do("POST", "/api/ui/backups/download", `{"code":"`+totpCode(en.Secret, step()+1)+`","password":"ab"}`); code != 400 {
-		t.Errorf("2-character password accepted: %d", code)
+	if code, _ := admin.do("POST", "/api/ui/backups/download", `{"code":"`+totpCode(en.Secret, step()+1)+`","password":"abcde"}`); code != 400 {
+		t.Errorf("5-character password accepted: %d", code)
 	}
 	if code, _ := admin.do("POST", "/api/ui/backups/download", `{"code":"000000","password":"secret"}`); code != 401 {
 		t.Fatalf("wrong code: %d", code)

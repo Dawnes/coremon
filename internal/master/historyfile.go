@@ -39,9 +39,20 @@ type histSeries struct {
 	Hist []histSlot `json:"hist,omitempty"`
 	RTT  []rttSlot  `json:"rtt,omitempty"`
 	Vals []valSlot  `json:"vals,omitempty"`
+
+	Series map[string][]valSlot `json:"series,omitempty"`
 }
 
-func (h *histSeries) empty() bool { return len(h.Hist) == 0 && len(h.RTT) == 0 && len(h.Vals) == 0 }
+func (h *histSeries) empty() bool {
+	return len(h.Hist) == 0 && len(h.RTT) == 0 && len(h.Vals) == 0 && len(h.Series) == 0
+}
+
+func (h *histSeries) addSeries(k string, xs ...valSlot) {
+	if h.Series == nil {
+		h.Series = map[string][]valSlot{}
+	}
+	h.Series[k] = append(h.Series[k], xs...)
+}
 
 type dayFile struct {
 	Day      string                 `json:"day"`
@@ -136,6 +147,16 @@ func (s *Server) archiveHistory(now time.Time) {
 				}
 				f.Services[sv.ID].Vals = append(f.Services[sv.ID].Vals, x)
 			}
+			for k, xs := range sv.Series {
+				old, _ := splitDays(xs, valT, final)
+				for _, x := range old {
+					f := file(dayOf(x.T), dev.ID)
+					if f.Services[sv.ID] == nil {
+						f.Services[sv.ID] = &histSeries{}
+					}
+					f.Services[sv.ID].addSeries(k, x)
+				}
+			}
 		}
 	}
 	s.st.mu.Unlock()
@@ -182,6 +203,11 @@ func (s *Server) archiveHistory(now time.Time) {
 			}
 			if t4, sv.Vals = splitDays(sv.Vals, valT, gone); len(t4) > 0 {
 				changed = true
+			}
+			for k, xs := range sv.Series {
+				if t4, sv.Series[k] = splitDays(xs, valT, gone); len(t4) > 0 {
+					changed = true
+				}
 			}
 		}
 	}
@@ -440,6 +466,10 @@ func (s *Server) deviceHistory(id string, from, to int64) (ping histSeries, svcs
 		h := &histSeries{}
 		h.Hist, _ = splitDays(sv.Hist, histT, inMem)
 		h.Vals, _ = splitDays(sv.Vals, valT, inMem)
+		for k, xs := range sv.Series {
+			xs, _ = splitDays(xs, valT, inMem)
+			h.addSeries(k, xs...)
+		}
 		svcs[sv.ID] = h
 	}
 	s.st.mu.Unlock()
@@ -455,6 +485,9 @@ func (s *Server) deviceHistory(id string, from, to int64) (ping histSeries, svcs
 			if h := svcs[sid]; h != nil && x != nil {
 				h.Hist = append(h.Hist, x.Hist...)
 				h.Vals = append(h.Vals, x.Vals...)
+				for k, xs := range x.Series {
+					h.addSeries(k, xs...)
+				}
 			}
 		}
 	}
@@ -469,6 +502,9 @@ func sortSeries(h *histSeries) {
 	sort.SliceStable(h.Hist, func(i, j int) bool { return h.Hist[i].T < h.Hist[j].T })
 	sort.SliceStable(h.RTT, func(i, j int) bool { return h.RTT[i].T < h.RTT[j].T })
 	sort.SliceStable(h.Vals, func(i, j int) bool { return h.Vals[i].T < h.Vals[j].T })
+	for _, xs := range h.Series {
+		sort.SliceStable(xs, func(i, j int) bool { return xs[i].T < xs[j].T })
+	}
 }
 
 type histOut struct {
@@ -476,6 +512,8 @@ type histOut struct {
 	RTT    []rttPoint `json:"rtt,omitempty"`
 	Vals   []valPoint `json:"vals,omitempty"`
 	Uptime float64    `json:"uptime"`
+
+	Series map[string][]valPoint `json:"series,omitempty"`
 }
 
 func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
@@ -505,6 +543,12 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	out := func(h *histSeries) histOut {
 		o := histOut{RTT: bucketRTT(h.RTT, graph), Vals: bucketVals(h.Vals, graph)}
 		o.Hist, o.Uptime = bucketHist(h.Hist, bar)
+		for k, xs := range h.Series {
+			if o.Series == nil {
+				o.Series = map[string][]valPoint{}
+			}
+			o.Series[k] = bucketVals(xs, graph)
+		}
 		return o
 	}
 	res := map[string]any{"from": from, "to": to, "oldest": oldest, "days": days, "bar": bar, "graph": graph, "ping": out(&ping)}

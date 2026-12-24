@@ -50,6 +50,9 @@ type Service struct {
 
 	Guest int `json:"guest,omitempty"`
 
+	UPS        string `json:"ups,omitempty"`         // nut: the name of the UPS on the NUT server
+	MinRuntime int    `json:"min_runtime,omitempty"` // nut: down below this many minutes (0 = not checked)
+
 	Secret    string   `json:"secret,omitempty"`
 	GracePct  int      `json:"grace_pct,omitempty"`
 	OnlyIP    bool     `json:"only_ip,omitempty"`
@@ -72,11 +75,15 @@ type Service struct {
 	Value     float64         `json:"-"` // measured: the last reading (in metricUnit)
 	Vals      []valSlot       `json:"-"` // measured: the readings in five-minute slots, for the graph
 	Cert      *proto.CertInfo `json:"-"` // cert: what the last check saw, for "Show"
+
+	UPSNow *proto.UPSInfo       `json:"-"` // nut: the last values
+	Series map[string][]valSlot `json:"-"` // nut: charge, runtime (minutes) and load, for the graphs
 }
 
 func (sv *Service) spec() probe.Service {
 	return probe.Service{Method: sv.Method, Port: sv.Port, Greeting: sv.Greeting, Host: sv.Host, Path: sv.Path, Codes: sv.Codes,
-		CertValid: sv.CertValid, CertDays: sv.CertDays, RType: sv.RType, Expect: sv.Expect, MaxMs: sv.MaxMs, CertTime: sv.CertTime}
+		CertValid: sv.CertValid, CertDays: sv.CertDays, RType: sv.RType, Expect: sv.Expect, MaxMs: sv.MaxMs, CertTime: sv.CertTime,
+		UPS: sv.UPS, MinRuntime: sv.MinRuntime}
 }
 
 func (sv *Service) kind() string {
@@ -148,6 +155,7 @@ var svcPresets = []svcPreset{
 	{Key: metricLoad, Name: "CPU load", Group: "Measured by the agent", Method: metricLoad, Agent: true},
 	// The port is part of the web address the admin enters (443 when none).
 	{Key: "cert", Name: "Certificate Validity", Port: 443, Group: "Certificates", Method: probe.MethodCert},
+	{Key: "ups", Name: "UPS (NUT)", Port: probe.NUTPort, Group: "Power", Method: probe.MethodNUT},
 	{Key: "ssh", Name: "SSH", Port: 22, Greeting: true, Group: "Remote access"},
 	{Key: "telnet", Name: "Telnet", Port: 23, Group: "Remote access"},
 	{Key: "rdp", Name: "RDP", Port: 3389, Group: "Remote access"},
@@ -238,6 +246,7 @@ var svcMethods = []svcMethod{
 			{Key: "cert_days", Label: "Down when it expires within", Type: "limit", Unit: "days", Default: probe.CertCheckDays, Max: probe.MaxCertDays,
 				Hint: "A warning in time, before it expires."},
 		}},
+	{Key: probe.MethodNUT, Name: "UPS", Fields: []svcField{}},
 }
 
 func presetByKey(k string) *svcPreset {
@@ -307,6 +316,11 @@ type serviceView struct {
 	Value     float64    `json:"value"`           // also 0 (a load of 0.00 is a reading)
 	Stale     bool       `json:"stale,omitempty"` // no readings now: the agent is offline (unknown, not down)
 	Vals      []valPoint `json:"vals,omitempty"`
+
+	UPS        string                `json:"ups,omitempty"`
+	MinRuntime int                   `json:"min_runtime"`
+	UPSNow     *proto.UPSInfo        `json:"ups_now,omitempty"`
+	Series     map[string][]valPoint `json:"series,omitempty"`
 }
 
 func (s *Server) serviceView(sv *Service, now int64, full bool) serviceView {
@@ -328,6 +342,9 @@ func (s *Server) serviceView(sv *Service, now int64, full bool) serviceView {
 		v.Steps = probe.Steps(sv.spec())
 	}
 	v.CertTime, v.Days = sv.CertTime, sv.Days
+	if sv.Method == probe.MethodNUT {
+		sv.viewUPS(&v, now, full)
+	}
 	if full {
 		v.Hist = h
 		v.Cert = sv.Cert
@@ -341,7 +358,8 @@ func (s *Server) recordService(sv *Service, o probe.Outcome, now time.Time) {
 	if sv.Method == probe.MethodCert && o.Cert != nil {
 		sv.Cert = cleanCert(o.Cert)
 	}
-	if s.storeService(sv, o.RTT, o.Detail, o.Err == nil, o.Err, o.Failed, now) {
+	sv.noteUPS(o.UPS, now.Unix())
+	if s.storeService(sv, o.RTT, o.Detail, o.Err == nil, o.Err, o.Failed, now) || sv.Method == probe.MethodNUT {
 		s.loc.next[sv.ID] = now.Add(time.Duration(sv.Interval) * time.Second)
 	} else {
 		s.loc.next[sv.ID] = now.Add(svcRetryEvery)
@@ -379,7 +397,11 @@ func (s *Server) storeService(sv *Service, rtt time.Duration, banner string, rea
 			sv.LastError = clip(cerr.Error(), 200)
 		}
 		sv.Failed = failed
-		if sv.Fails > sv.Retries && (!sv.Checked || sv.Up) {
+		allowed := sv.Retries
+		if sv.Method == probe.MethodNUT {
+			allowed = probe.NUTRetries(failed)
+		}
+		if sv.Fails > allowed && (!sv.Checked || sv.Up) {
 			sv.Checked, sv.Up, sv.Since = true, false, t
 		}
 	}
@@ -487,6 +509,9 @@ type serviceReq struct {
 	OnlyIP   *bool     `json:"only_ip"`
 	IPs      *[]string `json:"ips"`
 
+	UPS        *string `json:"ups"`
+	MinRuntime *int    `json:"min_runtime"`
+
 	metricReq
 }
 
@@ -507,7 +532,14 @@ func (sv *Service) setMethod(m string, certValid bool) {
 	sv.Method = m
 	sv.Host, sv.Path, sv.Codes, sv.CertValid, sv.CertDays, sv.RType, sv.Expect, sv.MaxMs = "", "", "", false, 0, "", "", 0
 	sv.CertTime, sv.Cert = false, nil
+	if sv.UPS != "" {
+		sv.UPS, sv.MinRuntime = "", 0
+		sv.Interval, sv.Retries, sv.Timeout = defaultSvcInterval, defaultSvcRetries, defaultSvcTimeout
+	}
 	switch m {
+	case probe.MethodNUT:
+		sv.Greeting, sv.Reverse = false, false
+		sv.MinRuntime = probe.DefaultRuntime
 	case probe.MethodCert:
 		sv.Greeting, sv.Reverse = false, false
 		sv.CertValid, sv.CertTime, sv.CertDays, sv.Interval = true, true, probe.CertCheckDays, certInterval
@@ -548,7 +580,7 @@ func (req *serviceReq) apply(sv *Service) error {
 					sv.setMethod(p.Method, p.CertValid)
 				}
 			}
-			if changed || p.Method != probe.MethodCert {
+			if changed || (p.Method != probe.MethodCert && p.Method != probe.MethodNUT) {
 				sv.Port = p.Port
 			}
 			sv.Preset, sv.Greeting = p.Key, p.Greeting
@@ -573,7 +605,7 @@ func (req *serviceReq) apply(sv *Service) error {
 		return req.applyMetric(sv)
 	}
 	if req.Method != nil {
-		if m := *req.Method; m != "" && m != probe.MethodTCP && m != probe.MethodHTTPS && m != probe.MethodDNS && m != probe.MethodCert {
+		if m := *req.Method; m != "" && m != probe.MethodTCP && m != probe.MethodHTTPS && m != probe.MethodDNS && m != probe.MethodCert && m != probe.MethodNUT {
 			return errors.New("unknown check method")
 		}
 		sv.setMethod(*req.Method, true)
@@ -598,6 +630,9 @@ func (req *serviceReq) apply(sv *Service) error {
 		if req.Greeting != nil {
 			sv.Greeting = *req.Greeting
 		}
+	}
+	if sv.Method == probe.MethodNUT {
+		return req.applyUPS(sv)
 	}
 	if sv.Method == probe.MethodHTTPS {
 		sv.Greeting = false // an HTTPS check does not wait for a greeting
@@ -693,6 +728,9 @@ func (sv *Service) describe() string {
 	if sv.isPush() {
 		return sv.describePush()
 	}
+	if sv.Method == probe.MethodNUT {
+		return sv.describeUPS()
+	}
 	d := fmt.Sprintf("%s port %d, every %ds, %d retries, timeout %ds", sv.Name, sv.Port, sv.Interval, sv.Retries, sv.Timeout)
 	if sv.Method == probe.MethodHTTPS {
 		d += fmt.Sprintf(", HTTPS %s%s status %s", sv.Host, sv.Path, sv.Codes)
@@ -735,7 +773,7 @@ func (sv *Service) describe() string {
 
 func (s *Server) resetService(sv *Service) {
 	sv.Checked, sv.Up, sv.Since, sv.LastCheck, sv.LastOK, sv.RTTUs, sv.Fails, sv.LastError, sv.Banner, sv.Failed, sv.Hist = false, false, 0, 0, 0, 0, 0, "", "", "", nil
-	sv.Value, sv.Vals, sv.Cert = 0, nil, nil
+	sv.Value, sv.Vals, sv.Cert, sv.UPSNow, sv.Series = 0, nil, nil, nil, nil
 	s.loc.mu.Lock()
 	delete(s.loc.next, sv.ID)
 	s.loc.mu.Unlock()
@@ -791,6 +829,9 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 		if d.Agent.Checks == nil {
 			d.Agent.Checks = d.Checks
 		}
+	} else if msg := d.upsTaken(sv); msg != "" {
+		http.Error(w, msg, http.StatusConflict)
+		return
 	} else if code, err := s.attach(d); err != nil {
 		http.Error(w, err.Error(), code)
 		return
@@ -837,12 +878,17 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if n.isOSSupport() || n.isGuest() {
+	} else if msg := d.upsTaken(&n); msg != "" {
+		http.Error(w, msg, http.StatusConflict)
+		return
 	} else if code, err := s.attach(d); err != nil {
 		http.Error(w, err.Error(), code)
 		return
 	}
 	before := sv.describe()
-	restart := n.spec() != sv.spec() || n.Reverse != sv.Reverse || n.Mount != sv.Mount || n.LimitKind != sv.LimitKind
+	was, is := sv.spec(), n.spec()
+	was.MinRuntime, is.MinRuntime = 0, 0 // another limit keeps the history
+	restart := is != was || n.Reverse != sv.Reverse || n.Mount != sv.Mount || n.LimitKind != sv.LimitKind
 	*sv = n
 	if restart {
 		s.resetService(sv)

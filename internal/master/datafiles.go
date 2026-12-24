@@ -124,7 +124,7 @@ func (s *store) jobsJSON() ([]byte, error) {
 }
 
 func (s *store) readData(name string, v any) bool {
-	b, err := os.ReadFile(filepath.Join(s.dir, name))
+	b, err := readAtRest(filepath.Join(s.dir, name))
 	if os.IsNotExist(err) {
 		return false
 	}
@@ -180,7 +180,7 @@ func (s *store) put(name string, js []byte) error {
 	}
 	b, err := encodeState(js)
 	if err == nil {
-		err = writeAtomic(filepath.Join(s.dir, name), b)
+		err = writeAtRest(filepath.Join(s.dir, name), b)
 	}
 	if err == nil {
 		s.sums[name] = sum

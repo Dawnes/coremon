@@ -63,6 +63,9 @@ type Service struct {
 	Expect    string // dns: an answer must contain this ("" = not checked)
 	MaxMs     int    // dns: maximum response time in ms (0 = not checked)
 	CertTime  bool   // cert: valid at this time
+
+	UPS        string // nut: the name of the UPS
+	MinRuntime int    // nut: minutes (0 = not checked)
 }
 
 type Outcome struct {
@@ -72,9 +75,17 @@ type Outcome struct {
 	Failed string        // the sub-probe that failed; "" when all passed
 	Err    error
 	Cert   *proto.CertInfo // cert: what the server presented (also when failed)
+	UPS    *proto.UPSInfo  // nut: what the UPS reports (also when failed)
 }
 
 func Steps(s Service) []string {
+	if s.Method == MethodNUT {
+		st := []string{StepConnect, StepUPS, StepAlarm, StepMains}
+		if s.MinRuntime > 0 {
+			st = append(st, StepRuntime)
+		}
+		return st
+	}
 	if s.Method == MethodDNS {
 		st := []string{StepQuery, StepRcode, StepRecords}
 		if s.Expect != "" {
@@ -117,7 +128,8 @@ func Steps(s Service) []string {
 func KnownStep(s string) bool {
 	switch s {
 	case StepLookup, StepConnect, StepGreeting, StepTLS, StepCert, StepCertTime, StepCertDays, StepHTTP,
-		StepQuery, StepRcode, StepRecords, StepExpect, StepTime:
+		StepQuery, StepRcode, StepRecords, StepExpect, StepTime,
+		StepUPS, StepAlarm, StepMains, StepRuntime:
 		return true
 	}
 	return false
@@ -132,6 +144,8 @@ func Validate(s Service) error {
 		return nil
 	case MethodDNS:
 		return validDNS(s)
+	case MethodNUT:
+		return validNUT(s)
 	case MethodCert:
 		if s.Greeting {
 			return errors.New("a certificate check does not wait for a greeting")
@@ -274,6 +288,8 @@ func Check(ctx context.Context, addr string, s Service, timeout time.Duration) O
 		o = checkHTTPS(ctx, addr, s, timeout)
 	case MethodDNS:
 		o = checkDNS(ctx, addr, s, timeout)
+	case MethodNUT:
+		o = checkNUT(ctx, addr, s, timeout)
 	case MethodCert:
 		o = checkCert(ctx, addr, s, timeout)
 	default:

@@ -38,6 +38,7 @@ func main() {
 	release := fs.String("release", "", "release directory (default <data>/release)")
 	sans := fs.String("san", "", "extra comma-separated DNS names/IPs for the TLS certificate (first start only)")
 	key := fs.String("signing-key", "/etc/coremon-master/signing.pub", "release signing public key (root-owned)")
+	dataKey := fs.String("data-key", master.DataKeyPath, "key that encrypts the data (outside the data directory); no file: not encrypted")
 	github := fs.String("github", os.Getenv("COREMON_GITHUB_REPO"), "GitHub repository (owner/name) publishing the version index; first start only, then editable in Settings")
 	indexURL := fs.String("index-url", "", "override the version index URL (testing)")
 	target := fs.String("target", "/usr/local/bin/coremon-master", "apply-update: binary to replace")
@@ -45,6 +46,12 @@ func main() {
 	fs.Parse(args)
 	log.SetFlags(0)
 
+	switch cmd {
+	case "reset-info", "reset-apply", "show-state", "serve":
+		if err := master.UseDataKey(*dataKey); err != nil {
+			log.Fatal(err)
+		}
+	}
 	switch cmd {
 	case "version":
 		fmt.Println(version)

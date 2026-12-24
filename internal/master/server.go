@@ -211,6 +211,9 @@ func New(cfg Config) (*Server, error) {
 		cfg.ReleaseDir = filepath.Join(cfg.DataDir, "release")
 	}
 	os.MkdirAll(cfg.ReleaseDir, 0o755)
+	if err := checkDataKey(cfg.DataDir); err != nil {
+		return nil, err
+	}
 	st, err := openStore(cfg.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("open state: %w", err)
@@ -460,6 +463,7 @@ func (s *Server) routes() http.Handler {
 	change("POST /api/ui/locals/{id}/delete", s.handleLocalDelete)
 	view("POST /api/ui/locals/{id}/ping", s.handleLocalPing)
 	change("POST /api/ui/locals/{id}/services", s.handleServiceCreate)
+	change("POST /api/ui/locals/{id}/ups", s.handleUPSList)
 	change("POST /api/ui/cves/{id}/accept", s.handleCVEAccept)
 	change("POST /api/ui/cves/{id}/unaccept", s.handleCVEUnaccept)
 	change("POST /api/ui/locals/{id}/services/{sid}", s.handleServiceUpdate)

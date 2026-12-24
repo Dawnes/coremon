@@ -37,7 +37,7 @@ const (
 	backupEncMagic  = "COREMON-BACKUP-ENC-1\n"
 	backupKDFIter   = 600000
 	maxBackupFile   = 256 << 20
-	minBackupPW     = 3
+	minBackupPW     = 6
 	maxBackupPW     = 40
 	defaultSchedule = "weekly"
 )
@@ -148,19 +148,31 @@ func (s *Server) snapshot() (map[string][]byte, backupManifest, error) {
 	if err != nil {
 		return nil, backupManifest{}, err
 	}
-	// Everything else on the list, as it is on disk: the keys and certificates.
+	// Everything else on the list from disk: the keys (decrypted: a backup must
+	// restore on a machine with another data key, or none) and certificates.
 	s.certMu.Lock()
 	s.keyMu.Lock()
 	for _, f := range backupFiles {
 		if files[f.name] != nil {
 			continue
 		}
-		if b, err := os.ReadFile(filepath.Join(s.cfg.DataDir, f.name)); err == nil {
-			files[f.name] = b
+		var b []byte
+		b, err = readAtRest(filepath.Join(s.cfg.DataDir, f.name))
+		if os.IsNotExist(err) {
+			err = nil
+			continue
 		}
+		if err != nil {
+			err = fmt.Errorf("%s: %w", f.name, err)
+			break
+		}
+		files[f.name] = b
 	}
 	s.keyMu.Unlock()
 	s.certMu.Unlock()
+	if err != nil {
+		return nil, backupManifest{}, err
+	}
 	if files["payload.key"] == nil {
 		return nil, backupManifest{}, errors.New("payload.key missing")
 	}
@@ -360,10 +372,10 @@ func (s *Server) writeVerified(name string, archive []byte) error {
 	}
 	final := filepath.Join(s.backupDir(), name)
 	tmp := final + ".tmp"
-	if err := os.WriteFile(tmp, archive, 0o600); err != nil {
+	if err := os.WriteFile(tmp, sealAtRest(archive), 0o600); err != nil {
 		return err
 	}
-	back, err := os.ReadFile(tmp)
+	back, err := readAtRest(tmp)
 	if err == nil {
 		_, _, err = unpackBackup(back)
 	}
@@ -440,7 +452,7 @@ type slotView struct {
 
 func (s *Server) describe(slot int, name string) *slotView {
 	p := filepath.Join(s.backupDir(), name)
-	b, err := os.ReadFile(p)
+	b, err := readAtRest(p)
 	if err != nil {
 		return nil
 	}

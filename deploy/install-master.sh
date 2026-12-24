@@ -67,6 +67,15 @@ if ! id coremon >/dev/null 2>&1; then
   useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin coremon
 fi
 
+# The key that encrypts the data: made once, never replaced (the data cannot be
+# read without it), and only on a new install.
+KEY=/etc/coremon-master/data.key
+if [ ! -e "$KEY" ] && [ ! -e "$DATA/state.dat" ]; then
+  ( umask 077; head -c 32 /dev/urandom | base64 > "$KEY" )
+  chown root:coremon "$KEY"
+  chmod 640 "$KEY"
+fi
+
 if [ -x /usr/local/bin/coremon-master ]; then
   OLD="$(/usr/local/bin/coremon-master version 2>/dev/null || true)"
   echo "coremon: replacing master ${OLD:-?} with $VERSION"

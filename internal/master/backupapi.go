@@ -44,7 +44,7 @@ func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"dir": s.backupDir(), "schedule": sched, "schedules": backupSchedules, "at": at, "times": backupTimes, "next": nextText,
 		"slots": slots, "before": s.describe(0, backupBefore), "has_2fa": userFrom(r).TOTPSecret != "",
-		"min_password": minBackupPW, "max_password": maxBackupPW,
+		"min_password": minBackupPW, "max_password": maxBackupPW, "encrypted": encryptedAtRest(),
 	})
 }
 
@@ -224,7 +224,7 @@ func (s *Server) handleRestoreCheck(w http.ResponseWriter, r *http.Request) {
 		}
 		name, source = idx.Slots[req.Slot-1], fmt.Sprintf("slot %d", req.Slot)
 	}
-	b, err := os.ReadFile(filepath.Join(s.backupDir(), name))
+	b, err := readAtRest(filepath.Join(s.backupDir(), name))
 	if err != nil {
 		http.Error(w, "the backup file cannot be read", http.StatusBadRequest)
 		return
@@ -383,6 +383,9 @@ func (s *Server) restore(p *preparedRestore, who, ip string) error {
 		case f.name == "audit.jsonl":
 			continue
 		case ok:
+			if isAtRest(f.name) {
+				b = sealAtRest(b)
+			}
 			if err := writeAtomic(path, b); err != nil {
 				return err
 			}

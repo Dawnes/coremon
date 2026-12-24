@@ -530,7 +530,7 @@ func (s *Server) resultCore(agentID string, res proto.Result, ip string) {
 		s.pingAnswered(j, res)
 	case j.Type == proto.CmdGuests:
 		s.guestsAnswered(a, j, res, time.Unix(now, 0))
-	case j.Type == proto.CmdUnitLog || j.Type == proto.CmdNetPing:
+	case j.Type == proto.CmdUnitLog || j.Type == proto.CmdNetPing || j.Type == proto.CmdUPSList:
 		s.unitLogAnswered(j, res)
 	case j.Type == proto.CmdPortScan:
 		s.portScanAnswered(a, j, res)
