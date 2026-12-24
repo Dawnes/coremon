@@ -3,7 +3,8 @@ package master
 // Disk, memory and load of an agent device: services measured by the
 // device's own agent every 60 s and sent with its regular contact, so they
 // have no address, port or "Check now". After the set number of readings in
-// a row past the limit the service is down.
+// a row past the limit the service is down. The UPS battery is a metric too,
+// but its readings come from the UPS service (upsbattery.go).
 
 import (
 	"errors"
@@ -41,9 +42,13 @@ var metricDefaults = map[string]struct {
 	metricDisk: {defaultDiskPct, 3},
 	metricMem:  {defaultMemPct, 5},
 	metricLoad: {defaultLoadCore, 5},
+
+	metricBattery: {defaultBattery, 1},
 }
 
-func (sv *Service) isMetric() bool {
+func (sv *Service) isMetric() bool { return sv.byAgent() || sv.isBattery() }
+
+func (sv *Service) byAgent() bool {
 	return sv.Method == metricDisk || sv.Method == metricMem || sv.Method == metricLoad
 }
 
@@ -63,6 +68,8 @@ func (sv *Service) metricUnit() string {
 		return "per core"
 	case sv.Method == metricDisk && sv.LimitKind == diskFree:
 		return "GB free"
+	case sv.isBattery():
+		return "% charged"
 	case sv.isMetric():
 		return "% used"
 	}
@@ -232,7 +239,7 @@ func (s *Server) metricIntake(a *Agent, m *proto.Metrics, now time.Time) {
 		ago := min(max(smp.AgoMs, 0), histSpan*1000)
 		at := now.Add(-time.Duration(ago) * time.Millisecond)
 		for _, sv := range a.Checks.Services {
-			if !sv.isMetric() || sv.Paused || at.Unix() <= sv.LastCheck {
+			if !sv.byAgent() || sv.Paused || at.Unix() <= sv.LastCheck {
 				continue
 			}
 			val, has, text, fail := sv.reading(smp)
@@ -252,7 +259,7 @@ type metricReq struct {
 func (sv *Service) setMetric(m string) {
 	sv.Method, sv.Port, sv.Greeting, sv.Reverse = m, 0, false, false
 	sv.Host, sv.Path, sv.Codes, sv.CertValid, sv.CertDays, sv.RType, sv.Expect, sv.MaxMs = "", "", "", false, 0, "", "", 0
-	sv.Mount, sv.LimitKind, sv.UPS, sv.MinRuntime = "", "", "", 0
+	sv.Mount, sv.LimitKind, sv.UPS = "", "", ""
 	if m == metricDisk {
 		sv.Mount, sv.LimitKind = "/", diskUsed
 	}
@@ -278,7 +285,7 @@ func (req *serviceReq) applyMetric(sv *Service) error {
 	if req.Limit != nil {
 		sv.Limit = round2(*req.Limit)
 	}
-	if req.Readings != nil {
+	if req.Readings != nil && !sv.isBattery() {
 		sv.Readings = *req.Readings
 	}
 	switch {
@@ -298,6 +305,9 @@ func (req *serviceReq) applyMetric(sv *Service) error {
 }
 
 func (sv *Service) describeMetric() string {
+	if sv.isBattery() {
+		return fmt.Sprintf("%s, down below %s%%", sv.Name, num(sv.Limit))
+	}
 	what := map[string]string{metricDisk: "disk " + sv.Mount, metricMem: "memory", metricLoad: "load"}[sv.Method]
 	lim := fmt.Sprintf("more than %s%% used", num(sv.Limit))
 	switch {

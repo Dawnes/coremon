@@ -64,8 +64,7 @@ type Service struct {
 	MaxMs     int    // dns: maximum response time in ms (0 = not checked)
 	CertTime  bool   // cert: valid at this time
 
-	UPS        string // nut: the name of the UPS
-	MinRuntime int    // nut: minutes (0 = not checked)
+	UPS string // nut: the name of the UPS
 }
 
 type Outcome struct {
@@ -80,11 +79,7 @@ type Outcome struct {
 
 func Steps(s Service) []string {
 	if s.Method == MethodNUT {
-		st := []string{StepConnect, StepUPS, StepAlarm, StepMains}
-		if s.MinRuntime > 0 {
-			st = append(st, StepRuntime)
-		}
-		return st
+		return []string{StepConnect, StepUPS, StepAlarm, StepMains}
 	}
 	if s.Method == MethodDNS {
 		st := []string{StepQuery, StepRcode, StepRecords}
@@ -129,7 +124,7 @@ func KnownStep(s string) bool {
 	switch s {
 	case StepLookup, StepConnect, StepGreeting, StepTLS, StepCert, StepCertTime, StepCertDays, StepHTTP,
 		StepQuery, StepRcode, StepRecords, StepExpect, StepTime,
-		StepUPS, StepAlarm, StepMains, StepRuntime:
+		StepUPS, StepAlarm, StepMains:
 		return true
 	}
 	return false

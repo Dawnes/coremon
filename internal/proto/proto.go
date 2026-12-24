@@ -242,12 +242,11 @@ type ProbeCheck struct {
 	RType     string `json:"rtype,omitempty"`
 	Expect    string `json:"expect,omitempty"`
 	MaxMs     int    `json:"max_ms,omitempty"`
-	UPS       string `json:"ups,omitempty"`         // nut: the name of the UPS
-	MinRun    int    `json:"min_runtime,omitempty"` // nut: minutes, 0 = not checked
-	Interval  int    `json:"interval"`              // seconds
-	Timeout   int    `json:"timeout"`               // seconds
-	Retries   int    `json:"retries,omitempty"`     // tcp: failed checks 30 s apart before down
-	DownAfter int    `json:"down_after,omitempty"`  // ping: unanswered pings before down
+	UPS       string `json:"ups,omitempty"`        // nut: the name of the UPS
+	Interval  int    `json:"interval"`             // seconds
+	Timeout   int    `json:"timeout"`              // seconds
+	Retries   int    `json:"retries,omitempty"`    // tcp: failed checks 30 s apart before down
+	DownAfter int    `json:"down_after,omitempty"` // ping: unanswered pings before down
 }
 
 type ProbeList struct {

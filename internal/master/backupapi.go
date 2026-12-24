@@ -345,6 +345,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		time.Sleep(time.Second)
 		log.Printf("restarting after a restore")
+		s.logStop(bootMark(), " to restore a backup")
 		s.exit(3) // the service restarts after a non-zero exit
 	}()
 }

@@ -844,36 +844,6 @@ func (s *Server) handleRetentionPreview(w http.ResponseWriter, r *http.Request) 
 
 var masterURLRe = regexp.MustCompile(`^https://[A-Za-z0-9.\-\[\]:]+$`)
 
-func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	if limit <= 0 || limit > 1000 {
-		limit = 1000
-	}
-	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
-	skip, _ := strconv.Atoi(q.Get("skip"))
-	rows, more := s.audit.page(q.Get("agent"), q.Get("user"), before, max(skip, 0), limit)
-	s.st.mu.Lock()
-	retention := s.st.st.Settings.RetentionDays
-	names := map[string]string{}
-	for _, a := range s.st.st.Agents {
-		names[a.ID] = a.Name
-	}
-	for _, d := range s.st.st.Locals {
-		names[d.ID] = d.Name
-	}
-	for _, v := range s.st.st.Virtuals {
-		names[v.ID] = v.Name
-	}
-	users := []string{}
-	for _, u := range s.st.st.Users {
-		users = append(users, u.Name)
-	}
-	s.st.mu.Unlock()
-	sort.Strings(users)
-	writeJSON(w, map[string]any{"entries": rows, "names": names, "users": users, "more": more, "retention_days": retention})
-}
-
 func (s *Server) handleGroupCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name string `json:"name"`

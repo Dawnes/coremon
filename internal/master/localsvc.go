@@ -50,8 +50,7 @@ type Service struct {
 
 	Guest int `json:"guest,omitempty"`
 
-	UPS        string `json:"ups,omitempty"`         // nut: the name of the UPS on the NUT server
-	MinRuntime int    `json:"min_runtime,omitempty"` // nut: down below this many minutes (0 = not checked)
+	UPS string `json:"ups,omitempty"` // nut: the name of the UPS on the NUT server
 
 	Secret    string   `json:"secret,omitempty"`
 	GracePct  int      `json:"grace_pct,omitempty"`
@@ -77,13 +76,13 @@ type Service struct {
 	Cert      *proto.CertInfo `json:"-"` // cert: what the last check saw, for "Show"
 
 	UPSNow *proto.UPSInfo       `json:"-"` // nut: the last values
-	Series map[string][]valSlot `json:"-"` // nut: charge, runtime (minutes) and load, for the graphs
+	Series map[string][]valSlot `json:"-"` // nut: runtime (minutes) and load, for the graphs
 }
 
 func (sv *Service) spec() probe.Service {
 	return probe.Service{Method: sv.Method, Port: sv.Port, Greeting: sv.Greeting, Host: sv.Host, Path: sv.Path, Codes: sv.Codes,
 		CertValid: sv.CertValid, CertDays: sv.CertDays, RType: sv.RType, Expect: sv.Expect, MaxMs: sv.MaxMs, CertTime: sv.CertTime,
-		UPS: sv.UPS, MinRuntime: sv.MinRuntime}
+		UPS: sv.UPS}
 }
 
 func (sv *Service) kind() string {
@@ -156,6 +155,7 @@ var svcPresets = []svcPreset{
 	// The port is part of the web address the admin enters (443 when none).
 	{Key: "cert", Name: "Certificate Validity", Port: 443, Group: "Certificates", Method: probe.MethodCert},
 	{Key: "ups", Name: "UPS (NUT)", Port: probe.NUTPort, Group: "Power", Method: probe.MethodNUT},
+	{Key: metricBattery, Name: "UPS battery", Group: "Power", Method: metricBattery},
 	{Key: "ssh", Name: "SSH", Port: 22, Greeting: true, Group: "Remote access"},
 	{Key: "telnet", Name: "Telnet", Port: 23, Group: "Remote access"},
 	{Key: "rdp", Name: "RDP", Port: 3389, Group: "Remote access"},
@@ -317,10 +317,9 @@ type serviceView struct {
 	Stale     bool       `json:"stale,omitempty"` // no readings now: the agent is offline (unknown, not down)
 	Vals      []valPoint `json:"vals,omitempty"`
 
-	UPS        string                `json:"ups,omitempty"`
-	MinRuntime int                   `json:"min_runtime"`
-	UPSNow     *proto.UPSInfo        `json:"ups_now,omitempty"`
-	Series     map[string][]valPoint `json:"series,omitempty"`
+	UPS    string                `json:"ups,omitempty"`
+	UPSNow *proto.UPSInfo        `json:"ups_now,omitempty"`
+	Series map[string][]valPoint `json:"series,omitempty"`
 }
 
 func (s *Server) serviceView(sv *Service, now int64, full bool) serviceView {
@@ -477,6 +476,7 @@ func (s *Server) checkService(devID, svcID string) {
 	now := time.Now()
 	s.recordService(sv, o, now)
 	s.loc.mu.Unlock()
+	s.noteBattery(d.Checks, sv, now)
 	d.noteIP(o.IP)
 	s.noteBehind(d.ID, o.Err != nil && !sv.Reverse, sv.Hist, now)
 }
@@ -509,8 +509,7 @@ type serviceReq struct {
 	OnlyIP   *bool     `json:"only_ip"`
 	IPs      *[]string `json:"ips"`
 
-	UPS        *string `json:"ups"`
-	MinRuntime *int    `json:"min_runtime"`
+	UPS *string `json:"ups"`
 
 	metricReq
 }
@@ -533,13 +532,12 @@ func (sv *Service) setMethod(m string, certValid bool) {
 	sv.Host, sv.Path, sv.Codes, sv.CertValid, sv.CertDays, sv.RType, sv.Expect, sv.MaxMs = "", "", "", false, 0, "", "", 0
 	sv.CertTime, sv.Cert = false, nil
 	if sv.UPS != "" {
-		sv.UPS, sv.MinRuntime = "", 0
+		sv.UPS = ""
 		sv.Interval, sv.Retries, sv.Timeout = defaultSvcInterval, defaultSvcRetries, defaultSvcTimeout
 	}
 	switch m {
 	case probe.MethodNUT:
 		sv.Greeting, sv.Reverse = false, false
-		sv.MinRuntime = probe.DefaultRuntime
 	case probe.MethodCert:
 		sv.Greeting, sv.Reverse = false, false
 		sv.CertValid, sv.CertTime, sv.CertDays, sv.Interval = true, true, probe.CertCheckDays, certInterval
@@ -574,7 +572,7 @@ func (req *serviceReq) apply(sv *Service) error {
 		} else if p := presetByKey(*req.Preset); p != nil {
 			changed := p.Key != sv.Preset
 			if changed {
-				if p.Agent {
+				if p.Agent || p.Method == metricBattery {
 					sv.setMetric(p.Method)
 				} else {
 					sv.setMethod(p.Method, p.CertValid)
@@ -794,7 +792,7 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("at most %d services per device", maxServices), http.StatusBadRequest)
 		return
 	}
-	if req.Method == nil || *req.Method != methodPush {
+	if (req.Method == nil || *req.Method != methodPush) && (req.Preset == nil || *req.Preset != metricBattery) {
 		if err := s.probeRoom(d.Checks); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -817,6 +815,11 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.adopt()
+	} else if sv.isBattery() {
+		if code, err := d.batteryPlace(sv); err != nil {
+			http.Error(w, err.Error(), code)
+			return
+		}
 	} else if sv.isMetric() {
 		if d.Agent == nil {
 			http.Error(w, "disk, memory and load are measured by an agent: only for devices with an agent", http.StatusBadRequest)
@@ -837,6 +840,9 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Services = append(d.Services, sv)
+	if sv.isBattery() {
+		s.noteBattery(d.Checks, d.upsSvc(), time.Now())
+	}
 	s.st.markDirty()
 	s.writeDevAudit(r, "device.service_added", d.ID, d.Name, sv.describe())
 	writeJSON(w, s.devView(d, true))
@@ -863,7 +869,12 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if n.isMetric() {
+	if n.isBattery() {
+		if code, err := d.batteryPlace(&n); err != nil {
+			http.Error(w, err.Error(), code)
+			return
+		}
+	} else if n.isMetric() {
 		if d.Agent == nil {
 			http.Error(w, "disk, memory and load are measured by an agent: only for devices with an agent", http.StatusBadRequest)
 			return
@@ -886,10 +897,12 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	before := sv.describe()
-	was, is := sv.spec(), n.spec()
-	was.MinRuntime, is.MinRuntime = 0, 0 // another limit keeps the history
-	restart := is != was || n.Reverse != sv.Reverse || n.Mount != sv.Mount || n.LimitKind != sv.LimitKind
+	restart := n.spec() != sv.spec() || n.Reverse != sv.Reverse || n.Mount != sv.Mount || n.LimitKind != sv.LimitKind
+	wasUPS := sv.Method == probe.MethodNUT
 	*sv = n
+	if wasUPS && restart {
+		s.upsChanged(r, d, sv)
+	}
 	if restart {
 		s.resetService(sv)
 	} else {
@@ -932,7 +945,7 @@ func (s *Server) handleServiceDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "OS support is part of every agent device and cannot be removed: pause it to mute it", http.StatusConflict)
 		return
 	}
-	if !gone.Paused && d.lastCheck() {
+	if !gone.Paused && !gone.isBattery() && d.lastCheck() {
 		http.Error(w, noCheckMsg, http.StatusConflict)
 		return
 	}
@@ -940,6 +953,9 @@ func (s *Server) handleServiceDelete(w http.ResponseWriter, r *http.Request) {
 	s.st.markDirty()
 	s.markChecks()
 	s.writeDevAudit(r, "device.service_removed", d.ID, d.Name, gone.describe())
+	if gone.Method == probe.MethodNUT {
+		s.dropBattery(r, d)
+	}
 	writeJSON(w, s.devView(d, true))
 }
 
@@ -954,6 +970,11 @@ func (s *Server) handleServiceCheck(w http.ResponseWriter, r *http.Request) {
 	if d.service(sid) == nil {
 		s.st.mu.Unlock()
 		http.Error(w, "service not found", http.StatusNotFound)
+		return
+	}
+	if d.service(sid).isBattery() {
+		s.st.mu.Unlock()
+		http.Error(w, "read together with the UPS service: check that one", http.StatusConflict)
 		return
 	}
 	if d.service(sid).isMetric() {
@@ -1035,11 +1056,11 @@ func (s *Server) handleServicePause(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.devView(d, true))
 		return
 	}
-	if req.Paused && d.lastCheck() {
+	if req.Paused && !sv.isBattery() && d.lastCheck() {
 		http.Error(w, noCheckMsg, http.StatusConflict)
 		return
 	}
-	if !req.Paused && !sv.isOSSupport() && !sv.isGuest() && !sv.isPush() {
+	if !req.Paused && !sv.isOSSupport() && !sv.isGuest() && !sv.isPush() && !sv.isBattery() {
 		if err := s.probeRoom(d.Checks); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return

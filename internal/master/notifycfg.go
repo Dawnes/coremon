@@ -142,6 +142,7 @@ var notifyEventDefs = []notifyEventDef{
 	{"agent", "Agent disconnected", []string{"agent"}, sevCritical},
 	{"ping", "Ping timeout", []string{"local"}, sevCritical},
 	{"service", "Service down", []string{"agent", "local", "virtual"}, sevCritical},
+	{"ups", "UPS alert", []string{"agent", "local", "virtual"}, sevCritical},
 	{"resource", "Disk or memory alert", []string{"agent", "local"}, sevWarning},
 	{"updates", "Updates available", []string{"agent"}, sevInfo},
 	{"security", "Critical updates available", []string{"agent"}, sevWarning},

@@ -20,16 +20,13 @@ import (
 const (
 	MethodNUT = "nut"
 
-	StepUPS     = "ups"     // the server answered with the values of this UPS
-	StepAlarm   = "alarm"   // no battery low, replace battery or overload
-	StepMains   = "mains"   // not on battery
-	StepRuntime = "runtime" // the runtime is not below the limit
+	StepUPS   = "ups"   // the server answered with the values of this UPS
+	StepAlarm = "alarm" // no battery low, replace battery or overload
+	StepMains = "mains" // not on battery
 
 	NUTPort          = 3493
 	NUTInterval      = 60 // seconds, also after a failed check
-	NUTReadings      = 3  // on battery or a short runtime: down after this many checks in a row
-	DefaultRuntime   = 15 // minutes
-	MaxRuntimeLimit  = 1440
+	NUTReadings      = 3  // on battery: down after this many checks in a row
 	maxUPSName       = 64
 	maxUPSList       = 20
 	maxNUTLines      = 2000
@@ -54,15 +51,13 @@ func validNUT(s Service) error {
 		return errors.New("a UPS check does not wait for a greeting")
 	case !ValidUPSName(s.UPS):
 		return errors.New("choose the UPS to watch")
-	case s.MinRuntime < 0 || s.MinRuntime > MaxRuntimeLimit:
-		return fmt.Errorf("the runtime limit must be 1-%d minutes", MaxRuntimeLimit)
 	}
 	return nil
 }
 
 // NUTRetries: failed checks that are still allowed before the UPS is down.
 func NUTRetries(failed string) int {
-	if failed == StepMains || failed == StepRuntime {
+	if failed == StepMains {
 		return NUTReadings - 1
 	}
 	return 0
@@ -272,7 +267,21 @@ func UPSText(u *proto.UPSInfo) string {
 
 func runtimeText(sec float64) string { return fmt.Sprintf("%d min", int(sec/60)) }
 
-func judgeUPS(u *proto.UPSInfo, minRuntime int) (failed string, err error) {
+// UPSProblem: Key is the NUT status flag.
+type UPSProblem struct{ Key, Text string }
+
+// UPSProblems lists what is wrong with a UPS, worst first.
+func UPSProblems(u *proto.UPSInfo) []UPSProblem {
+	var out []UPSProblem
+	for _, p := range []UPSProblem{{"FSD", "shutting down"}, {"LB", "battery low"}, {"OB", "on battery"}, {"OVER", "overloaded"}, {"RB", "replace battery"}} {
+		if upsHas(u.Status, p.Key) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func judgeUPS(u *proto.UPSInfo) (failed string, err error) {
 	for _, x := range []struct{ flag, text string }{
 		{"LB", "the battery is low"}, {"FSD", "the UPS is shutting down"}, {"OVER", "the UPS is overloaded"}, {"RB", "the battery must be replaced"}} {
 		if upsHas(u.Status, x.flag) {
@@ -285,9 +294,6 @@ func judgeUPS(u *proto.UPSInfo, minRuntime int) (failed string, err error) {
 			msg += ", " + runtimeText(*u.Runtime) + " left"
 		}
 		return StepMains, errors.New(msg)
-	}
-	if minRuntime > 0 && u.Runtime != nil && *u.Runtime < float64(minRuntime*60) {
-		return StepRuntime, fmt.Errorf("the runtime is %s, less than %d min", runtimeText(*u.Runtime), minRuntime)
 	}
 	return "", nil
 }
@@ -303,6 +309,6 @@ func checkNUT(ctx context.Context, addr string, s Service, timeout time.Duration
 		return Outcome{RTT: rtt, Failed: StepUPS, Err: err}
 	}
 	o := Outcome{RTT: rtt, Detail: UPSText(u), UPS: u}
-	o.Failed, o.Err = judgeUPS(u, s.MinRuntime)
+	o.Failed, o.Err = judgeUPS(u)
 	return o
 }

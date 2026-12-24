@@ -65,29 +65,8 @@ func (e *auditEntry) about(agentID string) bool {
 const maxAuditRead = 32 << 20
 
 func (a *auditLog) list(agentID, actor string, limit int) []auditEntry {
-	out, _ := a.page(agentID, actor, 0, 0, limit)
-	return out
-}
-
-func (a *auditLog) page(agentID, actor string, before int64, skip, limit int) (out []auditEntry, more bool) {
-	out = []auditEntry{}
 	all := a.read(agentID, actor)
-	for _, e := range all {
-		if before > 0 {
-			if e.Time > before {
-				continue
-			}
-			if e.Time == before && skip > 0 {
-				skip--
-				continue
-			}
-		}
-		if len(out) == limit {
-			return out, true
-		}
-		out = append(out, e)
-	}
-	return out, false
+	return all[:min(limit, len(all))]
 }
 
 func (a *auditLog) read(agentID, actor string) []auditEntry {

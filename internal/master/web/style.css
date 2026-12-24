@@ -249,6 +249,25 @@ input[type=checkbox] { accent-color: var(--cyan); width: 16px; height: 16px; cur
 
 .newbar { position: sticky; top: 12px; z-index: 5; display: flex; justify-content: center; height: 0; overflow: visible; }
 .newbar .btn { box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.8); }
+/* The logs under Activity. */
+.logbar select.grpsel { min-width: 130px; max-width: 200px; }
+.logbar [hidden] { display: none; }
+.logbar select.on { border-color: rgba(34, 211, 238, 0.5); }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 4px 4px; }
+.pager .pages { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pager .btn.on { background: var(--accent); border-color: rgba(255, 255, 255, 0.2); }
+.tbl.logtbl td.full { overflow-wrap: anywhere; }
+.logtbl .tag { white-space: nowrap; }
+@media (max-width: 860px) {
+  .logbar select.grpsel { flex: 1 1 140px; max-width: none; }
+  .logtbl, .logtbl tbody { display: block; }
+  .logtbl thead { display: none; }
+  .logtbl tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .logtbl tr:last-child { border-bottom: 0; }
+  .tbl.logtbl td { padding: 0; border: 0; }
+  .tbl.logtbl td:empty { display: none; }
+  .tbl.logtbl td.full { flex-basis: 100%; }
+}
 .endline { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px 0 4px; color: var(--dim); font-size: 12.5px; }
 .qrbox { margin: 12px 0; width: 220px; padding: 0; border-radius: var(--r-md); overflow: hidden; }
 .qrbox svg { display: block; width: 100%; height: auto; }

@@ -2619,7 +2619,7 @@ function AgentPage([id, tab]) {
   function servicesTab(a) {
     const L = a.checks, out = L?.probe && L.probe.state !== 'ok' ? L.probe : null;
     const head = html`<div class="row" style="margin-bottom:12px"><span class="muted small">${L && L.address
-      ? html`Checked on <span class="mono">${L.address}</span> ${L.probe ? html`by the agent <a href="#/device/${L.probe.id}"><b>${L.probe.name}</b></a>, on its own schedule` : 'from the master'}.${(L.services || []).some((s) => s.metric) ? ' Disk, memory and load are measured by the agent itself.' : ''} OS support is decided by the master.`
+      ? html`Checked on <span class="mono">${L.address}</span> ${L.probe ? html`by the agent <a href="#/device/${L.probe.id}"><b>${L.probe.name}</b></a>, on its own schedule` : 'from the master'}.${(L.services || []).some((s) => s.metric && s.method !== 'ups_battery') ? ' Disk, memory and load are measured by the agent itself.' : ''} OS support is decided by the master.`
       : L ? `OS support is decided by the master from the support dates; disk, memory and load are measured by the agent itself, every minute.${(L.services || []).some((s) => s.method === 'pve_guest') ? ' Proxmox guests follow the list on the Proxmox tab.' : ''} Other services are checked from outside, by the master or another agent.`
       : 'Services of this device checked from outside, by the master or another agent, as for an agentless device. The device\'s own status still comes from its agent.'}</span>
       <span class="spacer"></span>${ifChange(html`<button class="btn sm" data-act="checks-edit">${icon('edit')} Address and checker</button><button class="btn primary sm" data-act="svc-add">${icon('plus')} Add service</button>`)}</div>
@@ -3070,10 +3070,10 @@ const histActs = (h) => ({
 const ADDR_HINT = 'IPv4 or IPv6, or a name: the system that checks the device (Checked by) looks it up in DNS before every check, IPv4 first; IPv6 only when the name has no IPv4 address and that system has IPv6 connectivity. An IP address can belong to one device only, per checking system; several devices may use the same name.';
 const addrText = (L) => html`<span class="mono">${L.address}</span>${L.resolved ? html` <span class="dim small mono" title="The address the last check went to">→ ${L.resolved}</span>` : ''}`;
 const STEP_LABEL = { lookup: 'Name lookup', connect: 'Connect', greeting: 'Greeting', tls: 'TLS handshake', cert: 'Certificate valid', cert_time: 'Valid in time', cert_days: 'Certificate days', http: 'HTTP status',
-  query: 'Query', rcode: 'Server status', records: 'Records', expect: 'Expected value', time: 'Response time', ups: 'UPS', alarm: 'Battery and load', mains: 'Mains power', runtime: 'Runtime' };
+  query: 'Query', rcode: 'Server status', records: 'Records', expect: 'Expected value', time: 'Response time', ups: 'UPS', alarm: 'Battery and load', mains: 'Mains power' };
 const stepLabel = (k) => STEP_LABEL[k] || k;
-const svcProto = (s) => (s.method === 'os_support' ? 'OS SUPPORT' : s.method === 'push' ? 'PASSIVE PUSH' : s.method === 'pve_guest' ? `PROXMOX GUEST ${s.guest}` : s.metric ? { disk: `DISK ${s.mount}`, memory: 'MEMORY', load: 'CPU' }[s.method] || '' : s.method === 'nut' ? `UPS ${s.ups}` : `${(s.method || 'tcp').toUpperCase()} ${s.port}`);
-const metricLimit = (s) => (s.method === 'disk' && s.limit_kind === 'free' ? `< ${s.limit} GB free` : s.method === 'load' ? `> ${s.limit} per core` : `> ${s.limit}% used`);
+const svcProto = (s) => (s.method === 'os_support' ? 'OS SUPPORT' : s.method === 'push' ? 'PASSIVE PUSH' : s.method === 'pve_guest' ? `PROXMOX GUEST ${s.guest}` : s.metric ? { disk: `DISK ${s.mount}`, memory: 'MEMORY', load: 'CPU', ups_battery: 'UPS BATTERY' }[s.method] || '' : s.method === 'nut' ? `UPS ${s.ups}` : `${(s.method || 'tcp').toUpperCase()} ${s.port}`);
+const metricLimit = (s) => (s.method === 'ups_battery' ? `< ${s.limit}%` : s.method === 'disk' && s.limit_kind === 'free' ? `< ${s.limit} GB free` : s.method === 'load' ? `> ${s.limit} per core` : `> ${s.limit}% used`);
 const metricTotal = (s) => (s.method === 'load' ? '' : (/ of (\S+ [KMGT]?B)$/.exec(s.banner || '') || [])[1] || '');
 const metricVal = (s, v) => (s.method === 'load' ? v.toFixed(2) : s.limit_kind === 'free' ? `${v.toFixed(1)} GB` : `${Math.round(v)}%`);
 const svcTarget = (s) => (s.method === 'https' ? ` · ${s.host}${s.path !== '/' ? s.path : ''}` : s.method === 'dns' ? ` · ${s.rtype} ${s.host}`
@@ -3091,7 +3091,7 @@ function svcSteps(s) {
 }
 function svcState(s) {
   if (s.paused) return html`<span class="badge mute xs">paused</span>`;
-  if (s.stale) return html`<span class="badge mute xs" title="The agent is offline.">unknown</span>`;
+  if (s.stale) return html`<span class="badge mute xs" title="${s.method === 'ups_battery' ? 'The UPS reports no percentage now.' : 'The agent is offline.'}">unknown</span>`;
   const tries = s.metric ? (n) => `${n} of ${s.readings} past the limit` : s.method === 'pve_guest' ? (n) => `${n} of ${s.readings} not running` : s.method === 'nut' ? (n) => `${n} of ${s.readings} checks` : (n) => `retry ${n} of ${s.retries}`;
   if (!s.checked) return s.fails ? html`<span class="badge upd xs" title="${s.last_error || ''}">${tries(s.fails)}</span>` : html`<span class="badge mute xs">waiting</span>`;
   const up = s.metric ? 'ok' : 'up';
@@ -3134,9 +3134,11 @@ function methodValues(m, f) {
   }
   return out;
 }
+const ownWindow = (m) => m === 'cert' || m === 'nut' || m === 'ups_battery';
+const upsOf = (dev) => (chk(dev)?.services || []).find((s) => s.method === 'nut');
 function serviceModal(dev, svc, presets0, lim, methods, done) {
   const isNew = !svc;
-  const presets = presets0.filter((p) => !p.agent || !isLocal(dev));
+  const presets = presets0.filter((p) => (p.method === 'ups_battery' ? upsOf(dev) : !p.agent || !isLocal(dev)));
   const canPing = isNew && (chk(dev)?.ping_mode ?? 'removed') === 'removed';
   const pingFirst = canPing && isLocal(dev);
   const p0 = presets[0];
@@ -3188,10 +3190,23 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
         <label class="field" style="flex:1">Port<input type="number" name="uport" min="1" max="65535" value="${cur ? cur.port : p.port}" required data-change="uport"></label></div>
       <label class="field">UPS<select name="ups" required data-change="ups"></select></label>
       <div id="ups-info"></div>
-      <label class="checkrow"><input type="checkbox" name="runon" ${!cur || cur.min_runtime ? 'checked' : ''} data-change="ups"> Down below a runtime of
-        <input type="number" name="minrun" min="1" max="1440" value="${cur?.min_runtime || 15}" style="width:76px;margin:0 6px" data-change="ups"> minutes</label>
-      <div class="dim small">Reads the UPS from the NUT server on this device, every minute. Down at once when the battery is low or must be replaced, on overload, or when the UPS does not answer; down after 3 checks in a row on battery or below this runtime. Only reads: nothing is changed on the UPS.</div>`);
+      <div class="dim small">Reads the UPS from the NUT server on this device, every minute. Down at once when the battery is low or must be replaced, on overload, or when the UPS does not answer; down after 3 checks in a row on battery. Only reads: nothing is changed on the UPS.</div>`);
     loadUPS(f, cur?.ups || '');
+  };
+  const drawBattery = (f, p) => {
+    const cur = svc && svc.preset === p.key ? svc : null;
+    setHTML($('#svc-metric'), html`
+      <div class="row" style="gap:12px;align-items:flex-end">
+        <label class="field" style="flex:2">Name<input type="text" name="mname" value="${cur ? cur.name : p.name}" maxlength="48" required></label>
+        <label class="field" style="flex:1">Down below (%)<input type="number" name="limit" min="1" max="99" value="${cur ? cur.limit : 50}" required data-change="battery"></label></div>
+      <div id="bat-info"></div>
+      <div class="dim small">Read together with the UPS service of this device, every minute. Down at the first reading below the limit.</div>`);
+    showBattery(f);
+  };
+  const showBattery = (f) => {
+    const now = upsOf(dev)?.ups_now?.charge;
+    setHTML($('#bat-info'), now == null ? html`<div class="c-amber small">The UPS reports no battery percentage now.</div>`
+      : html`<div class="small">Now: ${Math.round(now)}%</div>${now < +f.limit.value ? html`<div class="c-amber small">The battery is already below ${f.limit.value}%: it would be down right away.</div>` : ''}`);
   };
   const loadUPS = async (f, keep) => {
     const n = ++upsAsk, box = () => (n === upsAsk && f.isConnected && f.ups ? $('#ups-info') : null);
@@ -3211,19 +3226,17 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
     }
   };
   const showUPS = (f) => {
-    const u = upsList.find((x) => x.name === f.ups.value), left = u?.info?.runtime, min = f.runon.checked ? +f.minrun.value : 0;
-    f.minrun.disabled = !f.runon.checked;
+    const u = upsList.find((x) => x.name === f.ups.value);
     if (!upsList.length) return;
     setHTML($('#ups-info'), !u ? html`<div class="notice red small" style="margin:0">The NUT server does not know ${f.ups.value}.</div>`
       : u.error ? html`<div class="notice red small" style="margin:0">${u.error}</div>`
-        : html`<div class="small">Now: ${u.text}</div>${min && left == null ? html`<div class="c-amber small">This UPS reports no runtime: that limit is not checked.</div>` : ''}
-          ${min && left != null && left < min * 60 ? html`<div class="c-amber small">The runtime is already below ${min} minutes: the UPS would be down after 3 checks.</div>` : ''}`);
+        : html`<div class="small">Now: ${u.text}</div>`);
   };
   let lastPreset = s.preset || ''; // the service the Check list was last built for
   const fill = (f) => {
     if (f.preset.value === 'push') { closeModal(); pushModal(dev, null, done); return; }
     const ping = f.preset.value === 'ping';
-    const p = presets.find((x) => x.key === f.preset.value), ups = p?.method === 'nut', met = !!p?.agent || ups;
+    const p = presets.find((x) => x.key === f.preset.value), ups = p?.method === 'nut', bat = p?.method === 'ups_battery', met = !!p?.agent || ups || bat;
     for (const n of ['name', 'port', 'method', 'interval', 'retries', 'timeout']) f[n].disabled = ping || met;
     $('#svc-tcp').style.display = ping || met ? 'none' : '';
     $('#svc-ping').style.display = ping ? '' : 'none';
@@ -3238,7 +3251,7 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
     if (met) {
       lastPreset = f.preset.value;
       setHTML($('#svc-fields'), '');
-      return ups ? drawUPS(f, p) : drawMetric(f, p);
+      return ups ? drawUPS(f, p) : bat ? drawBattery(f, p) : drawMetric(f, p);
     }
     f.port.disabled = !!p;
     const allowed = p ? methods.filter((m) => (p.methods || ['tcp']).includes(m.key)) : methods.filter((m) => m.key !== 'cert' && m.key !== 'nut');
@@ -3267,8 +3280,8 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
         ${presets.filter((p) => p.agent).map((p) => html`<option value="${p.key}" ${s.preset === p.key ? 'selected' : ''}>${p.name}</option>`)}
         ${canPing ? html`<option value="ping" ${pingFirst ? 'selected' : ''}>Ping (ICMP)</option>` : ''}
         ${isNew ? html`<option value="push">Passive Push (the device or a job calls Coremon)</option>` : ''}
-        ${presets.filter((p) => p.method === 'cert' || p.method === 'nut').map((p) => html`<option value="${p.key}" ${s.preset === p.key ? 'selected' : ''}>${p.name}</option>`)}
-        ${groups.map((g) => presets.filter((p) => p.group === g && !p.agent && p.method !== 'cert' && p.method !== 'nut').map((p) => html`<option value="${p.key}" ${s.preset === p.key ? 'selected' : ''}>${p.name} (${p.port})</option>`))}
+        ${presets.filter((p) => ownWindow(p.method)).map((p) => html`<option value="${p.key}" ${s.preset === p.key ? 'selected' : ''}>${p.name}</option>`)}
+        ${groups.map((g) => presets.filter((p) => p.group === g && !p.agent && !ownWindow(p.method)).map((p) => html`<option value="${p.key}" ${s.preset === p.key ? 'selected' : ''}>${p.name} (${p.port})</option>`))}
         <option value="" ${!s.preset ? 'selected' : ''}>Custom port…</option></select></label>
       <div class="notice blue" id="svc-ping" style="margin:0;display:none">The ping uses the same settings for every device: every ${lim.ping_interval} s, down after ${lim.ping_down_after} unanswered pings (Settings → General → Ping).${isLocal(dev) ? '' : ' It shows whether the address answers; the device\'s own status still comes from its agent.'}</div>
       <div id="svc-metric" class="stack" style="gap:12px;display:none"></div>
@@ -3293,6 +3306,7 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
       method: (t) => drawFields(t.form, t.form.preset.value === (s.preset || '') && t.form.method.value === (s.method || 'tcp')),
       uport: (t) => loadUPS(t.form, t.form.ups.value),
       ups: (t) => showUPS(t.form),
+      battery: (t) => showBattery(t.form),
       'ups-again': () => { const f = $('.modal form'); loadUPS(f, f.ups.value); },
       mkind: (t) => { t.form.limit.value = t.value === 'free' ? 10 : 90; metricLabel(t.form); },
       save: async (f) => {
@@ -3304,10 +3318,17 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
         }
         const p = presets.find((x) => x.key === f.preset.value);
         if (p?.method === 'nut') {
-          const body = { preset: p.key, name: f.mname.value, port: +f.uport.value, ups: f.ups.value, min_runtime: f.runon.checked ? +f.minrun.value : 0 };
+          const body = { preset: p.key, name: f.mname.value, port: +f.uport.value, ups: f.ups.value };
           const res = await POST(isNew ? `locals/${dev.id}/services` : `locals/${dev.id}/services/${svc.id}`, body);
           closeModal();
           toast(isNew ? `${body.name} added — the first check follows within seconds` : 'Saved', 'ok');
+          return done?.(res);
+        }
+        if (p?.method === 'ups_battery') {
+          const body = { preset: p.key, name: f.mname.value, limit: +f.limit.value };
+          const res = await POST(isNew ? `locals/${dev.id}/services` : `locals/${dev.id}/services/${svc.id}`, body);
+          closeModal();
+          toast(isNew ? `${body.name} added` : 'Saved', 'ok');
           return done?.(res);
         }
         if (p?.agent) {
@@ -3625,7 +3646,7 @@ function servicesTable(st, L) {
         <td class="small nowrap">${s.rtt_us && s.up && !s.reverse && !s.paused ? rttText(s.rtt_us) : html`<span class="dim">—</span>`}</td>
         <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting</span>`}${s.last_error && !s.paused && !(s.up && !s.fails) ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}</td>
         <td style="min-width:150px">${uptimeBar(s.hist, { word: 'check', compact: true })}<div class="dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} up` : 'no checks yet'}</div></td>
-        <td class="dim small nowrap">every ${s.interval} s<br>${s.method === 'nut' ? (s.min_runtime ? `down below ${s.min_runtime} min` : 'runtime not checked') : html`${s.retries} retr${s.retries === 1 ? 'y' : 'ies'} · ${s.timeout} s${s.greeting ? html`<br>greeting` : ''}${s.method === 'https' ? html`<br>status ${s.codes}${s.cert_days ? ` · cert ≥ ${s.cert_days} d` : ''}` : ''}${s.method === 'dns' && s.max_ms ? html`<br>answer ≤ ${s.max_ms} ms` : ''}`}</td>
+        <td class="dim small nowrap">every ${s.interval} s<br>${s.method === 'nut' ? `on battery: ${s.readings} checks` : html`${s.retries} retr${s.retries === 1 ? 'y' : 'ies'} · ${s.timeout} s${s.greeting ? html`<br>greeting` : ''}${s.method === 'https' ? html`<br>status ${s.codes}${s.cert_days ? ` · cert ≥ ${s.cert_days} d` : ''}` : ''}${s.method === 'dns' && s.max_ms ? html`<br>answer ≤ ${s.max_ms} ms` : ''}`}</td>
         <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
           ${s.method === 'cert' ? html`<button class="btn ghost sm" data-act="svc-cert" data-sid="${s.id}" title="${s.cert ? 'The certificate the last check saw' : 'No certificate seen yet'}" ${s.cert ? '' : 'disabled'}>Show</button>` : ''}
           <button class="btn ghost sm iconbtn" data-act="svc-check" data-sid="${s.id}" title="${L.probe ? 'Checked by a remote probe on its own schedule' : 'Check now'}" ${st.checking.has(s.id) || s.paused || L.probe ? 'disabled' : ''}>${st.checking.has(s.id) ? html`<span class="spin"></span>` : icon('refresh')}</button>
@@ -3820,31 +3841,32 @@ function pushModal(dev, s, done) {
   if (!isNew && canChange()) GET(`locals/${dev.id}/services/${s.id}/push`).then(fillAddrs).catch((e) => setHTML($('#hb-addrs'), html`<span class="c-red small">${e.message}</span>`));
 }
 function metricRow(st, s) {
+  const bat = s.method === 'ups_battery';
   return html`<tr class="${s.paused ? 'dimrow' : ''}">
     <td class="nowrap">${svcState(s)}${s.checked && !s.paused ? html`<div class="dim small">${dur(now() - s.since)}</div>` : ''}</td>
     <td class="nowrap"><b>${s.name}</b><div class="dim small mono">${svcProto(s)}</div></td>
     <td class="small banner">${s.banner && !s.stale ? html`<span title="${s.banner}">${s.banner}</span>` : html`<span class="dim">${s.stale ? 'no readings now' : '—'}</span>`}</td>
     <td class="small nowrap"><span class="dim">—</span></td>
-    <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting for the agent</span>`}${s.last_error && !s.paused && !s.stale && !(s.up && !s.fails) ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}</td>
+    <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting for the ${bat ? 'UPS' : 'agent'}</span>`}${s.last_error && !s.paused && !s.stale && !(s.up && !s.fails) ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}</td>
     <td style="min-width:150px">${uptimeBar(s.hist, { word: 'reading', compact: true })}<div class="dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} within the limit` : 'no readings yet'}</div></td>
-    <td class="dim small nowrap" title="Measured by the agent on the device">every 60 s<br>down: ${metricLimit(s)}<br>${s.readings} reading${s.readings === 1 ? '' : 's'} in a row</td>
+    <td class="dim small nowrap" title="${bat ? 'Read together with the UPS service' : 'Measured by the agent on the device'}">every 60 s<br>down: ${metricLimit(s)}${bat ? '' : html`<br>${s.readings} reading${s.readings === 1 ? '' : 's'} in a row`}</td>
     <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
-      <button class="btn ghost sm iconbtn" disabled title="Measured by the agent every minute, sent with its regular contact">${icon('refresh')}</button>
+      <button class="btn ghost sm iconbtn" disabled title="${bat ? 'Read together with the UPS service' : 'Measured by the agent every minute, sent with its regular contact'}">${icon('refresh')}</button>
       ${ifChange(html`${pauseBtn(s.paused, 'svc-pause', `data-sid="${esc(s.id)}"`)}<button class="btn ghost sm iconbtn" data-act="svc-edit" data-sid="${s.id}" title="Edit">${icon('edit')}</button><button class="btn danger sm iconbtn" data-act="svc-delete" data-sid="${s.id}" title="Delete">${icon('trash')}</button>`)}</div></td>
   </tr>`;
 }
 function valGraph(s, vals = s.vals, w = lastDay(300), zoom = false) {
   const pct = s.method !== 'load' && s.limit_kind !== 'free';
-  const past = (v) => (s.limit_kind === 'free' ? v < s.limit : v > s.limit);
+  const past = (v) => (s.limit_kind === 'free' || s.method === 'ups_battery' ? v < s.limit : v > s.limit);
   return lineGraph(w, vals, {
     zoom, pct, pad: 1.05, limit: s.limit, unit: s.method === 'load' ? 'per core' : pct ? '%' : 'GB',
-    empty: zoom ? 'No readings in this period.' : 'No readings yet: the graph fills as the agent sends them (every minute).',
+    empty: zoom ? 'No readings in this period.' : 'No readings yet: the graph fills with a reading every minute.',
     top: (r) => r.max, val: (r) => r.avg, bad: (r) => past(r.avg),
     tip: (r) => (!r ? 'no readings' : `average ${metricVal(s, r.avg)}, lowest ${metricVal(s, r.min)}, highest ${metricVal(s, r.max)} · ${r.n} reading${r.n === 1 ? '' : 's'}`),
   });
 }
 function metricGraphs(a, h, tools) {
-  const list = (a.checks?.services || []).filter((s) => s.metric && !s.paused);
+  const list = (a.checks?.services || []).filter((s) => s.metric && s.method !== 'ups_battery' && !s.paused);
   if (!list.length) return '';
   const H = h?.data, w = H ? H.graph : lastDay(300);
   return html`${tools ? histTools(h) : ''}<div class="setgrid" style="margin-bottom:16px">${list.map((s) => html`<div class="panel panel-pad">
@@ -3855,24 +3877,29 @@ function metricGraphs(a, h, tools) {
 }
 const upsNow = (s) => {
   const u = s.ups_now || {};
-  return { charge: u.charge, runtime: u.runtime == null ? undefined : u.runtime / 60, load: u.load };
+  return { runtime: u.runtime == null ? undefined : u.runtime / 60, load: u.load };
 };
 function upsGraphs(L, h) {
   const list = (L?.services || []).filter((s) => s.method === 'nut' && !s.paused);
-  if (!list.length) return '';
+  const bats = (L?.services || []).filter((s) => s.method === 'ups_battery' && !s.paused);
+  if (!list.length && !bats.length) return '';
   const H = h.data, w = H ? H.graph : lastDay(300);
   const one = (s, key, title) => {
     const pts = (H ? H.services?.[s.id]?.series : s.series)?.[key], cur = upsNow(s)[key], min = key === 'runtime';
     if (cur == null && !(pts || []).length) return '';
-    const val = (v) => (min ? `${Math.round(v)} min` : `${Math.round(v)}%`), limit = min && s.min_runtime ? s.min_runtime : undefined;
+    const val = (v) => (min ? `${Math.round(v)} min` : `${Math.round(v)}%`);
     return html`<div class="panel panel-pad">
       <div class="row" style="margin-bottom:14px"><h2 style="margin:0">${title}</h2><span class="dim small">${s.name}</span><span class="spacer"></span>${cur == null ? '' : html`<b class="small">${val(cur)}</b>`}</div>
-      ${lineGraph(w, pts, { zoom: true, pct: !min, pad: 1.05, limit, unit: min ? 'min' : '%', empty: 'No readings in this period.',
-        top: (r) => r.max, val: (r) => r.avg, bad: (r) => limit != null && r.avg < limit,
+      ${lineGraph(w, pts, { zoom: true, pct: !min, pad: 1.05, unit: min ? 'min' : '%', empty: 'No readings in this period.',
+        top: (r) => r.max, val: (r) => r.avg, bad: () => false,
         tip: (r) => (!r ? 'no readings' : `average ${val(r.avg)}, lowest ${val(r.min)}, highest ${val(r.max)} · ${r.n} reading${r.n === 1 ? '' : 's'}`) })}
-      <div class="dim small" style="margin-top:4px">${h.label()[0].toUpperCase() + h.label().slice(1)}, ${bwText(w.bw)} averages${limit != null ? `; the dashed line is the limit (down below ${limit} min)` : ''}.</div></div>`;
+      <div class="dim small" style="margin-top:4px">${h.label()[0].toUpperCase() + h.label().slice(1)}, ${bwText(w.bw)} averages.</div></div>`;
   };
-  return html`<div class="setgrid" style="margin-bottom:16px">${list.map((s) => [one(s, 'charge', 'Battery charge'), one(s, 'runtime', 'Battery runtime'), one(s, 'load', 'UPS load')])}</div>`;
+  const battery = (s) => html`<div class="panel panel-pad">
+      <div class="row" style="margin-bottom:14px"><h2 style="margin:0">${s.name}</h2><span class="spacer"></span>${svcState(s)}${s.last_check && !s.stale ? html` <b class="small">${metricVal(s, s.value)}</b>` : ''}</div>
+      ${valGraph(s, H ? H.services?.[s.id]?.vals : s.vals, w, true)}
+      <div class="dim small" style="margin-top:4px">${h.label()[0].toUpperCase() + h.label().slice(1)}, ${bwText(w.bw)} averages; the dashed line is the limit (down below ${s.limit}%).</div></div>`;
+  return html`<div class="setgrid" style="margin-bottom:16px">${bats.map(battery)}${list.map((s) => [one(s, 'runtime', 'Battery runtime'), one(s, 'load', 'UPS load')])}</div>`;
 }
 function serviceActs(st, id, render) {
   const L = () => chk(st.data.agent) || {};
@@ -3911,7 +3938,7 @@ function serviceActs(st, id, render) {
     },
     'svc-delete': async (t) => {
       const s = svc(t.dataset.sid);
-      if (!(await confirmBox(`Delete ${s.name}${s.metric || s.method === 'pve_guest' || s.method === 'push' ? '' : ` (port ${s.port})`}?`, s.method === 'push' ? 'Its addresses stop working, and its history is removed.' : 'It is no longer checked, and its history is removed.', { okText: 'Delete service', danger: true }))) return;
+      if (!(await confirmBox(`Delete ${s.name}${s.metric || s.method === 'pve_guest' || s.method === 'push' ? '' : ` (port ${s.port})`}?`, s.method === 'push' ? 'Its addresses stop working, and its history is removed.' : s.method === 'nut' && L().services.some((x) => x.method === 'ups_battery') ? 'It is no longer checked, and its history is removed. The UPS battery metric is deleted with it.' : 'It is no longer checked, and its history is removed.', { okText: 'Delete service', danger: true }))) return;
       setAgent(await POST(`locals/${id}/services/${s.id}/delete`));
       toast(`${s.name} deleted`, 'ok');
     },
@@ -4658,49 +4685,104 @@ function SettingsUpdates() {
   };
 }
 
-function Audit() {
-  const st = { agent: '', user: '' };
-  const keyOf = (e) => [e.time, e.actor, e.action, e.agent, e.target, e.detail, e.job, e.ip].join('|');
-  const list = endlessList({
-    keyOf,
-    load: async (last, items, size) => {
-      const q = new URLSearchParams({ limit: String(size) });
-      if (st.agent) q.set('agent', st.agent);
-      if (st.user) q.set('user', st.user);
-      if (last) { q.set('before', String(last.time)); q.set('skip', String(items.filter((e) => e.time === last.time).length)); }
-      const d = await GET('audit?' + q);
-      return { ...d, items: d.entries };
-    },
-  });
-  function render() {
-    const d = list.data;
-    if (!d) return;
-    const names = d.names || {};
-    const opts = Object.entries(names).sort((a, b) => a[1].localeCompare(b[1]));
-    setHTML($('#au-sys'), html`<option value="">All devices</option>${opts.map(([id, n]) => html`<option value="${id}" ${st.agent === id ? 'selected' : ''}>${n}</option>`)}`);
-    const actors = [...(d.users || []), 'agent', 'scheduler'];
-    setHTML($('#au-user'), html`<option value="">All users</option>${actors.map((n) => html`<option value="${n}" ${st.user === n ? 'selected' : ''}>${n === 'agent' || n === 'scheduler' ? n + ' (automatic)' : n}</option>`)}`);
-    const sys = (e) => e.agent ? (names[e.agent] || e.target || e.agent) : (names[e.target] || '');
-    setHTML($('#au'), list.items.length ? html`${list.banner()}<div class="panel"><table class="tbl"><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Device</th><th>Target</th><th>Detail</th><th>IP</th></tr></thead>
-      <tbody>${list.items.map((e) => html`<tr><td class="muted mono small" style="white-space:nowrap">${fmtDate(e.time, true)}</td><td>${e.actor}</td><td><span class="tag mono">${e.action}</span></td>
-        <td>${sys(e)}</td><td class="mono small">${e.agent ? '' : (names[e.target] ? '' : e.target || '')}</td><td class="muted small">${e.detail || ''}${e.job ? html` <button class="btn ghost sm" data-act="open-job" data-id="${e.job}" title="Show the output of the job this action started">${icon('jobs')} Show output</button>` : ''}</td><td class="dim small">${e.ip || ''}</td></tr>`)}</tbody></table></div>${list.footer(d.retention_days)}`
-      : html`<div class="panel empty">${st.agent || st.user ? 'No entries for this filter.' : 'No entries yet.'}</div>`);
+// ---- The logs under Activity: pages, one search box and filters ----
+
+const LOG_PERIODS = [['1', 'Last 24 hours'], ['7', 'Last 7 days'], ['30', 'Last 30 days']];
+// The filters stay until the browser tab is closed.
+function savedFilters(key) {
+  try { return JSON.parse(sessionStorage.getItem(key)) || {}; } catch { return {}; }
+}
+function saveFilters(key, f) {
+  try { sessionStorage.setItem(key, JSON.stringify(f)); } catch {}
+}
+// selects: [[key, 'All …', (data) => [[value, name], …]], …]
+function logView({ tab, title, sub, ph, path, selects, table, note = () => '', acts = {} }) {
+  const key = `coremon.log.${tab}`;
+  const st = { f: savedFilters(key), page: 1, until: 0, d: null, seq: 0, timer: 0 };
+  const active = () => Object.values(st.f).some(Boolean);
+  async function load() {
+    const q = new URLSearchParams({ page: String(st.page) });
+    for (const [k, v] of Object.entries(st.f)) if (v) q.set(k, v);
+    if (st.page > 1 && st.until) q.set('until', String(st.until));
+    const seq = ++st.seq;
+    const d = await GET(`${path}?${q}`);
+    if (seq !== st.seq || !$('#lg')) return;
+    if (st.page === 1) st.until = d.at;
+    st.page = d.page;
+    st.d = d;
+    render();
   }
-  const restart = () => { list.reset(); window.scrollTo({ top: 0 }); view.refresh(); };
+  function pager(d) {
+    const from = (d.page - 1) * d.size;
+    const nums = [];
+    for (let i = 1; i <= d.pages; i++) if (i === 1 || i === d.pages || Math.abs(i - d.page) <= 1) nums.push(i);
+    const btn = (p, label, off, on) => html`<button class="btn sm ${on ? 'on' : 'ghost'}" data-act="lg-go" data-p="${p}" ${off ? 'disabled' : ''} ${on ? raw('aria-current="page"') : ''}>${label}</button>`;
+    return html`<div class="pager"><span class="muted small">${from + 1}–${from + d.entries.length} of ${d.total}</span>
+      ${d.pages > 1 ? html`<span class="pages">${btn(d.page - 1, 'Previous', d.page === 1)}${nums.map((n, i) => html`${i && n - nums[i - 1] > 1 ? html`<span class="dim">…</span>` : ''}${btn(n, n, false, n === d.page)}`)}${btn(d.page + 1, 'Next', d.page === d.pages)}</span>` : ''}</div>`;
+  }
+  function render() {
+    const d = st.d;
+    if (!d) return;
+    for (const [k, all, items] of selects) {
+      const list = items(d);
+      const cur = st.f[k] || '';
+      if (cur && !list.some(([v]) => v === cur)) list.push([cur, 'Deleted']);
+      setHTML($(`#lg-${k}`), html`<option value="">${all}</option>${list.map(([v, n]) => html`<option value="${v}">${n}</option>`)}`);
+      $(`#lg-${k}`).value = cur;
+      $(`#lg-${k}`).classList.toggle('on', !!cur);
+    }
+    $('#lg-clear').hidden = !active();
+    setHTML($('#lg'), html`${note(d)}${d.page > 1 && d.fresh ? html`<div class="newbar"><button class="btn sm primary" data-act="lg-go" data-p="1">${icon('up')} ${d.fresh} new — to the first page</button></div>` : ''}
+      ${d.entries.length ? html`<div class="panel">${table(d)}</div>${pager(d)}` : html`<div class="panel empty">${d.any && active() ? 'Nothing matches these filters.' : 'Nothing here yet.'}</div>`}`);
+  }
+  const changed = () => { st.page = 1; st.until = 0; saveFilters(key, st.f); return load(); };
   return {
+    st,
     interval: 10000,
     mount(el) {
-      el.innerHTML = r(html`${subTabs('activity', 'audit')}<div class="page-head"><div><h1>Audit log</h1><div class="sub">Who did what, and when</div></div><span class="spacer"></span>
-        <label class="row small muted">User <select id="au-user"><option value="">All users</option></select></label>
-        <label class="row small muted">Device <select id="au-sys"><option value="">All devices</option></select></label></div><div id="au"></div><div id="au-end"></div>`);
-      $('#au-sys').addEventListener('change', (e) => { st.agent = e.target.value; restart(); });
-      $('#au-user').addEventListener('change', (e) => { st.user = e.target.value; restart(); });
-      list.watch($('#au-end'), render);
+      el.innerHTML = r(html`${subTabs('activity', tab)}<div class="page-head"><div><h1>${title}</h1><div class="sub">${sub}</div></div></div>
+        <div class="toolbar logbar"><input type="search" class="search" id="lg-q" placeholder="${ph}" maxlength="100">
+          ${selects.map(([k, all]) => html`<select class="grpsel" id="lg-${k}" aria-label="${all}"><option value="">${all}</option></select>`)}
+          <button class="btn ghost sm" id="lg-clear" data-act="lg-clear" hidden>Clear filters</button></div><div id="lg"></div>`);
+      $('#lg-q').value = st.f.q || '';
+      $('#lg-q').addEventListener('input', (e) => {
+        st.f.q = e.target.value.trim();
+        clearTimeout(st.timer);
+        st.timer = setTimeout(() => changed().catch(() => {}), 300);
+      });
+      for (const [k] of selects) $(`#lg-${k}`).addEventListener('change', (e) => { st.f[k] = e.target.value; changed().catch(() => {}); });
     },
-    unmount() { list.stop(); },
-    async refresh() { await list.refresh(); render(); list.check(); },
-    acts: { 'to-top': async () => { await list.toTop(); render(); } },
+    unmount() { clearTimeout(st.timer); },
+    refresh: load,
+    acts: {
+      'lg-go': async (t) => { st.page = +t.dataset.p; await load(); window.scrollTo({ top: 0 }); },
+      'lg-clear': async () => { st.f = {}; $('#lg-q').value = ''; await changed(); },
+      ...acts,
+    },
   };
+}
+const namesSorted = (names) => Object.entries(names || {}).sort((a, b) => a[1].localeCompare(b[1]));
+
+const AUDIT_GROUPS = [['signin', 'Sign-ins'], ['users', 'Users'], ['devices', 'Devices'], ['jobs', 'Updates and jobs'], ['network', 'Network'], ['cves', 'CVEs'], ['backups', 'Backups'], ['settings', 'Settings'], ['master', 'Master']];
+const AUTO_ACTORS = ['agent', 'scheduler', 'master'];
+function Audit() {
+  return logView({
+    tab: 'audit', title: 'Audit log', sub: 'Who did what, and when', ph: 'Search the audit log…', path: 'audit',
+    selects: [
+      ['user', 'All users', (d) => [...d.users.map((n) => [n, n]), ...AUTO_ACTORS.map((n) => [n, `${n} (automatic)`]), ['root', 'root (command line)']]],
+      ['agent', 'All devices', (d) => namesSorted(d.names)],
+      ['group', 'All actions', () => [...AUDIT_GROUPS]],
+      ['days', 'All dates', () => [...LOG_PERIODS]],
+    ],
+    table: (d) => {
+      const names = d.names || {};
+      const sys = (e) => (e.agent ? names[e.agent] || e.target || e.agent : names[e.target] || '');
+      return html`<table class="tbl logtbl"><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Device</th><th>Target</th><th>Detail</th><th>IP</th></tr></thead>
+        <tbody>${d.entries.map((e) => html`<tr><td class="muted mono small nowrap">${fmtDate(e.time, true)}</td><td>${e.actor}</td><td><span class="tag mono">${e.action}</span></td>
+          <td>${sys(e)}</td><td class="mono small">${e.agent || names[e.target] ? '' : e.target || ''}</td><td class="muted small full">${e.detail || ''}${e.job ? html` <button class="btn ghost sm" data-act="open-job" data-id="${e.job}" title="Show the output of the job this action started">${icon('jobs')} Show output</button>` : ''}</td><td class="dim small">${e.ip || ''}</td></tr>`)}</tbody></table>
+        ${d.page === d.pages ? html`<div class="endline" style="padding:12px">Older entries are removed after ${d.retention_days} day${d.retention_days === 1 ? '' : 's'}&nbsp;(<a href="#/settings/general">Settings → General</a>).</div>` : ''}`;
+    },
+  });
 }
 
 function settingsHead(sub, title, desc) {
@@ -5417,8 +5499,8 @@ function SettingsUpstream() {
 }
 
 const NOTIFY_PRIO = [[1, 'Min'], [2, 'Low'], [3, 'Default'], [4, 'High'], [5, 'Urgent']];
-const NOTIFY_EVENT = { agent: 'Agent disconnected', ping: 'Ping timeout', service: 'Service down', resource: 'Disk or memory alert', updates: 'Updates available', security: 'Critical updates available', reboot: 'Reboot required', report: 'Daily report', test: 'Test message', outage: 'Delay note' };
-const NOTIFIER = { ntfy: 'ntfy', pushover: 'Pushover', receiver: 'Receiver', log: 'Log only' };
+const NOTIFY_EVENT = { agent: 'Agent disconnected', ping: 'Ping timeout', service: 'Service down', ups: 'UPS alert', resource: 'Disk or memory alert', updates: 'Updates available', security: 'Critical updates available', reboot: 'Reboot required', report: 'Daily report', test: 'Test message', outage: 'Delay note' };
+const NOTIFIER = { ntfy: 'ntfy', pushover: 'Pushover', receiver: 'Receiver', log: 'Notification log' };
 const SEV_NAMES = ['', 'Info', 'Warning', 'Critical', 'Emergency'];
 const NT_DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 const ntMinutes = (m) => (m < 60 ? `${m} min` : `${m / 60} hour${m === 60 ? '' : 's'}`);
@@ -5986,40 +6068,40 @@ function SettingsNotify() {
   };
 }
 
+const NL_STATUS = { sent: ['ok', 'sent'], delayed: ['upd', 'sent late'], failed: ['sec', 'failed'], dropped: ['sec', 'given up'], quiet: ['mute', 'quiet hours'], held: ['mute', 'held back'], logged: ['ok', 'logged'] };
+const nlStatus = (s) => NL_STATUS[s] || ['mute', s === 'unrouted' ? 'no rule' : s];
 function NotifyLog() {
-  const st = { d: null };
-  const STATUS = { sent: ['ok', 'sent'], delayed: ['upd', 'sent late'], failed: ['sec', 'failed'], dropped: ['sec', 'given up'], quiet: ['mute', 'quiet hours'], held: ['mute', 'held back'], unrouted: ['mute', 'no rule'], logged: ['ok', 'logged'] };
-  function render() {
-    const d = st.d;
-    if (!d) return;
-    const e = d.entries;
-    setHTML($('#nl'), html`${!d.on ? html`<div class="notice grey">Notifications are off.${canChange() ? html` Switch them on under <a href="#/settings/notifications">Settings → Notifications</a>.` : ''}</div>` : ''}
-      ${d.waiting ? html`<div class="notice">${d.waiting} message${d.waiting === 1 ? '' : 's'} waiting to be sent.</div>` : ''}
-      ${e.length ? html`<div class="panel"><table class="tbl"><thead><tr><th>Time</th><th>Status</th><th>Endpoint</th><th>Event</th><th>Rule</th><th>Message</th><th>Detail</th></tr></thead><tbody>
-        ${e.map((x, i) => { const [cls, txt] = STATUS[x.status] || ['mute', x.status]; return html`<tr class="clickable" data-act="nl-open" data-i="${i}" title="Show the whole message"><td class="muted mono small nowrap">${fmtDate(x.at, true)}</td><td><span class="badge ${cls} xs">${txt}</span></td>
-          <td class="small">${d.names?.[x.target] || NOTIFIER[x.target] || (x.target ? html`<span class="dim">deleted</span>` : html`<span class="dim">all</span>`)}</td><td class="small">${NOTIFY_EVENT[x.event] || x.event}</td><td class="small">${x.rule || ''}</td><td>${x.title}</td><td class="muted small">${x.error || ''}</td></tr>`; })}</tbody></table></div>`
-        : html`<div class="panel empty">No messages yet.</div>`}`);
-  }
-  return {
-    interval: 10000,
-    mount(el) {
-      el.innerHTML = r(html`${subTabs('activity', 'notifications')}<div class="page-head"><div><h1>Notifications</h1><div class="sub">The last ${200} messages: sent, held back or failed</div></div></div><div id="nl"></div>`);
-    },
-    async refresh() { st.d = await GET('notify/log'); render(); },
+  const target = (d, id) => d.targets.find((t) => t.id === id)?.name || NOTIFIER[id] || '';
+  const v = logView({
+    tab: 'notifications', title: 'Notifications', sub: 'The last 1000 messages: sent, held back or failed', ph: 'Search the messages…', path: 'notify/log',
+    selects: [
+      ['status', 'All statuses', () => Object.entries(NL_STATUS).map(([k, [, n]]) => [k, n[0].toUpperCase() + n.slice(1)])],
+      ['event', 'All events', () => Object.entries(NOTIFY_EVENT)],
+      ['target', 'All endpoints', (d) => d.targets.map((t) => [t.id, t.name])],
+      ['dev', 'All devices', (d) => namesSorted(d.names)],
+      ['days', 'All dates', () => [...LOG_PERIODS]],
+    ],
+    note: (d) => html`${!d.on ? html`<div class="notice grey">Notifications are off.${canChange() ? html` Switch them on under <a href="#/settings/notifications">Settings → Notifications</a>.` : ''}</div>` : ''}
+      ${d.waiting ? html`<div class="notice">${d.waiting} message${d.waiting === 1 ? '' : 's'} waiting to be sent.</div>` : ''}`,
+    table: (d) => html`<table class="tbl logtbl"><thead><tr><th>Time</th><th>Status</th><th>Endpoint</th><th>Event</th><th>Rule</th><th>Message</th><th>Detail</th></tr></thead><tbody>
+      ${d.entries.map((x, i) => { const [cls, txt] = nlStatus(x.status); return html`<tr class="clickable" data-act="nl-open" data-i="${i}" title="Show the whole message"><td class="muted mono small nowrap">${fmtDate(x.at, true)}</td><td><span class="badge ${cls} xs">${txt}</span></td>
+        <td class="small">${target(d, x.target) || html`<span class="dim">${x.target ? 'deleted' : 'all'}</span>`}</td><td class="small">${NOTIFY_EVENT[x.event] || x.event}</td><td class="small">${x.rule || ''}</td><td class="full">${x.title}</td><td class="muted small full">${x.error || ''}</td></tr>`; })}</tbody></table>`,
     acts: {
       'nl-open': (t) => {
-        const x = st.d?.entries[+t.dataset.i];
+        const d = v.st.d;
+        const x = d?.entries[+t.dataset.i];
         if (!x) return;
-        const [cls, txt] = STATUS[x.status] || ['mute', x.status];
+        const [cls, txt] = nlStatus(x.status);
         openModal(html`<h2 style="margin:0 0 4px">${x.title}</h2>
           <div class="row small muted" style="gap:10px;flex-wrap:wrap;margin-bottom:10px"><span>${fmtDate(x.at, true)}</span><span class="badge ${cls} xs">${txt}</span>
-            <span>${st.d.names?.[x.target] || NOTIFIER[x.target] || (x.target ? 'deleted endpoint' : 'all endpoints')}</span><span>${NOTIFY_EVENT[x.event] || x.event}</span>${x.rule ? html`<span>rule ${x.rule}</span>` : ''}</div>
+            <span>${target(d, x.target) || (x.target ? 'deleted endpoint' : 'all endpoints')}</span><span>${NOTIFY_EVENT[x.event] || x.event}</span>${x.rule ? html`<span>rule ${x.rule}</span>` : ''}</div>
           ${x.body ? html`<div class="nl-body">${x.body}</div>` : html`<div class="dim small">No message text stored for this entry.</div>`}
           ${x.error ? html`<div class="small c-amber" style="margin-top:8px">${x.error}</div>` : ''}
           <div class="actions"><button class="btn ghost" data-act="close" autofocus>Close</button></div>`, { acts: { close: () => closeModal() } });
       },
     },
-  };
+  });
+  return v;
 }
 
 // ---- Reporting (in progress: hidden until five clicks on the version) ----

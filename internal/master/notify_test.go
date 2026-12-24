@@ -632,6 +632,44 @@ func TestSystemPage(t *testing.T) {
 	}
 }
 
+// What was down when the master started stays quiet, but not what comes on
+// top of it.
+func TestNotifyServiceAfterRestart(t *testing.T) {
+	cfg := notifyCfg()
+	cfg.Rules = []*NotifyRule{{Name: "Svc", On: true, Events: []string{"service", "resource"}, MinSev: sevInfo, Recover: true, Send: []RuleSend{{"ntfy", 3}}}}
+	cfg.normalize()
+	t0 := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	min := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
+	for _, ev := range []string{"service", "resource"} {
+		n := newNotifyState(t0)
+		step := func(m int, items ...string) {
+			c := &ntfCond{Event: ev, Dev: "web", Name: "web-01", Known: true, Sev: sevCritical, Since: t0.Add(-48 * time.Hour).Unix(), Down: len(items) > 0}
+			for _, it := range items {
+				c.Items = append(c.Items, ntfItem{ID: it, Name: it, Why: "no answer"})
+			}
+			n.route(cfg, conds(c), min(m))
+		}
+		step(0, "nginx")
+		step(1, "nginx")
+		if len(n.f.Queue) != 0 {
+			t.Fatalf("%s: old news sent: %+v", ev, n.f.Queue)
+		}
+		step(2, "nginx", "smtp")
+		step(3, "nginx", "smtp")
+		if len(n.f.Queue) != 1 || !strings.HasPrefix(n.f.Queue[0].Title, "smtp on web-01 is ") || !strings.Contains(n.f.Queue[0].Body, "nginx (no answer); smtp (no answer)") {
+			t.Fatalf("%s: a second one down: %+v", ev, n.f.Queue)
+		}
+		step(4, "nginx", "php", "smtp")
+		if len(n.f.Queue) != 2 || !strings.Contains(n.f.Queue[1].Title, "also php") {
+			t.Fatalf("%s: a third one down: %+v", ev, n.f.Queue)
+		}
+		step(12)
+		if len(n.f.Queue) != 3 || !strings.Contains(n.f.Queue[2].Body, "for 10 minutes") {
+			t.Fatalf("%s: all up: %+v", ev, n.f.Queue)
+		}
+	}
+}
+
 func TestDailyReport(t *testing.T) {
 	cfg := notifyCfg()
 	cfg.Report, cfg.ReportAt, cfg.RepDays = true, "08:00", []int{1, 2, 3, 4, 5}

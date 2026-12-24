@@ -18,7 +18,6 @@ import (
 
 const (
 	upsListWait  = 30 * time.Second
-	upsCharge    = "charge"
 	upsRuntime   = "runtime"
 	upsLoad      = "load"
 	maxUPSStatus = 64
@@ -46,18 +45,11 @@ func (req *serviceReq) applyUPS(sv *Service) error {
 	if req.UPS != nil {
 		sv.UPS = strings.TrimSpace(*req.UPS)
 	}
-	if req.MinRuntime != nil {
-		sv.MinRuntime = *req.MinRuntime
-	}
 	return probe.Validate(sv.spec())
 }
 
 func (sv *Service) describeUPS() string {
-	d := fmt.Sprintf("%s UPS %s port %d, every %ds", sv.Name, sv.UPS, sv.Port, sv.Interval)
-	if sv.MinRuntime > 0 {
-		d += fmt.Sprintf(", down below %d min runtime", sv.MinRuntime)
-	}
-	return d
+	return fmt.Sprintf("%s UPS %s port %d, every %ds", sv.Name, sv.UPS, sv.Port, sv.Interval)
 }
 
 func cleanUPS(u *proto.UPSInfo) *proto.UPSInfo {
@@ -91,13 +83,12 @@ func (sv *Service) noteUPS(u *proto.UPSInfo, t int64) {
 		}
 		sv.Series[k] = addVal(sv.Series[k], *v/per, t)
 	}
-	add(upsCharge, sv.UPSNow.Charge, 1)
 	add(upsRuntime, sv.UPSNow.Runtime, 60)
 	add(upsLoad, sv.UPSNow.Load, 1)
 }
 
 func (sv *Service) viewUPS(v *serviceView, now int64, full bool) {
-	v.UPS, v.MinRuntime, v.UPSNow, v.Readings = sv.UPS, sv.MinRuntime, sv.UPSNow, probe.NUTReadings
+	v.UPS, v.UPSNow, v.Readings = sv.UPS, sv.UPSNow, probe.NUTReadings
 	if !full {
 		return
 	}

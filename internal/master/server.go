@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"coremon/internal/proto"
@@ -86,7 +87,8 @@ type Server struct {
 	hashSem       chan struct{}
 	tfa           twoFAState
 	bk            backupState
-	exit          func(int) // os.Exit; tests replace it
+	exit          func(int)   // os.Exit; tests replace it
+	running       atomic.Bool // its start is in the audit log, its stop not yet
 	idx           *indexSync
 	nonces        nonceCache
 	osi           osInfo
@@ -625,9 +627,15 @@ func (s *Server) Run(ctx context.Context) error {
 	log.Printf("coremon master %s listening on https://%s", s.cfg.Version, s.cfg.Listen)
 	log.Printf("agents, installs, Passive Push and Receivers on https://%s", s.outsideListen())
 	log.Printf("agent pin: sha256//%s", s.currentPin())
+	// Only a master that really listens has started: a failing one, restarted
+	// again and again, does not fill the audit log.
+	boot := bootMark()
+	started := time.AfterFunc(time.Second, func() { s.logStart(boot) })
 	var err error
 	select {
 	case <-ctx.Done():
+		started.Stop()
+		s.logStop(boot, "")
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		srv.Shutdown(sctx)
@@ -641,6 +649,7 @@ func (s *Server) Run(ctx context.Context) error {
 			plain.Shutdown(sctx)
 		}
 	case err = <-errc:
+		started.Stop()
 	}
 	close(stop)
 	s.saveChecks()

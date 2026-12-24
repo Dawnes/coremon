@@ -103,7 +103,7 @@ func (s *Server) pruneReports() {
 		keep := map[string]bool{}
 		if a != nil && a.Checks != nil {
 			for _, sv := range a.Checks.Services {
-				if sv.isMetric() {
+				if sv.byAgent() {
 					keep[metricKey(sv)] = true
 				}
 			}
@@ -455,7 +455,7 @@ func metricKeys(a *Agent) []string {
 	var keys []string
 	if a.Checks != nil {
 		for _, sv := range a.Checks.Services {
-			if sv.isMetric() {
+			if sv.byAgent() {
 				keys = append(keys, metricKey(sv))
 			}
 		}

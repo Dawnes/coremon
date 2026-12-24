@@ -66,28 +66,26 @@ func TestNUTCheck(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
 		status, runtime string
-		limit           int
 		failed          string
 		retries         int
 		text            string
 	}{
-		{"OL CHRG", "1800", 15, "", 0, "On mains power · charging · charge 97% · runtime 30 min · load 12%"},
-		{"OL", "899", 15, StepRuntime, 2, ""},
-		{"OL", "899", 0, "", 0, ""},
-		{"OB DISCHRG", "1800", 15, StepMains, 2, ""},
-		{"OB LB", "60", 15, StepAlarm, 0, ""},
-		{"OL RB", "1800", 15, StepAlarm, 0, ""},
-		{"OL OVER", "1800", 15, StepAlarm, 0, ""},
-		{"OL", "nonsense", 15, "", 0, "On mains power · charge 97% · load 12%"},
+		{"OL CHRG", "1800", "", 0, "On mains power · charging · charge 97% · runtime 30 min · load 12%"},
+		{"OL", "60", "", 0, ""},
+		{"OB DISCHRG", "1800", StepMains, 2, ""},
+		{"OB LB", "60", StepAlarm, 0, ""},
+		{"OL RB", "1800", StepAlarm, 0, ""},
+		{"OL OVER", "1800", StepAlarm, 0, ""},
+		{"OL", "nonsense", "", 0, "On mains power · charge 97% · load 12%"},
 	} {
 		port, asked := fakeNUT(t, map[string]string{"ups.status": c.status, "battery.charge": "97", "battery.runtime": c.runtime, "ups.load": "12.0", "ups.model": "x"})
-		s := Service{Method: MethodNUT, Port: port, UPS: "apc", MinRuntime: c.limit}
+		s := Service{Method: MethodNUT, Port: port, UPS: "apc"}
 		if err := Validate(s); err != nil {
 			t.Fatal(err)
 		}
 		o := Check(ctx, "127.0.0.1", s, time.Second)
 		if o.Failed != c.failed || (o.Err != nil) != (c.failed != "") || o.UPS == nil {
-			t.Errorf("%s, runtime %s, limit %d: failed %q, %v", c.status, c.runtime, c.limit, o.Failed, o.Err)
+			t.Errorf("%s, runtime %s: failed %q, %v", c.status, c.runtime, o.Failed, o.Err)
 		}
 		if c.failed != "" && (!KnownStep(o.Failed) || NUTRetries(o.Failed) != c.retries) {
 			t.Errorf("%s: retries %d", c.status, NUTRetries(o.Failed))

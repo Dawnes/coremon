@@ -2,14 +2,18 @@ package master
 
 // The events the notification router works with: what is down or waiting
 // per device, and the message texts. Services and the disk and memory
-// checks are one incident per device; updates are counted every 5 minutes.
+// checks are one incident per device, the UPS is one of its own (see
+// notifyups.go); updates are counted every 5 minutes.
 
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"coremon/internal/probe"
 )
 
 func (s *Server) notifyConds(now time.Time, full bool) map[string]*ntfCond {
@@ -32,13 +36,25 @@ func (s *Server) notifyConds(now time.Time, full bool) map[string]*ntfCond {
 			return
 		}
 		svc, res := base("service", id, name, gid, sev), base("resource", id, name, gid, sev)
+		if i := slices.IndexFunc(ch.Services, func(sv *Service) bool { return sv.Method == probe.MethodNUT && !sv.Paused }); i >= 0 {
+			ups := base("ups", id, name, gid, sev)
+			if lv := s.checksView(ch, true, noReadings); devDown || i >= len(lv.Services) {
+				ups.Known = false
+			} else {
+				var bat *serviceView
+				if j := slices.IndexFunc(ch.Services, func(sv *Service) bool { return sv.isBattery() && !sv.Paused }); j >= 0 {
+					bat = &lv.Services[j]
+				}
+				ups.setUPS(&lv.Services[i], bat, ts)
+			}
+		}
 		if devDown {
 			svc.Known, res.Known = false, false // the device event covers it
 			return
 		}
 		lv := s.checksView(ch, true, noReadings)
 		for i, sv := range ch.Services {
-			if sv.Paused || i >= len(lv.Services) || sv.isOSSupport() || sv.Method == metricLoad {
+			if sv.Paused || i >= len(lv.Services) || sv.isOSSupport() || sv.Method == metricLoad || sv.Method == probe.MethodNUT || sv.isBattery() {
 				continue
 			}
 			v := lv.Services[i]
@@ -161,6 +177,11 @@ func (c *ntfCond) stateTitle() string {
 			return c.Name + ": " + plural(len(c.Items), "service") + " down"
 		}
 		return c.Name + ": all services work"
+	case "ups":
+		if c.Down && len(c.Items) > 0 {
+			return c.What + ": " + c.Items[0].Name
+		}
+		return c.What + ": back to normal"
 	case "resource":
 		if c.Down {
 			return c.Name + ": " + plural(len(c.Items), "disk or memory check") + " over the limit"
@@ -194,12 +215,18 @@ func (c *ntfCond) text(kind string, inc *ntfIncident, at time.Time, nth, max int
 	first := ""
 	if len(c.Items) > 0 {
 		first = c.Items[0].Name + " on " + c.Name
+		if i := slices.IndexFunc(c.Items, func(it ntfItem) bool { return !inc.Old[it.ID] }); i > 0 {
+			first = c.Items[i].Name + " on " + c.Name
+		}
 	}
 	others := func(word string) string {
 		if len(c.Items) < 2 {
 			return ""
 		}
 		return ", and " + plural(len(c.Items)-1, "other "+word)
+	}
+	if c.Event == "ups" {
+		return c.upsText(kind, inc, remind, since, grp, down)
 	}
 	switch c.Event + "/" + kind {
 	case "agent/down":

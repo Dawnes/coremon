@@ -165,7 +165,7 @@ func TestProbeListDNS(t *testing.T) {
 func TestProberUPS(t *testing.T) {
 	p := newProber()
 	t0 := time.Unix(1_000_000, 0)
-	ups := proto.ProbeCheck{ID: "s_u", Kind: "nut", Address: "10.0.0.5", Port: 3493, UPS: "apc", MinRun: 15, Interval: 60, Timeout: 5, Retries: 2}
+	ups := proto.ProbeCheck{ID: "s_u", Kind: "nut", Address: "10.0.0.5", Port: 3493, UPS: "apc", Interval: 60, Timeout: 5, Retries: 2}
 	noName := ups
 	noName.UPS = ""
 	if p.setList(proto.ProbeList{Version: "x", Checks: []proto.ProbeCheck{noName}}, t0) == nil {
@@ -177,7 +177,7 @@ func TestProberUPS(t *testing.T) {
 	for i, x := range []struct {
 		failed string
 		state  int
-	}{{"", 1}, {probe.StepMains, 1}, {probe.StepRuntime, 1}, {probe.StepMains, 2}, {"", 1}, {probe.StepAlarm, 2}} {
+	}{{"", 1}, {probe.StepMains, 1}, {probe.StepMains, 1}, {probe.StepMains, 2}, {"", 1}, {probe.StepAlarm, 2}} {
 		at := t0.Add(time.Duration(i) * time.Minute)
 		p.record(ups, proto.ProbeResult{ID: "s_u", OK: x.failed == "", Failed: x.failed}, at)
 		if c := p.checks["s_u"]; c.state != x.state || c.next != at.Add(time.Minute) {
@@ -186,7 +186,7 @@ func TestProberUPS(t *testing.T) {
 	}
 	run := 1200.0
 	p.fn.svc = func(ctx context.Context, addr string, s probe.Service, timeout time.Duration) probe.Outcome {
-		if s.UPS != "apc" || s.MinRuntime != 15 {
+		if s.UPS != "apc" {
 			t.Errorf("spec %+v", s)
 		}
 		return probe.Outcome{UPS: &proto.UPSInfo{Status: "OL", Runtime: &run}}

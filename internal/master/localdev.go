@@ -333,7 +333,7 @@ func metricStats(vs []serviceView, svcs []*Service) []statView {
 	rank := map[string]int{"unk": 0, "ok": 1, "down": 2}
 	state := map[string]string{}
 	for i, sv := range svcs {
-		if !sv.isMetric() {
+		if !sv.byAgent() {
 			continue
 		}
 		k := map[string]string{metricDisk: "d", metricMem: "m", metricLoad: "c"}[sv.Method]
@@ -422,7 +422,7 @@ func (s *Server) checksView(d *Checks, full, noReadings bool) *localView {
 	running := []serviceView{}
 	for _, sv := range d.Services {
 		v := s.serviceView(sv, now, full)
-		if noReadings && (sv.isMetric() || sv.isGuest()) {
+		if (noReadings && (sv.byAgent() || sv.isGuest())) || (sv.isBattery() && d.charge() == nil) {
 			v.Checked, v.Stale = false, true
 		}
 		svcs = append(svcs, v)
@@ -461,7 +461,7 @@ func (s *Server) checksView(d *Checks, full, noReadings bool) *localView {
 func servicesStatus(lv *localView, svcs []serviceView) {
 	use := []serviceView{}
 	for _, sv := range svcs {
-		if !sv.Reverse {
+		if !sv.Reverse && sv.Method != metricBattery {
 			use = append(use, sv)
 		}
 	}

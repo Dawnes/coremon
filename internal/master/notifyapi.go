@@ -481,24 +481,6 @@ func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, res)
 }
 
-func (s *Server) handleNotifyLog(w http.ResponseWriter, r *http.Request) {
-	s.ntf.mu.Lock()
-	out := make([]notifyLogEntry, 0, len(s.ntf.f.Log))
-	for i := len(s.ntf.f.Log) - 1; i >= 0; i-- {
-		out = append(out, s.ntf.f.Log[i])
-	}
-	waiting := len(s.ntf.f.Queue)
-	s.ntf.mu.Unlock()
-	s.st.mu.Lock()
-	on := s.st.st.Notify.anyOn()
-	names := map[string]string{}
-	for _, t := range s.st.st.Notify.Targets {
-		names[t.ID] = map[bool]string{true: t.Name, false: serviceName(t.Type)}[t.Type == notifyWebhook]
-	}
-	s.st.mu.Unlock()
-	writeJSON(w, map[string]any{"entries": out, "waiting": waiting, "on": on, "names": names})
-}
-
 func (s *Server) handleNotifyTry(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Rules    []*NotifyRule `json:"rules"`

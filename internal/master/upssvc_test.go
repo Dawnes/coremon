@@ -73,7 +73,7 @@ func TestUPSService(t *testing.T) {
 		t.Fatalf("add: %d %s", code, b)
 	}
 	sv := d.Services[0]
-	if sv.Method != probe.MethodNUT || sv.Port != 3493 || sv.MinRuntime != 15 || sv.Interval != 60 || sv.Name != "UPS (NUT)" {
+	if sv.Method != probe.MethodNUT || sv.Port != 3493 || sv.Interval != 60 || sv.Name != "UPS (NUT)" {
 		t.Fatalf("defaults: %+v", sv)
 	}
 	if code, b := c.do("POST", base, `{"preset":"ups","ups":"other"}`); code != 409 || !strings.Contains(b, "at most one") {
@@ -121,13 +121,13 @@ func TestUPSService(t *testing.T) {
 		t.Errorf("not cleaned: %+v", sv.UPSNow)
 	}
 
-	// Another limit keeps the history, another UPS starts over.
-	if code, _ := c.do("POST", base+"/"+sv.ID, `{"preset":"ups","min_runtime":0,"port":3500}`); code != 200 || sv.MinRuntime != 0 || sv.Port != 3500 {
+	// Another name keeps the history, another UPS starts over.
+	if code, _ := c.do("POST", base+"/"+sv.ID, `{"preset":"ups","port":3500}`); code != 200 || sv.Port != 3500 {
 		t.Errorf("change: %+v", sv)
 	}
 	check("", ok)
-	if code, _ := c.do("POST", base+"/"+sv.ID, `{"min_runtime":20}`); code != 200 || len(sv.Series[upsRuntime]) == 0 {
-		t.Error("another limit removed the history")
+	if code, _ := c.do("POST", base+"/"+sv.ID, `{"name":"Rack"}`); code != 200 || len(sv.Series[upsRuntime]) == 0 {
+		t.Error("another name removed the history")
 	}
 	s.st.mu.Lock()
 	js, _ := s.checksJSON()
@@ -136,7 +136,7 @@ func TestUPSService(t *testing.T) {
 	l := s.probeList("a_probe")
 	d.Probe = ""
 	s.st.mu.Unlock()
-	if p := v.Series[upsRuntime]; len(p) == 0 || p[len(p)-1].Max != 30 || v.UPSNow == nil || v.UPS != "apc" || v.MinRuntime != 20 {
+	if p := v.Series[upsRuntime]; len(p) == 0 || p[len(p)-1].Max != 30 || v.UPSNow == nil || v.UPS != "apc" || len(v.Series) != 2 {
 		t.Errorf("view: %+v", v)
 	}
 	var cd checksData
@@ -144,7 +144,7 @@ func TestUPSService(t *testing.T) {
 	if r := cd.Devices["l_nas"].Services[sv.ID]; r.UPSNow == nil || len(r.Series[upsLoad]) == 0 {
 		t.Errorf("checks.dat: %+v", r)
 	}
-	if x := l.Checks[1]; x.Kind != "nut" || x.UPS != "apc" || x.MinRun != 20 || x.Interval != 60 {
+	if x := l.Checks[1]; x.Kind != "nut" || x.UPS != "apc" || x.Interval != 60 {
 		t.Errorf("probe list: %+v", x)
 	}
 	if code, _ := c.do("POST", base+"/"+sv.ID, `{"ups":"second"}`); code != 200 || sv.Series != nil || sv.Checked {
@@ -161,16 +161,16 @@ func TestUPSHistory(t *testing.T) {
 	now := time.Now()
 	sv := &Service{ID: "s_ups", Method: probe.MethodNUT, UPS: "apc", Port: 3493, Series: map[string][]valSlot{}}
 	old := (dayOf(now.Unix())-3)*daySec + 7200
-	sv.Series[upsCharge] = []valSlot{{T: old, N: 1, Sum: 80, Min: 80, Max: 80}, {T: now.Unix() - 600, N: 1, Sum: 90, Min: 90, Max: 90}}
+	sv.Series[upsLoad] = []valSlot{{T: old, N: 1, Sum: 80, Min: 80, Max: 80}, {T: now.Unix() - 600, N: 1, Sum: 90, Min: 90, Max: 90}}
 	s.st.mu.Lock()
 	s.st.st.Locals["l_nas"] = &LocalDevice{ID: "l_nas", Name: "nas", Checks: Checks{Address: "10.77.0.8", Services: []*Service{sv}}}
 	s.st.mu.Unlock()
 	s.archiveHistory(now)
-	if len(sv.Series[upsCharge]) != 1 {
+	if len(sv.Series[upsLoad]) != 1 {
 		t.Errorf("in memory: %+v", sv.Series)
 	}
 	_, svcs, err := s.deviceHistory("l_nas", old-3600, now.Unix())
-	if err != nil || len(svcs["s_ups"].Series[upsCharge]) != 2 || svcs["s_ups"].Series[upsCharge][0].Sum != 80 {
+	if err != nil || len(svcs["s_ups"].Series[upsLoad]) != 2 || svcs["s_ups"].Series[upsLoad][0].Sum != 80 {
 		t.Errorf("history: %v %+v", err, svcs["s_ups"])
 	}
 }

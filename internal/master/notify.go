@@ -27,7 +27,7 @@ const (
 	notifyGrace    = 2 * time.Minute // after start: agents first report again
 	notifyKeep     = 24 * time.Hour
 	notifyRetry    = time.Minute
-	notifyLogMax   = 200
+	notifyLogMax   = 1000
 	notifyHeldMax  = 500
 )
 
@@ -56,6 +56,7 @@ type notifyLogEntry struct {
 	At     int64  `json:"at"`
 	Target string `json:"target"`
 	Event  string `json:"event"`
+	Dev    string `json:"dev,omitempty"`
 	Rule   string `json:"rule,omitempty"`
 	Title  string `json:"title"`
 	Body   string `json:"body,omitempty"`
@@ -86,6 +87,7 @@ type ntfCond struct {
 	Sev                                           int
 	Items                                         []ntfItem // services, disks and memory that are down
 	Count                                         int       // updates waiting
+	What, Detail                                  string    // ups: "UPS on nas", and what it reports
 }
 
 type ntfItem struct {
@@ -102,8 +104,10 @@ type ntfTrack struct {
 
 type ntfIncident struct {
 	Since  int64
+	Sev    int // the highest so far
 	Tracks []*ntfTrack
 	SentTo map[string]bool
+	Old    map[string]bool   // items that were down before it, without a message
 	Seen   map[string]string // items already in a message: ID → name
 }
 
@@ -257,20 +261,36 @@ func (n *notifyState) route(cfg *NotifySettings, conds map[string]*ntfCond, at t
 		p := n.prev[key]
 		if !c.Known && p != nil {
 			c.Down, c.Since, c.Why, c.Behind, c.Items, c.Count = p.Down, p.Since, p.Why, p.Behind, p.Items, p.Count
+			if c.Event == "ups" {
+				c.What, c.Detail, c.Sev = p.What, p.Detail, p.Sev
+			}
 		}
-		if baseline || p == nil {
+		if baseline {
+			continue
+		}
+		if p == nil {
+			if c.Event == "ups" && c.Down { // back from a pause or maintenance
+				n.open(cfg, key, c, nil, at)
+			}
 			continue
 		}
 		inc := n.inc[key]
+		done := map[string]bool{}
+		if c.Event == "ups" && c.Down && p.Down {
+			inc, done = n.upsWorse(cfg, key, c, p, inc, at)
+		}
 		switch {
 		case c.Down && !p.Down:
-			n.open(cfg, key, c, at)
+			n.open(cfg, key, c, nil, at)
 		case !c.Down && p.Down && inc != nil:
 			n.recovered(cfg, key, c, inc, at)
 			delete(n.inc, key)
 		case c.Down && inc != nil:
-			n.also(cfg, key, c, inc, at)
+			inc.Sev = max(inc.Sev, c.Sev)
+			n.also(cfg, key, c, inc, at, done)
 			n.progress(cfg, key, c, inc, at)
+		case c.Down && c.Event != "ups" && c.hasNew(p): // on top of what was down at the start
+			n.open(cfg, key, c, p.Items, at)
 		}
 	}
 	for key := range n.inc {
@@ -286,11 +306,22 @@ func (n *notifyState) route(cfg *NotifySettings, conds map[string]*ntfCond, at t
 	}
 }
 
-func (n *notifyState) open(cfg *NotifySettings, key string, c *ntfCond, at time.Time) {
-	ts := at.Unix()
-	inc := &ntfIncident{Since: c.Since, SentTo: map[string]bool{}, Seen: map[string]string{}}
+func newIncident(c *ntfCond, ts int64) *ntfIncident {
+	inc := &ntfIncident{Since: c.Since, Sev: c.Sev, SentTo: map[string]bool{}, Seen: map[string]string{}}
 	if inc.Since == 0 || inc.Since > ts {
 		inc.Since = ts
+	}
+	return inc
+}
+
+func (n *notifyState) open(cfg *NotifySettings, key string, c *ntfCond, old []ntfItem, at time.Time) {
+	ts := at.Unix()
+	inc := newIncident(c, ts)
+	if len(old) > 0 {
+		inc.Since, inc.Old = ts, map[string]bool{}
+		for _, it := range old {
+			inc.Old[it.ID] = true
+		}
 	}
 	matched := false
 	for _, r := range cfg.Rules {
@@ -344,7 +375,7 @@ func (n *notifyState) progress(cfg *NotifySettings, key string, c *ntfCond, inc 
 	}
 }
 
-func (n *notifyState) also(cfg *NotifySettings, key string, c *ntfCond, inc *ntfIncident, at time.Time) {
+func (n *notifyState) also(cfg *NotifySettings, key string, c *ntfCond, inc *ntfIncident, at time.Time, done map[string]bool) {
 	var added []ntfItem
 	for _, it := range c.Items {
 		if _, ok := inc.Seen[it.ID]; !ok {
@@ -354,7 +385,6 @@ func (n *notifyState) also(cfg *NotifySettings, key string, c *ntfCond, inc *ntf
 	if len(added) == 0 {
 		return
 	}
-	done := map[string]bool{}
 	for _, t := range inc.Tracks {
 		r := cfg.rule(t.Rule)
 		if r == nil || !r.On || !t.Sent {
@@ -377,6 +407,11 @@ func (n *notifyState) also(cfg *NotifySettings, key string, c *ntfCond, inc *ntf
 }
 
 func (n *notifyState) recovered(cfg *NotifySettings, key string, c *ntfCond, inc *ntfIncident, at time.Time) {
+	if c.Event == "ups" { // what was an emergency also ends as one, in the quiet hours too
+		x := *c
+		x.Sev = max(c.Sev, inc.Sev)
+		c = &x
+	}
 	done := map[string]bool{}
 	for _, t := range inc.Tracks {
 		r := cfg.rule(t.Rule)
@@ -415,7 +450,7 @@ func (n *notifyState) sendTo(cfg *NotifySettings, r *NotifyRule, to []RuleSend, 
 				n.held[hk] = h
 			}
 			h.n, h.prio, h.rule = h.n+1, max(h.prio, s.Prio), r.Name
-			n.logEntry(notifyLogEntry{At: at.Unix(), Target: t.ID, Event: c.Event, Rule: r.Name, Title: title, Status: "held", Error: fmt.Sprintf("more than %d messages in %d minutes for this device", cfg.ThrottleN, cfg.ThrottleM)})
+			n.logEntry(notifyLogEntry{At: at.Unix(), Target: t.ID, Event: c.Event, Dev: c.Dev, Rule: r.Name, Title: title, Status: "held", Error: fmt.Sprintf("more than %d messages in %d minutes for this device", cfg.ThrottleN, cfg.ThrottleM)})
 			continue
 		}
 		n.put(cfg, m, at)
@@ -427,7 +462,7 @@ func (n *notifyState) put(cfg *NotifySettings, m notifyMsg, at time.Time) {
 		if len(n.f.Held) < notifyHeldMax {
 			n.f.Held = append(n.f.Held, m)
 		}
-		n.logEntry(notifyLogEntry{At: at.Unix(), Target: m.Target, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "quiet", Error: "held until the quiet hours end"})
+		n.logEntry(notifyLogEntry{At: at.Unix(), Target: m.Target, Event: m.Event, Dev: m.Dev, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "quiet", Error: "held until the quiet hours end"})
 		return
 	}
 	n.f.Seq++
@@ -467,6 +502,9 @@ func (n *notifyState) releaseThrottled(cfg *NotifySettings, conds map[string]*nt
 		state := map[bool]string{true: "down", false: "up"}[c.Down]
 		title := c.stateTitle()
 		body := fmt.Sprintf("%d change%s held back in the last %d minutes.", count.n, map[bool]string{true: "", false: "s"}[count.n == 1], cfg.ThrottleM)
+		if c.Detail != "" {
+			body = c.Detail + " " + body
+		}
 		click := ""
 		if !cfg.NoLink && cfg.PublicURL != "" {
 			click = cfg.PublicURL + "/#/device/" + c.Dev
@@ -506,7 +544,7 @@ func (n *notifyState) releaseQuiet(cfg *NotifySettings, conds map[string]*ntfCon
 			why = "a later reminder replaces it"
 		}
 		if why != "" {
-			n.logEntry(notifyLogEntry{At: at.Unix(), Target: m.Target, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "dropped", Error: why})
+			n.logEntry(notifyLogEntry{At: at.Unix(), Target: m.Target, Event: m.Event, Dev: m.Dev, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "dropped", Error: why})
 			continue
 		}
 		n.f.Seq++
@@ -568,7 +606,7 @@ func (s *Server) deliver(cfg *NotifySettings, at time.Time) {
 				apps := s.rcv.push(*m)
 				n.mu.Lock()
 				n.remove(m.Seq)
-				e := notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "sent"}
+				e := notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Dev: m.Dev, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "sent"}
 				if apps == 0 {
 					e.Status, e.Error = "failed", "no Coremon Receiver is paired"
 				}
@@ -580,7 +618,7 @@ func (s *Server) deliver(cfg *NotifySettings, at time.Time) {
 			if t.Type == notifyLog {
 				n.mu.Lock()
 				n.remove(m.Seq)
-				n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "logged"})
+				n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Dev: m.Dev, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "logged"})
 				n.dirty = true
 				n.mu.Unlock()
 				continue
@@ -598,14 +636,14 @@ func (s *Server) deliver(cfg *NotifySettings, at time.Time) {
 					o.OK = true
 					st = "delayed"
 				}
-				n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: st})
+				n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Dev: m.Dev, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: st})
 			case perm:
 				n.remove(m.Seq)
-				n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "failed", Error: err.Error()})
+				n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Dev: m.Dev, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "failed", Error: err.Error()})
 			default:
 				if o == nil {
 					n.f.Outage[t.ID] = &ntfOutage{From: at.Unix()}
-					n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "failed", Error: err.Error() + " (kept, retried every minute for up to 24 hours)"})
+					n.logEntry(notifyLogEntry{At: time.Now().Unix(), Target: t.ID, Event: m.Event, Dev: m.Dev, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "failed", Error: err.Error() + " (kept, retried every minute for up to 24 hours)"})
 				}
 				n.nextTry[t.ID] = at.Add(notifyRetry)
 			}
@@ -647,7 +685,7 @@ func (n *notifyState) expire(id string, at time.Time) {
 	keep := n.f.Queue[:0]
 	for _, m := range n.f.Queue {
 		if m.Target == id && m.At < cut {
-			n.logEntry(notifyLogEntry{At: at.Unix(), Target: id, Event: m.Event, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "dropped", Error: "could not be delivered for 24 hours"})
+			n.logEntry(notifyLogEntry{At: at.Unix(), Target: id, Event: m.Event, Dev: m.Dev, Rule: m.Rule, Title: m.Title, Body: m.Body, Status: "dropped", Error: "could not be delivered for 24 hours"})
 			if o := n.f.Outage[id]; o != nil {
 				o.Dropped++
 			}
@@ -686,7 +724,7 @@ func serviceName(typ string) string {
 	case notifyPushover:
 		return "Pushover"
 	case notifyLog:
-		return "Log only"
+		return "Notification log"
 	case notifyReceiver:
 		return "Receiver"
 	}

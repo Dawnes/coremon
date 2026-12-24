@@ -55,7 +55,7 @@ func (s *Server) probeList(agentID string) proto.ProbeList {
 				l.Checks = append(l.Checks, proto.ProbeCheck{ID: sv.ID, Kind: sv.kind(), Address: d.Address, Port: sv.Port,
 					Greeting: sv.Greeting, Reverse: sv.Reverse, Interval: sv.Interval, Timeout: sv.Timeout, Retries: sv.Retries,
 					Host: sv.Host, Path: sv.Path, Codes: sv.Codes, CertValid: sv.CertValid, CertDays: sv.CertDays,
-					RType: sv.RType, Expect: sv.Expect, MaxMs: sv.MaxMs, CertTime: sv.CertTime, UPS: sv.UPS, MinRun: sv.MinRuntime})
+					RType: sv.RType, Expect: sv.Expect, MaxMs: sv.MaxMs, CertTime: sv.CertTime, UPS: sv.UPS})
 			}
 		}
 	}
@@ -189,6 +189,7 @@ func (s *Server) probeIntake(a *Agent, rep *proto.ProbeReport, now time.Time) {
 				sv.Cert = cleanCert(r.Cert)
 			}
 			sv.noteUPS(r.UPS, t)
+			s.noteBattery(svcDev[sv.ID].Checks, sv, at)
 			svcDev[sv.ID].noteIP(r.IP)
 			s.noteBehind(svcDev[sv.ID].ID, !r.OK && !sv.Reverse, sv.Hist, at)
 			what := outcome(r.OK, "reached", rtt, cerr)
