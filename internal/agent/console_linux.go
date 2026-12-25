@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -84,25 +85,72 @@ func consoleSandbox() bool {
 	return err == nil
 }
 
+// ConsoleExec runs one console line, in two processes. The first gives the
+// line its own view of the device, passes its output on and answers its
+// getpid calls (consolePids). The second, consoleLine, takes the limits and
+// becomes the command. The first must not have the limits itself: Go calls
+// getpid too, and would then wait for its own answer.
 func ConsoleExec(args []string) {
 	// Namespaces, the directory and capabilities belong to the thread that
 	// starts the command.
 	runtime.LockOSThread()
-	fail := func(err error) {
-		fmt.Fprintln(os.Stderr, "console:", err)
-		os.Exit(126)
+	if len(args) > 0 && args[0] == consoleLineArg {
+		consoleLine(args[1:])
 	}
 	if len(args) < 2 {
-		fail(errors.New("nothing to run"))
+		consoleFail(errors.New("nothing to run"))
 	}
 	if err := consoleHide(); err != nil {
-		fail(err)
+		consoleFail(err)
+	}
+	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		consoleFail(err)
+	}
+	theirs := os.NewFile(uintptr(pair[1]), "line")
+	cmd := exec.Command("/proc/self/exe", append([]string{"console-exec", consoleLineArg}, args...)...)
+	cmd.ExtraFiles = []*os.File{theirs}
+	// The line is process 1 of a new process namespace: what it starts ends
+	// with it, and no signal reaches the agent or anything else outside
+	// (pidfds too are refused across namespaces). /proc stays the
+	// device's, so ps shows every process.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWPID}
+	w := &consoleLimited{w: os.Stdout, n: consoleExecMax}
+	cmd.Stdout, cmd.Stderr = w, w
+	cmd.WaitDelay = time.Second // something left running in the background
+	if err := cmd.Start(); err != nil {
+		consoleFail(err)
+	}
+	theirs.Close()
+	go consolePids(pair[0])
+	cmd.Wait()
+	code := cmd.ProcessState.ExitCode()
+	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		code = 128 + int(ws.Signal())
+	}
+	os.Exit(code)
+}
+
+const (
+	consoleLineArg  = "--line"
+	consoleLineSock = 3
+)
+
+func consoleFail(err error) {
+	fmt.Fprintln(os.Stderr, "console:", err)
+	os.Exit(126)
+}
+
+func consoleLine(args []string) {
+	if len(args) < 2 {
+		consoleFail(errors.New("nothing to run"))
 	}
 	// Extra layers: a kernel without them still runs the line.
-	consoleLimitCalls()
+	consoleLimitCalls(consoleLineSock)
 	consoleLimitReach()
+	syscall.Close(consoleLineSock)
 	if err := consoleLimitCaps(); err != nil {
-		fail(err)
+		consoleFail(err)
 	}
 	if os.Chdir(args[0]) != nil {
 		os.Chdir("/")
@@ -112,26 +160,9 @@ func ConsoleExec(args []string) {
 		fmt.Fprintf(os.Stderr, "%s: command not found\n", args[1])
 		os.Exit(127)
 	}
-	cmd := exec.Command(bin)
-	cmd.Args = args[1:]
-	// COMMAND is process 1 of a new process namespace: what it starts ends
-	// with it, and no signal reaches the agent or anything else outside
-	// (pidfds too are refused across namespaces). /proc stays the
-	// device's, so ps shows every process.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWPID}
-	w := &consoleLimited{w: os.Stdout, n: consoleExecMax}
-	cmd.Stdout, cmd.Stderr = w, w
-	cmd.WaitDelay = time.Second // something left running in the background
-	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "%s: %v\n", args[1], err)
-		os.Exit(126)
-	}
-	cmd.Wait()
-	code := cmd.ProcessState.ExitCode()
-	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		code = 128 + int(ws.Signal())
-	}
-	os.Exit(code)
+	err = syscall.Exec(bin, args[1:], os.Environ())
+	fmt.Fprintf(os.Stderr, "%s: %v\n", args[1], err)
+	os.Exit(126)
 }
 
 const consoleExecMax = 4 * proto.ConsoleMaxOutput
@@ -376,8 +407,11 @@ func consoleRemountRO(mp, opts string) error {
 	// Read-only does not stop writing to a disk through its device file;
 	// nodev keeps every device file from opening, wherever it is.
 	flags := uintptr(syscall.MS_BIND | syscall.MS_REMOUNT | syscall.MS_RDONLY | syscall.MS_NODEV)
+	// Only these can be one of our device files. Not asked of any other: a
+	// network share that is gone would never answer.
+	ours := slices.Contains(consoleDevKeep, mp) || slices.Contains(consoleOffLimits, mp)
 	var st syscall.Stat_t
-	if syscall.Lstat(mp, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFCHR && consoleDevNums[uint64(st.Rdev)] {
+	if ours && syscall.Lstat(mp, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFCHR && consoleDevNums[uint64(st.Rdev)] {
 		flags &^= syscall.MS_NODEV
 	}
 	atime := false

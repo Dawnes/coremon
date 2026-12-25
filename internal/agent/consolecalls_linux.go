@@ -8,6 +8,7 @@ package agent
 import (
 	"os"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -88,17 +89,34 @@ func consoleFilter(getpid uint32) []syscall.SockFilter {
 	return append(prog, op(ret, errno|uint32(syscall.EPERM), 0, 0))
 }
 
-// consoleLimitCalls also answers the line's getpid calls, where the kernel
-// can hand them over (Linux 5.0, and no other such listener around us).
-func consoleLimitCalls() error {
+// consoleLimitCalls also hands the line's getpid calls to the process at
+// the other end of sock, where the kernel can do that (Linux 5.0, and no
+// other such listener around us).
+func consoleLimitCalls(sock int) error {
 	const prSetSeccomp, modeFilter = 22, 2
 	const setFilter, newListener = 1, 1 << 3
 	nr := map[string]uintptr{"amd64": 317, "arm64": 277}[runtime.GOARCH]
 	f := consoleFilter(consoleAsk)
 	p := syscall.SockFprog{Len: uint16(len(f)), Filter: &f[0]}
 	if nr != 0 {
-		if fd, _, e := syscall.RawSyscall(nr, setFilter, newListener, uintptr(unsafe.Pointer(&p))); e == 0 {
-			go consolePids(fd)
+		// From the filter on, a getpid of this thread waits until the other
+		// side has the listener. So nothing of Go may run before it is sent:
+		// all is ready beforehand, and there is no garbage collection.
+		debug.SetGCPercent(-1)
+		rights, data := syscall.UnixRights(0), []byte{0}
+		at := (*int32)(unsafe.Pointer(&rights[syscall.CmsgLen(0)]))
+		iov := syscall.Iovec{Base: &data[0], Len: 1}
+		msg := syscall.Msghdr{Iov: &iov, Iovlen: 1, Control: &rights[0]}
+		msg.SetControllen(len(rights))
+		fd, _, e := syscall.RawSyscall(nr, setFilter, newListener, uintptr(unsafe.Pointer(&p)))
+		if e == 0 {
+			*at = int32(fd)
+			_, _, e = syscall.RawSyscall(syscall.SYS_SENDMSG, uintptr(sock), uintptr(unsafe.Pointer(&msg)), 0)
+			syscall.RawSyscall(syscall.SYS_CLOSE, fd, 0, 0) // not sent: getpid fails, nothing waits
+			runtime.KeepAlive(rights)
+			if e != 0 {
+				return e
+			}
 			return nil
 		}
 	}
@@ -113,7 +131,22 @@ func consoleLimitCalls() error {
 // consolePids tells a line's processes their number. In the line's own
 // process namespace that is another one than in /proc, and ps stops when it
 // cannot find itself there: ps gets the number /proc has.
-func consolePids(fd uintptr) {
+func consolePids(sock int) {
+	oob := make([]byte, 64)
+	_, n, _, _, err := syscall.Recvmsg(sock, make([]byte, 1), oob, syscall.MSG_CMSG_CLOEXEC)
+	syscall.Close(sock)
+	if err != nil || n == 0 {
+		return // no listener
+	}
+	m, err := syscall.ParseSocketControlMessage(oob[:n])
+	if err != nil || len(m) == 0 {
+		return
+	}
+	fds, err := syscall.ParseUnixRights(&m[0])
+	if err != nil || len(fds) == 0 {
+		return
+	}
+	fd := uintptr(fds[0])
 	const recv, send = 0xc0502100, 0xc0182101
 	for {
 		var ask struct {
@@ -136,7 +169,6 @@ func consolePids(fd uintptr) {
 		syscall.Syscall(syscall.SYS_IOCTL, fd, send, uintptr(unsafe.Pointer(&answer)))
 	}
 }
-
 func consolePid(status string) int64 {
 	name, outer, own := "", "", ""
 	for _, l := range strings.Split(status, "\n") {

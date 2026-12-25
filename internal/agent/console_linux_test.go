@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strconv"
@@ -58,18 +59,45 @@ func TestConsoleFilter(t *testing.T) {
 	}
 }
 
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "console-exec" {
+		ConsoleExec(os.Args[2:])
+	}
+	os.Exit(m.Run())
+}
+
+// A line must never wait for itself: with one CPU, and with Go collecting
+// garbage all the time.
+func TestConsoleNeverHangs(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root")
+	}
+	for _, env := range []string{"X=1", "GOMAXPROCS=1", "GOGC=1"} {
+		for range 40 {
+			ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			cmd := exec.CommandContext(ctx, os.Args[0], "console-exec", "/", "/bin/sh", "-c", "echo hello; ps aux | grep -c .")
+			cmd.Env = append(os.Environ(), env)
+			out, _ := cmd.CombinedOutput()
+			late := ctx.Err() != nil
+			stop()
+			if strings.Contains(string(out), "console:") {
+				t.Skip("no console here: " + string(out))
+			}
+			if late || !strings.HasPrefix(string(out), "hello\n") || strings.Contains(string(out), "error") {
+				t.Fatalf("%s: late %v, %q", env, late, out)
+			}
+		}
+	}
+}
+
 // The real thing, as root: a console line and what it can still open.
 func TestConsoleProtected(t *testing.T) {
-	if line := os.Getenv("CONSOLE_LINE"); line != "" {
-		ConsoleExec([]string{"/", "/bin/sh", "-c", line})
-	}
+
 	if os.Getuid() != 0 {
 		t.Skip("needs root")
 	}
 	run := func(line string) string {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestConsoleProtected$")
-		cmd.Env = append(os.Environ(), "CONSOLE_LINE="+line)
-		out, _ := cmd.CombinedOutput()
+		out, _ := exec.Command(os.Args[0], "console-exec", "/", "/bin/sh", "-c", line).CombinedOutput()
 		return strings.TrimSpace(string(out))
 	}
 	if out := run("echo works"); out != "works" {
@@ -87,7 +115,7 @@ func TestConsoleProtected(t *testing.T) {
 		}
 	}
 	// Every other program gets its own number, and still reaches only itself.
-	if out := run("sh -c 'echo $$'; sleep 9 & kill $! && wait $! 2>/dev/null; echo $?; kill -0 " + strconv.Itoa(os.Getpid()) + " 2>/dev/null || echo unreachable"); strings.Replace(out, "Terminated\n", "", 1) != "2\n143\nunreachable" {
+	if out := run("[ $(sh -c 'echo $$') -lt 50 ] && echo own; sleep 9 & kill $! && wait $! 2>/dev/null; echo $?; kill -0 " + strconv.Itoa(os.Getpid()) + " 2>/dev/null || echo unreachable"); strings.Replace(out, "Terminated\n", "", 1) != "own\n143\nunreachable" {
 		t.Errorf("numbers and kill: %q", out)
 	}
 	// A root process without rights: ps still shows it, its files are shut.
