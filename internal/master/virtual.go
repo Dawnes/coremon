@@ -44,6 +44,7 @@ type virtualView struct {
 	Checks   *localView `json:"checks,omitempty"`
 	wiring
 	Connected []connRef `json:"connected,omitempty"` // a switch: what is on it
+	DevState  *devState `json:"dev_state,omitempty"`
 }
 
 func (s *Server) virtualViews() []virtualView {
@@ -70,6 +71,7 @@ func (s *Server) virtualView(v *VirtualDevice, now int64) virtualView {
 		if v.Checks != nil && len(v.Checks.Services) > 0 {
 			x.Checks = s.checksView(v.Checks, true, false)
 		}
+		x.DevState = x.state()
 	}
 	return x
 }

@@ -100,7 +100,7 @@ func TestReceiverPairAndPoll(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.rcv.push(notifyMsg{Title: "web is down", Body: "No contact.", Prio: 5, At: time.Now().Unix(), Click: "https://cm/#/device/a1"})
-	res, err := receiver.Poll(ctx, hc, p, 0, false, "PC1", "0.1.0")
+	res, err := receiver.Poll(ctx, hc, p, 0, "", false, "PC1", "0.1.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestReceiverPairAndPoll(t *testing.T) {
 	// A waiting poll is answered as soon as a message comes in.
 	done := make(chan []receiver.Msg)
 	go func() {
-		r, _ := receiver.Poll(ctx, hc, p, msgs[0].Seq, false, "PC1", "0.1.0")
+		r, _ := receiver.Poll(ctx, hc, p, msgs[0].Seq, res.Tag, false, "PC1", "0.1.0")
 		if r == nil {
 			r = &receiver.PollResult{}
 		}
@@ -133,8 +133,26 @@ func TestReceiverPairAndPoll(t *testing.T) {
 	s.rcv.mu.Unlock()
 
 	start = time.Now()
-	if r, err := receiver.Poll(ctx, hc, p, got[0].Seq, true, "PC1", "0.1.0"); err != nil || len(r.Msgs) != 0 || time.Since(start) > time.Second {
+	if r, err := receiver.Poll(ctx, hc, p, got[0].Seq, res.Tag, true, "PC1", "0.1.0"); err != nil || len(r.Msgs) != 0 || time.Since(start) > time.Second {
 		t.Fatalf("quick poll: %v after %v", err, time.Since(start))
+	}
+
+	// ... and as soon as a device changes state.
+	old2 := healthEvery
+	healthEvery = 100 * time.Millisecond
+	defer func() { healthEvery = old2 }()
+	bar := make(chan *receiver.PollResult)
+	go func() {
+		r, _ := receiver.Poll(ctx, hc, p, got[0].Seq, res.Tag, false, "PC1", "0.1.0")
+		bar <- r
+	}()
+	time.Sleep(300 * time.Millisecond)
+	s.st.mu.Lock()
+	s.st.st.Agents["a_1"] = &Agent{ID: "a_1", Name: "web", Status: StatusActive}
+	s.st.mu.Unlock()
+	start = time.Now()
+	if r := <-bar; r == nil || r.Health == nil || r.Health.Down != 1 || r.Tag == res.Tag || len(r.Msgs) != 0 || time.Since(start) > time.Second {
+		t.Fatalf("health poll: %+v after %v", r, time.Since(start))
 	}
 
 	w := httptest.NewRecorder()
@@ -142,7 +160,7 @@ func TestReceiverPairAndPoll(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	if _, err := receiver.Poll(ctx, hc, p, 0, false, "PC1", "0.1.0"); err != receiver.ErrUnpaired {
+	if _, err := receiver.Poll(ctx, hc, p, 0, "", false, "PC1", "0.1.0"); err != receiver.ErrUnpaired {
 		t.Fatalf("poll after remove: %v", err)
 	}
 }

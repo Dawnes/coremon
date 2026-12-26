@@ -1015,47 +1015,6 @@ function failedUnits(a) {
 }
 const STATE = { ok: ['OK', 'zero', 'a-ok'], att: ['Attention', 'some', 'a-upd'], prob: ['Problem', 'sec', 'a-sec'], down: ['Down', 'sec', 'a-off'] };
 const STATE_RANK = { ok: 0, att: 1, prob: 2, down: 3 };
-function devState(a) {
-  if (isVirtual(a)) return virtualState(a);
-  if (a.maint || a.unreach || a.status === 'pending' || a.below_min) return null;
-  const L = chk(a), red = [], amber = [];
-  let down = false;
-  if (isLocal(a)) {
-    if (probeOut(a) || !L.checked) return null;
-    down = !L.up;
-    if (down) red.push(L.ping ? 'no answer to ping' : 'no service answers');
-  } else {
-    down = !a.online;
-    if (down) red.push('agent not connected');
-  }
-  const cd = isLocal(a) ? (L.svc_down ? { n: L.svc_down, L } : null) : agentChecksDown(a);
-  if (cd) {
-    const f = cd.L.svc_fail;
-    red.push(f ? `${f.name}${f.error ? `: ${f.error}` : ' down'}${cd.n > 1 ? ` (+${cd.n - 1} more down)` : ''}` : cd.ping ? 'ping: no answer' : checksDownShort(cd));
-  }
-  if (!isLocal(a)) {
-    const u = a.updates, h = a.facts?.health;
-    if (a.vulns?.badge) red.push(`${a.vulns.badge} serious CVE${a.vulns.badge === 1 ? '' : 's'}`);
-    const fu = failedUnits(a);
-    if (fu.n > 0) red.push(`${fu.n} failed systemd service${fu.n === 1 ? '' : 's'}${fu.active.length ? `: ${fu.active.slice(0, 3).join(', ')}` : ''}`);
-    if (u?.total) amber.push(`${u.total} update${u.total === 1 ? '' : 's'}${u.security ? ` (${u.security} security)` : ''}`);
-    if (u?.reboot_required) amber.push('reboot required');
-    if (a.core_latest && a.core_version && !a.core_is_latest) amber.push(`agent ${a.core_latest} available`);
-  }
-  const retry = (L?.svc_retry || 0) + (L?.ping && L.ping_info?.up && L.ping_info.fails ? 1 : 0);
-  if (retry && !(L.probe && L.probe.state !== 'ok')) amber.push(`${nOf(retry, 'check')} failed, retrying`);
-  const reasons = [...red.map((t) => ({ t, c: 'c-red' })), ...amber.map((t) => ({ t, c: 'c-amber' }))];
-  return { s: down ? 'down' : red.length ? 'prob' : amber.length ? 'att' : 'ok', reasons };
-}
-function virtualState(a) {
-  const L = a.checks;
-  if (!L?.svc_total) return null;
-  if (L.svc_down) {
-    const f = L.svc_fail;
-    return { s: 'prob', reasons: [{ t: f ? `${f.name}: ${f.error || 'down'}${L.svc_down > 1 ? ` (+${L.svc_down - 1} more down)` : ''}` : `${L.svc_down} Passive Pushes down`, c: 'c-red' }] };
-  }
-  return L.svc_ok ? { s: 'ok', reasons: [] } : null;
-}
 function stateReasons(st, max = 3) {
   if (!st?.reasons.length) return '';
   const shown = st.reasons.slice(0, max), more = st.reasons.length - shown.length;
@@ -1086,7 +1045,7 @@ function agentDot(a) {
 }
 // Up but not fine: the dot shows the state's colour, so a green dot never sits next to Problem.
 function upDot(a, word) {
-  const s = devState(a)?.s;
+  const s = a.dev_state?.s;
   const cls = s === 'prob' ? 'prob' : s === 'att' ? 'att' : 'on';
   return html`<span class="dot ${cls}" title="${word}${cls === 'on' ? '' : ' · ' + STATE[s][0]}"></span>`;
 }
@@ -1305,8 +1264,8 @@ function agentMatches(a, f, q, groups, type) {
   if (isVirtual(a) ? (type !== 'all' && type !== 'virtual') || (f !== 'all' && f !== 'switch' && f !== 'ap' && !a.checks?.svc_total) : type === 'virtual') return false;
   if (type === 'agent' && (isLocal(a) || isVirtual(a))) return false;
   if (type === 'local' && !isLocal(a)) return false;
-  if (f === 'problem' && devState(a)?.s !== 'prob') return false;
-  if (f === 'attention' && devState(a)?.s !== 'att') return false;
+  if (f === 'problem' && a.dev_state?.s !== 'prob') return false;
+  if (f === 'attention' && a.dev_state?.s !== 'att') return false;
   if (f === 'reboot' && !u.reboot_required) return false;
   if ((f === 'switch' || f === 'ap') && !a[f]) return false;
   if (f === 'down' && !isDown(a) && !a.unreach) return false;
@@ -1326,25 +1285,11 @@ const devicesHome = () => (session.devices_home === 'list' ? 'list' : 'cards');
 const backSub = () => lastDashSub || devicesHome();
 
 function healthBar(d) {
-  const A = d.agents;
-  const active = [...A.filter((a) => a.status !== 'pending'), ...virtualDevs(d).filter((v) => v.checks?.svc_total)];
-  const cnt = { ok: 0, att: 0, prob: 0, down: 0, unr: 0, maint: 0, unk: 0 };
-  const behind = new Map();
-  for (const a of active) {
-    cnt[devState(a)?.s || (a.maint ? 'maint' : a.unreach ? 'unr' : 'unk')]++;
-    if (a.unreach && !a.maint) {
-      const c = behind.get(a.unreach.id) || { name: a.unreach.name, n: 0 };
-      c.n++;
-      behind.set(a.unreach.id, c);
-    }
-  }
-  const total = active.length, sum = (f) => active.reduce((s, a) => s + (f(a) || 0), 0);
-  const upd = sum((a) => a.updates?.total), sec = sum((a) => a.updates?.security), reboot = active.filter((a) => a.updates?.reboot_required).length;
-  const reportOnly = A.filter((a) => a.status === 'report_only').length;
+  const cnt = d.health, total = cnt.total, upd = cnt.updates, sec = cnt.security, reboot = cnt.reboots, reportOnly = cnt.report_only;
   const show = (f, cls, text) => html`<button type="button" class="linkbtn hb-link ${cls}" data-act="show" data-f="${f}" title="Show only these devices">${text}</button>`;
   const notes = [
     cnt.down && show('down', 'c-red', `${cnt.down} down`), cnt.prob && show('problem', 'c-red', `${cnt.prob} problem`), cnt.att && show('attention', 'c-amber', `${cnt.att} attention`),
-    ...[...behind.values()].map((c) => html`<span class="c-unr" title="Unreachable devices are not counted as failures">${c.n} unreachable behind ${c.name}</span>`),
+    ...cnt.behind.map((c) => html`<span class="c-unr" title="Unreachable devices are not counted as failures">${c.n} unreachable behind ${c.name}</span>`),
     cnt.maint && html`<span class="c-blue">${cnt.maint} in maintenance</span>`, cnt.unk && html`<span class="muted" title="Not checked yet, or the result is unknown">${cnt.unk} unknown</span>`,
     reportOnly && html`<span class="muted" title="Report-only devices only report; no checks, installs or reboots">${reportOnly} report only</span>`,
   ].filter(Boolean);
@@ -1411,7 +1356,7 @@ function Dashboard() {
     return parts.length ? html`<span title="${parts.map(([, l, ts]) => `${l} checked ${ago(ts)} (${fmtDate(ts, true)})`).join('\n')}">${parts.map(([s, , ts]) => `${s} ${short(ts)}`).join(' · ')}</span>` : '';
   }
   function localCard(a) {
-    const L = a.local, p = probeOut(a), ds = devState(a);
+    const L = a.local, p = probeOut(a), ds = a.dev_state;
     const state = a.maint ? 'maint' : p ? 'unk' : !L.checked ? 'wait' : L.up ? 'up' : a.unreach ? 'unr' : 'down';
     const look = ds ? ofState(ds) : {
       maint: () => ({ accent: 'a-maint', word: 'Maintenance', cls: 'maint', lines: noteLine(maintUntil(a.maint), 'muted', maintText(a.maint)) }),
@@ -1429,14 +1374,14 @@ function Dashboard() {
       checked: checkedShort(0, L.last_check) });
   }
   function virtualCard(a) {
-    const ds = devState(a), n = a.checks?.svc_total;
+    const ds = a.dev_state, n = a.checks?.svc_total;
     const look = ds ? ofState(ds) : a.unreach ? { accent: 'a-unr', word: 'Unreachable', cls: 'unr', lines: noteLine(`behind ${a.unreach.name}`) } : {};
     return tile(a, { ...look, virt: true, sub: html`${subLine(ds ? `Virtual · ${n} Passive Push${n === 1 ? '' : 'es'}` : 'Virtual')}${a.via ? subLine(`Connected via ${viaText(a)}`, viaText(a)) : ''}` });
   }
   function card(a) {
     if (isVirtual(a)) return virtualCard(a);
     if (isLocal(a)) return localCard(a);
-    const f = a.facts, ds = devState(a);
+    const f = a.facts, ds = a.dev_state;
     const ro = a.status === 'report_only' ? roBadge(a) : '';
     let look;
     if (a.status === 'pending') {
@@ -1756,7 +1701,7 @@ function DeviceList([, cmd]) {
   const COLS = [
     ['status', '●', (a) => statusText(a), 'dotcol'],
     ['name', 'Name', (a) => a.name, ''],
-    ['state', 'State', (a) => { const ds = devState(a); return ds ? STATE_RANK[ds.s] : -1; }, ''],
+    ['state', 'State', (a) => { const ds = a.dev_state; return ds ? STATE_RANK[ds.s] : -1; }, ''],
     ['ip', 'IP', (a) => firstIP(a.facts.ips), 'opt'],
     ['os', 'OS', (a) => (isVirtual(a) ? '~virtual' : isLocal(a) ? '~local' : osShort(a.facts)), 'opt'],
     ['stats', 'Stats', (a) => (isLocal(a) || isVirtual(a) ? -1 : (a.checks?.stats || []).reduce((n, x) => n + (x.s === 'down' ? 10 : 1), 0)), 'opt statcol'],
@@ -1798,7 +1743,7 @@ function DeviceList([, cmd]) {
     let w = -1;
     for (const a of all) {
       if (a.upstream) continue;
-      const ds = a.maint || a.unreach ? null : devState(a);
+      const ds = a.maint || a.unreach ? null : a.dev_state;
       const k = a.unreach ? 2 : a.maint ? 1 : !ds ? -1 : ds.s === 'ok' ? 0 : ds.s === 'att' ? 3 : 4;
       w = Math.max(w, k);
     }
@@ -1835,7 +1780,7 @@ function DeviceList([, cmd]) {
     return html`<tr>
       <td class="nowrap" title="${statusText(a)}${a.below_min ? ` (agent ${a.core_version}, lowest allowed ${a.min_agent})` : ''}">${agentDot(a)}${statusText(a) === 'online' || statusText(a) === '' ? '' : html` <span class="small ${a.maint ? 'c-blue' : a.unreach ? 'c-unr' : statusText(a) === 'unknown' ? 'dim' : a.status === 'pending' || a.status === 'report_only' || a.below_min || statusText(a) === 'waiting' || statusText(a) === 'partly online' || / (service|check)s? down/.test(statusText(a)) ? 'c-amber' : 'c-red'}">${statusText(a)}</span>`}</td>
       <td class="nowrap">${can ? html`<button type="button" class="foldbtn ${open ? 'open' : ''}" data-act="fold" data-id="${a.id}" title="${open ? 'Hide' : 'Show'} its services">${icon('chev')}</button>` : html`<span class="foldsp"></span>`}<a href="${a.upstream ? '#/settings/upstream' : `#/device/${a.id}`}"><b>${a.name}</b></a>${roleIcons(a)}${a.ip_conflicts?.length ? html` <span class="badge sec xs" title="${a.ip_conflicts.map((c) => `IP ${c.ip} is also used by ${c.name}`).join('\n')}">IP also used</span>` : ''}</td>
-      <td class="nowrap">${isVirtual(a) ? html`<span class="dim">—</span>` : stateBadge(devState(a))}</td>
+      <td class="nowrap">${isVirtual(a) ? html`<span class="dim">—</span>` : stateBadge(a.dev_state)}</td>
       <td class="opt small nowrap">${isVirtual(a) ? html`<span class="dim">—</span>` : (f.ips || []).length ? ipLabel(f) : ''}${a.local?.resolved ? html` <span class="dim" title="The address the last check went to">→ ${a.local.resolved}</span>` : ''}</td>
       <td class="opt nowrap" title="${a.below_min || isLocal(a) || isVirtual(a) ? '' : osLabel(f)}">${a.upstream ? html`<span class="dim" title="The internet connection, pinged by the master (Settings → Upstream)">upstream</span>` : isVirtual(a) ? html`<span class="dim" title="Virtual device: not checked">virtual</span>` : isLocal(a) ? html`<span class="dim" title="Monitored by the master with a ping; no agent">agentless</span>` : a.below_min ? html`<span class="dim">—</span>` : clipText(osShort(f), 14)}</td>
       <td class="opt nowrap statcol">${isVirtual(a) ? html`<span class="dim">—</span>` : statLetters(a)}</td>
@@ -5609,8 +5554,9 @@ const topoHead = (cur, sub) => html`${subTabs('network', 'topology')}<div class=
   <div class="tabs">${[['lldp', 'LLDP'], ['ports', 'Switchports']].map(([k, l]) => html`<button class="${cur === k ? 'on' : ''}" data-act="topo-tab" data-t="${k}">${l}</button>`)}</div>`;
 const topoTab = (t) => { location.hash = t.dataset.t === 'ports' ? '#/network/topology/ports' : '#/network/topology'; };
 function SwitchPortsPage() {
-  const st = { d: null, q: '', f: 'all', shut: new Set(), open: new Map() };
+  const st = { d: null, q: '', f: 'all', unfolded: new Set(), open: new Map() };
   const openOf = (id) => st.open.get(id) || st.open.set(id, new Set()).get(id);
+  const allOpen = () => st.d.switches.every((x) => st.unfolded.has(x.dev.id));
   // A search shows only what matches: the whole port by its name, else the devices on it.
   function find(p) {
     const q = st.q.toLowerCase(), hit = (...v) => v.some((s) => String(s || '').toLowerCase().includes(q));
@@ -5621,7 +5567,7 @@ function SwitchPortsPage() {
     return devices.length ? { ...p, devices, more: 0, hits: true } : null;
   }
   function block(x) {
-    const s = x.snmp, id = x.dev.id, shut = !st.q && st.shut.has(id);
+    const s = x.snmp, id = x.dev.id, shut = !st.q && !st.unfolded.has(id);
     const ports = s.ports || [], up = ports.filter((p) => p.up).length;
     return html`<div class="panel panel-pad" style="margin-bottom:16px" data-sw="${id}"><div class="row" ${shut ? '' : raw('style="margin-bottom:12px"')}>
       ${st.q ? '' : html`<button class="btn ghost sm iconbtn fold ${shut ? 'shut' : ''}" data-act="sw-fold" title="${shut ? 'Unfold' : 'Fold'}">${icon('chev')}</button>`}
@@ -5639,6 +5585,8 @@ function SwitchPortsPage() {
       return setHTML($('#sp-list'), html`<div class="panel empty"><b>No switch is read over SNMP yet.</b><div style="margin-top:6px">This page needs SNMP. Open a switch and choose <b>Set up SNMP</b>. If a device isn't marked as a switch yet, do that first with <b>More → Edit</b>.</div>
         ${d.without.length ? html`<div style="margin-top:10px">Your switches: ${names(d.without)}</div>` : ''}</div>`);
     }
+    $('#sp-fold').textContent = allOpen() ? 'Close all' : 'Open all';
+    $('#sp-fold').disabled = !!st.q;
     let list = d.switches.map((x) => {
       let rows = (x.snmp.ports || []).filter((p) => st.f === 'all' || (st.f === 'up') === !!p.up);
       if (st.q) rows = rows.map(find).filter(Boolean).sort((a, b) => !!a.uplink - !!b.uplink);
@@ -5656,7 +5604,8 @@ function SwitchPortsPage() {
       el.innerHTML = r(html`${topoHead('ports', 'The ports of your switches and what is connected to them')}
         <div class="notice blue small" style="margin-bottom:14px">The switches report this information over SNMP at 15-minute intervals.</div>
         <div class="toolbar" id="sp-tools" style="display:none"><input type="search" class="search" id="sp-q" placeholder="Search device, MAC, IP, port…">
-          <div class="chips">${[['all', 'All'], ['up', 'Connected'], ['down', 'Not connected']].map(([k, l]) => html`<button class="chip ${k === 'all' ? 'on' : ''}" data-act="sp-f" data-v="${k}">${l}</button>`)}</div></div>
+          <div class="chips">${[['all', 'All'], ['up', 'Connected'], ['down', 'Not connected']].map(([k, l]) => html`<button class="chip ${k === 'all' ? 'on' : ''}" data-act="sp-f" data-v="${k}">${l}</button>`)}</div>
+          <button class="btn sm" id="sp-fold" data-act="sw-fold-all">Open all</button></div>
         <div id="sp-list"><div class="dim">Loading…</div></div>`);
       $('#sp-q').addEventListener('input', (e) => { st.q = e.target.value.trim(); render(); });
     },
@@ -5664,7 +5613,8 @@ function SwitchPortsPage() {
     acts: {
       'topo-tab': topoTab,
       'sp-f': (t) => { st.f = t.dataset.v; for (const b of document.querySelectorAll('[data-act=sp-f]')) b.classList.toggle('on', b === t); render(); },
-      'sw-fold': (t) => { const id = swOf(t); if (!st.shut.delete(id)) st.shut.add(id); render(); },
+      'sw-fold': (t) => { const id = swOf(t); if (!st.unfolded.delete(id)) st.unfolded.add(id); render(); },
+      'sw-fold-all': () => { st.unfolded = new Set(allOpen() ? [] : st.d.switches.map((x) => x.dev.id)); render(); },
       'snmp-more': (t) => { const o = openOf(swOf(t)), p = t.dataset.p; if (!o.delete(p)) o.add(p); render(); },
     },
   };

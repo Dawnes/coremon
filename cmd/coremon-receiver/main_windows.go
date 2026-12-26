@@ -24,6 +24,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"coremon/internal/rcvproto"
 	"coremon/internal/receiver"
 	"coremon/internal/sign"
 )
@@ -78,8 +79,10 @@ const (
 	idPairInfo
 	idExit
 	idVersion
-	idShow
+	idMsgs
 	idBlinkFor
+	idDND
+	idList
 )
 
 const (
@@ -90,6 +93,7 @@ const (
 	cmdResume     = 904
 	cmdDNDHour    = 905
 	cmdDNDDay     = 906
+	cmdMsgs       = 907
 	cmdExit       = 999
 	cmdMsg        = 1000
 )
@@ -109,6 +113,8 @@ type win struct {
 	level string
 	err   bool
 	seq   int64
+	lay   *mainLayout
+	rows  []receiver.Recent
 }
 
 type app struct {
@@ -119,6 +125,8 @@ type app struct {
 	connected bool
 	lastErr   string
 	latest    string
+	health    *rcvproto.Health // nil until the master sent it
+	healthTag string
 	pairRes   *receiver.Pairing
 	pairErr   error
 	fresh     []receiver.Msg
@@ -138,7 +146,8 @@ type app struct {
 	wins             map[uintptr]*win
 	dpi              int
 	font, bold, big  uintptr
-	small            uintptr
+	small, semi      uintptr
+	glyphSm          uintptr
 	glyph, glyphBig  uintptr
 	brushes          map[rgb]uintptr
 	whiteBr, hdrBr   uintptr
@@ -239,6 +248,7 @@ func (a *app) ui() {
 	call(pInitCommonControlsEx, uintptr(unsafe.Pointer(&ic)))
 	a.inst = call(pGetModuleHandle, 0)
 	a.font, a.bold, a.big, a.small = a.mkFont(9, 400), a.mkFont(10, 600), a.mkFont(12, 600), a.mkFont(8, 400)
+	a.semi, a.glyphSm = a.mkFont(9, 600), a.mkFace(9, 400, "Segoe MDL2 Assets")
 	a.glyph, a.glyphBig = a.mkFace(11, 400, "Segoe MDL2 Assets"), a.mkFace(15, 400, "Segoe MDL2 Assets")
 	a.whiteBr = call(pGetSysColorBrush, 5)
 	a.hdrBr = call(pCreateSolidBrush, colorRef(headerBG))
@@ -476,6 +486,7 @@ func (a *app) menu() {
 		if len(msgs) > 0 {
 			add(cmdDismissAll, "Dismiss all", mfString)
 		}
+		add(cmdMsgs, "Messages…", mfString)
 		sep()
 		add(cmdOpen, "Open Coremon", mfString)
 	} else {
@@ -511,13 +522,9 @@ func (a *app) menu() {
 	case cmd == cmdDNDDay:
 		a.setPause(receiver.PauseTomorrow(time.Now()).Unix())
 	case cmd == cmdDismissAll:
-		a.mu.Lock()
-		a.st.Msgs = nil
-		a.save()
-		a.mu.Unlock()
-		a.stopBlink()
-		a.closeKind("msg")
-		a.refresh()
+		a.dismissAll()
+	case cmd == cmdMsgs:
+		a.showMsgs()
 	case cmd >= cmdMsg:
 		if seq, ok := a.menuSeq[cmd]; ok {
 			a.showMsg(seq)
@@ -564,10 +571,13 @@ func (a *app) refresh() {
 	if key, tip := a.iconState(); key != strings.TrimSuffix(a.shownIcon, "-dim") || tip != a.shTip || !a.trayOn {
 		a.tray()
 	}
-	for _, k := range []string{"status", "settings"} {
+	for _, k := range []string{"status", "settings", "dnd"} {
 		if w := a.find(k); w != nil {
 			a.fillStatus(w)
 		}
+	}
+	if w := a.find("msgs"); w != nil {
+		a.fillMsgs(w)
 	}
 }
 
@@ -600,6 +610,7 @@ func (a *app) hiddenProc(h, m, wp, lp uintptr) uintptr {
 	case wmUnpaired:
 		a.refresh()
 		a.closeKind("msg")
+		a.closeKind("msgs")
 		a.showPair()
 		return 0
 	case wmShowMe:
@@ -650,9 +661,11 @@ func (a *app) closeKind(kind string) {
 	}
 }
 
+const winStyle = wsOverlapped | wsCaption | wsSysMenu | wsMinimizeBox
+
 func (a *app) newWin(kind, title string, cw, ch int, corner bool) *win {
 	a.closeKind(kind)
-	style := uintptr(wsOverlapped | wsCaption | wsSysMenu | wsMinimizeBox)
+	style := uintptr(winStyle)
 	r := rect{0, 0, int32(a.s(cw)), int32(a.s(ch))}
 	call(pAdjustWindowRectEx, uintptr(unsafe.Pointer(&r)), style, 0, wsExControlParnt)
 	w, h := r.r-r.l, r.b-r.t
@@ -697,6 +710,8 @@ func (a *app) winProc(h, m, wp, lp uintptr) uintptr {
 		id, code := loword(wp), hiword(wp)
 		if code == 0 || (code == cbnSelChange && (id == idPopups || id == idSound || id == idBlinkFor)) {
 			a.command(w, id)
+		} else if id == idList && code == lbnSelChange {
+			a.pickMsg(w)
 		}
 		return 0
 	case wmCtlColorStat, wmCtlColorEdit:
@@ -709,11 +724,15 @@ func (a *app) winProc(h, m, wp, lp uintptr) uintptr {
 		}
 		return a.whiteBr
 	case wmCtlColorBtn:
-		if w.kind == "status" {
+		if w.kind == "status" || w.kind == "dnd" {
 			return a.brush(a.btnBack(w, lp))
 		}
 	case wmDrawItem:
-		a.drawButton(*(**drawItem)(unsafe.Pointer(&lp)))
+		if d := *(**drawItem)(unsafe.Pointer(&lp)); d.ctlType == odtListBox {
+			a.drawRow(w, d)
+		} else {
+			a.drawButton(d)
+		}
 		return 1
 	case wmPrintClient:
 		a.draw(w, wp)
@@ -776,8 +795,11 @@ func (a *app) draw(w *win, hdc uintptr) {
 		st := rect{0, int32(a.s(headerH)), int32(w.cw), int32(a.s(headerH + 4))}
 		call(pFillRect, hdc, uintptr(unsafe.Pointer(&st)), a.brush(c))
 	}
-	if w.kind == "status" {
-		a.drawMain(hdc)
+	switch w.kind {
+	case "status":
+		a.drawMain(hdc, w.lay)
+	case "dnd":
+		a.drawDND(hdc)
 	}
 }
 
@@ -791,7 +813,7 @@ func (a *app) command(w *win, id int) {
 		click := ""
 		if w.kind == "msg" {
 			a.mu.Lock()
-			if m := a.st.Find(w.seq); m != nil {
+			if m, _ := a.st.Find(w.seq); m != nil {
 				click = m.Click
 			}
 			a.mu.Unlock()
@@ -804,7 +826,10 @@ func (a *app) command(w *win, id int) {
 		a.mu.Unlock()
 		call(pDestroyWindow, w.hwnd)
 		a.refresh()
-	case w.kind == "status" || w.kind == "settings":
+	case w.kind == "msgs" && id == idDismiss:
+		a.dismissAll()
+	case w.kind == "msgs" && id == idOK && call(pGetFocus) == w.ctrl[idList] && a.openPicked(w):
+	case w.kind != "msg" && w.kind != "pair":
 		a.statusCommand(w, id)
 	}
 }
@@ -872,6 +897,7 @@ func (a *app) pairDone() {
 	if err == nil && p != nil {
 		a.st.Unpaired()
 		a.st.Pairing, a.st.LastAddr = p, p.Address
+		a.health, a.healthTag = nil, ""
 		a.save()
 	}
 	a.mu.Unlock()
@@ -909,22 +935,20 @@ func (a *app) check(w *win, id int, text string, on bool, y, cw int) {
 	}
 }
 
-// showStatus is the main window: status, updates and Do Not Disturb.
+// showStatus is the main window: messages, the health bar and updates.
 func (a *app) showStatus() {
 	if w := a.find("status"); w != nil {
 		a.fillStatus(w)
 		a.show(w, 0)
 		return
 	}
-	w := a.newWin("status", "Coremon Receiver", 460, 380, true)
-	a.ctl(w, idShow, "BUTTON", "Show", wsTabStop, 0, 356, 102, 72, 28, a.font)
+	w := a.newWin("status", "Coremon Receiver", 460, 330, true)
+	a.ctl(w, idMsgs, "BUTTON", "Messages", wsTabStop, 0, 342, 102, 84, 28, a.font)
 	a.ctl(w, idUpd, "STATIC", "", ssNoPrefix, 0, 22, 214, 290, 22, a.font)
 	a.ctl(w, idInstall, "BUTTON", "Install update", wsTabStop, 0, 320, 210, 120, 28, a.font)
-	a.ctl(w, idPauseHour, "BUTTON", "1 hour", wsTabStop, 0, 52, 280, 96, 26, a.font)
-	a.ctl(w, idPauseDay, "BUTTON", "Until tomorrow", wsTabStop, 0, 154, 280, 120, 26, a.font)
-	a.ctl(w, idResume, "BUTTON", "Turn off", wsTabStop, 0, 280, 280, 90, 26, a.font)
 	a.ctl(w, idOpen, "BUTTON", "Open Coremon", wsTabStop|bsOwnerDraw, 0, 20, 334, 124, 30, a.font)
-	a.ctl(w, idSettings, "BUTTON", "Settings…", wsTabStop, 0, 152, 334, 100, 30, a.font)
+	a.ctl(w, idSettings, "BUTTON", "Settings…", wsTabStop, 0, 152, 334, 90, 30, a.font)
+	a.ctl(w, idDND, "BUTTON", "DND", wsTabStop, 0, 250, 334, 60, 30, a.font)
 	ok := a.ctl(w, idOK, "BUTTON", "Close", wsTabStop|bsDefPush, 0, 340, 334, 100, 30, a.font)
 	a.fillStatus(w)
 	a.show(w, ok)
@@ -972,10 +996,15 @@ func onOff(b bool) uintptr {
 	return 0
 }
 
-// fillStatus updates the main window or the settings window.
+// fillStatus updates the main, settings or Do Not Disturb window.
 func (a *app) fillStatus(w *win) {
+	if w.kind == "dnd" {
+		call(pEnableWindow, w.ctrl[idResume], onOff(a.mainView().dnd != ""))
+		call(pInvalidateRect, w.hwnd, 0, 1)
+		return
+	}
 	a.mu.Lock()
-	set, latest := a.st.Settings, a.latest
+	latest := a.latest
 	paired := a.st.Pairing != nil
 	addr := ""
 	if paired {
@@ -1003,10 +1032,12 @@ func (a *app) fillStatus(w *win) {
 	vis := func(id int, on bool) {
 		call(pShowWindow, w.ctrl[id], map[bool]uintptr{true: swShow, false: swHide}[on])
 	}
-	vis(idInstall, !busy && paired && newer && releaseKey != "")
-	vis(idShow, v.msgs > 0)
+	install := !busy && paired && newer && releaseKey != ""
+	vis(idInstall, install)
+	vis(idUpd, upd != "")
+	vis(idMsgs, paired)
+	a.place(w, a.layout(w, v, install || upd != ""))
 	call(pEnableWindow, w.ctrl[idOpen], onOff(paired))
-	call(pEnableWindow, w.ctrl[idResume], onOff(set.Paused(time.Now())))
 	call(pInvalidateRect, w.hwnd, 0, 1)
 }
 
@@ -1014,14 +1045,18 @@ type mainView struct {
 	key, head, reason, glyph string
 	addr, pc                 string
 	msgs                     int
-	dnd                      string
-	dndOn                    bool
+	paired                   bool
+	dnd                      string // Do Not Disturb until this time
+	health                   *rcvproto.Health
 }
 
 func (a *app) mainView() mainView {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	v := mainView{key: "grey", glyph: "\uE711", pc: a.host, msgs: len(a.st.Msgs)}
+	v := mainView{key: "grey", glyph: "\uE711", pc: a.host, msgs: len(a.st.Msgs), paired: a.st.Pairing != nil, dnd: a.dndUntil()}
+	if a.connected && v.paired {
+		v.health = a.health
+	}
 	reason := "Connecting…"
 	if a.lastErr != "" {
 		reason = a.lastErr
@@ -1044,11 +1079,6 @@ func (a *app) mainView() mainView {
 			v.head, v.reason = "Not connected", reason
 		}
 	}
-	if s := a.st.Settings; s.Paused(time.Now()) {
-		v.dndOn, v.dnd = true, " · until "+shortTime(s.PauseUntil)+": no pop-ups, sound or blinking"
-	} else {
-		v.dnd = " · off"
-	}
 	return v
 }
 
@@ -1065,15 +1095,18 @@ var (
 	dndOn  = [2]rgb{hexRGB(0xede9fe), hexRGB(0xa78bfa)}
 )
 
-func (a *app) drawMain(hdc uintptr) {
+func (a *app) drawMain(hdc uintptr, l *mainLayout) {
+	if l == nil {
+		return
+	}
 	v := a.mainView()
 	cc := cardColors[v.key]
 	roundBox(hdc, a.r(20, 84, 440, 148), cc[0], cc[1], a.s(12))
 	disc(hdc, a.r(34, 96, 74, 136), trayTiles[v.key])
 	a.text(hdc, v.glyph, a.glyphBig, white, a.r(34, 96, 74, 136), dtCenter)
 	textR := 440 - 14
-	if v.msgs > 0 {
-		textR = 348
+	if v.paired {
+		textR = 334
 	}
 	if v.reason == "" {
 		a.text(hdc, v.head, a.big, cc[2], a.r(88, 84, textR, 148), 0)
@@ -1081,32 +1114,27 @@ func (a *app) drawMain(hdc uintptr) {
 		a.text(hdc, v.head, a.big, cc[2], a.r(88, 92, textR, 116), 0)
 		a.text(hdc, v.reason, a.font, hexRGB(0x4b5563), a.r(88, 116, textR, 136), 0)
 	}
-	grey, ink := hexRGB(0x6b7280), hexRGB(0x1f2937)
-	a.text(hdc, "\uE774", a.glyph, grey, a.r(22, 160, 42, 182), dtCenter)
-	a.text(hdc, v.addr, a.font, ink, a.r(50, 160, 440, 182), 0)
-	a.text(hdc, "\uE7F4", a.glyph, grey, a.r(22, 184, 42, 206), dtCenter)
-	a.text(hdc, v.pc, a.font, ink, a.r(50, 184, 440, 206), 0)
-	dc := dndOff
-	if v.dndOn {
-		dc = dndOn
+	a.drawBar(hdc, l)
+	row := func(y int, glyph, s string, gc, c rgb) {
+		b := int32(y + a.s(22))
+		a.text(hdc, glyph, a.glyph, gc, rect{int32(a.s(22)), int32(y), int32(a.s(42)), b}, dtCenter)
+		a.text(hdc, s, a.font, c, rect{int32(a.s(50)), int32(y), int32(a.s(440)), b}, 0)
 	}
-	roundBox(hdc, a.r(20, 246, 440, 314), dc[0], dc[1], a.s(12))
-	violet := hexRGB(0x4c1d95)
-	a.text(hdc, "\uE708", a.glyph, violet, a.r(30, 252, 48, 276), dtCenter)
-	tw := a.textWidth(hdc, "Do Not Disturb", a.bold)
-	a.text(hdc, "Do Not Disturb", a.bold, violet, a.r(52, 252, 430, 276), 0)
-	r := a.r(0, 252, 430, 276)
-	r.l = int32(a.s(52)) + tw
-	a.text(hdc, v.dnd, a.font, hexRGB(0x6d28d9), r, 0)
+	row(l.addrY, "\uE774", v.addr, greyInk, ink)
+	row(l.pcY, "\uE7F4", v.pc, greyInk, ink)
+	if v.dnd != "" && l.dndY != 0 {
+		violet := hexRGB(0x6d28d9)
+		row(l.dndY, "\uE708", "Do Not Disturb until "+v.dnd, violet, violet)
+	}
 }
 
 // btnBack is the colour behind a button of the main window.
 func (a *app) btnBack(w *win, h uintptr) rgb {
 	switch h {
-	case w.ctrl[idShow]:
+	case w.ctrl[idMsgs]:
 		return cardColors[a.mainView().key][0]
 	case w.ctrl[idPauseHour], w.ctrl[idPauseDay], w.ctrl[idResume]:
-		if a.mainView().dndOn {
+		if a.mainView().dnd != "" {
 			return dndOn[0]
 		}
 		return dndOff[0]
@@ -1199,16 +1227,10 @@ func (a *app) statusCommand(w *win, id int) {
 			call(pDestroyWindow, w.hwnd)
 			a.showPair()
 		}
-	case idShow:
-		a.mu.Lock()
-		var seq int64
-		if n := len(a.st.Msgs); n > 0 {
-			seq = a.st.Msgs[n-1].Seq
-		}
-		a.mu.Unlock()
-		if seq != 0 {
-			a.showMsg(seq)
-		}
+	case idMsgs:
+		a.showMsgs()
+	case idDND:
+		a.showDND()
 	case idExit:
 		if messageBox(w.hwnd, "Exit Coremon Receiver? You won't get notifications until it is started again.", "Coremon Receiver", mbYesNo|mbIconQ) == idYes {
 			call(pPostQuitMessage, 0)
@@ -1242,7 +1264,7 @@ func (a *app) unpair(w *win) {
 
 func (a *app) showMsg(seq int64) {
 	a.mu.Lock()
-	m := a.st.Find(seq)
+	m, waiting := a.st.Find(seq)
 	a.mu.Unlock()
 	if m == nil {
 		return
@@ -1253,9 +1275,13 @@ func (a *app) showMsg(seq int64) {
 	body := strings.ReplaceAll(strings.ReplaceAll(m.Body, "\r\n", "\n"), "\n", "\r\n")
 	a.ctl(w, idBody, "EDIT", body, esMultiline|esReadOnly|esAutoVScroll|wsVScroll|wsTabStop, wsExClientEdge, 20, 124, 420, 150, a.font)
 	a.ctl(w, idOpen, "BUTTON", "Open in Coremon", wsTabStop, 0, 20, 288, 140, 30, a.font)
-	d := a.ctl(w, idDismiss, "BUTTON", "Dismiss", wsTabStop|bsDefPush, 0, 254, 288, 90, 30, a.font)
-	a.ctl(w, idCancel, "BUTTON", "Close", wsTabStop, 0, 350, 288, 90, 30, a.font)
-	a.show(w, d)
+	if waiting {
+		d := a.ctl(w, idDismiss, "BUTTON", "Dismiss", wsTabStop|bsDefPush, 0, 254, 288, 90, 30, a.font)
+		a.ctl(w, idCancel, "BUTTON", "Close", wsTabStop, 0, 350, 288, 90, 30, a.font)
+		a.show(w, d)
+		return
+	}
+	a.show(w, a.ctl(w, idCancel, "BUTTON", "Close", wsTabStop|bsDefPush, 0, 350, 288, 90, 30, a.font))
 }
 
 // ---- self-update ----
@@ -1424,7 +1450,7 @@ func (a *app) pollLoop() {
 	for {
 		ctx, cancel := context.WithCancel(context.Background())
 		a.mu.Lock()
-		p, after := a.st.Pairing, a.st.After
+		p, after, have := a.st.Pairing, a.st.After, a.healthTag
 		a.cancel = cancel
 		a.mu.Unlock()
 		if p == nil {
@@ -1446,7 +1472,7 @@ func (a *app) pollLoop() {
 			}
 			hc, hcFor = c, p
 		}
-		res, err := receiver.Poll(ctx, hc, p, after, quick, a.host, version)
+		res, err := receiver.Poll(ctx, hc, p, after, have, quick, a.host, version)
 		stopped := ctx.Err() != nil
 		cancel()
 		quick = err != nil || stopped
@@ -1476,13 +1502,16 @@ func (a *app) pollLoop() {
 					a.fresh = append(a.fresh, fresh...)
 				}
 			}
-			newLatest := res.Latest != a.latest
+			news := res.Latest != a.latest || res.Tag != a.healthTag
 			a.latest = res.Latest
+			if a.st.Pairing == p {
+				a.health, a.healthTag = res.Health, res.Tag
+			}
 			a.mu.Unlock()
 			a.setConn(true, "")
 			if len(fresh) > 0 {
 				postMsg(a.hwnd, wmNew, 0, 0)
-			} else if newLatest {
+			} else if news {
 				postMsg(a.hwnd, wmState, 0, 0)
 			}
 		}

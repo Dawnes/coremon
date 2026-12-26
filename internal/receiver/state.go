@@ -1,6 +1,7 @@
 package receiver
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -9,7 +10,10 @@ import (
 	"time"
 )
 
-const keepMsgs = 100
+const (
+	keepMsgs   = 100
+	keepRecent = 10
+)
 
 type State struct {
 	Pairing  *Pairing `json:"pairing,omitempty"`
@@ -17,6 +21,7 @@ type State struct {
 	TokenEnc string   `json:"token,omitempty"` // protected with the Windows user's key (DPAPI)
 	After    int64    `json:"after"`
 	Msgs     []Msg    `json:"msgs,omitempty"` // waiting, oldest first
+	Old      []Msg    `json:"old,omitempty"`  // dismissed, oldest first
 	Settings Settings `json:"settings"`
 }
 
@@ -132,18 +137,60 @@ func (st *State) Add(msgs []Msg) []Msg {
 	return fresh
 }
 
+// Dismiss moves a waiting message to the dismissed ones.
 func (st *State) Dismiss(seq int64) {
-	st.Msgs = slices.DeleteFunc(st.Msgs, func(m Msg) bool { return m.Seq == seq })
+	st.Msgs = slices.DeleteFunc(st.Msgs, func(m Msg) bool {
+		if m.Seq == seq {
+			st.Old = append(st.Old, m)
+		}
+		return m.Seq == seq
+	})
+	st.trimOld()
 }
 
-func (st *State) Find(seq int64) *Msg {
-	for i := range st.Msgs {
-		if st.Msgs[i].Seq == seq {
-			m := st.Msgs[i]
-			return &m
+func (st *State) DismissAll() {
+	st.Old = append(st.Old, st.Msgs...)
+	st.Msgs = nil
+	st.trimOld()
+}
+
+func (st *State) trimOld() {
+	slices.SortFunc(st.Old, func(a, b Msg) int { return cmp.Compare(a.Seq, b.Seq) })
+	if n := len(st.Old) - keepRecent; n > 0 {
+		st.Old = slices.Clone(st.Old[n:])
+	}
+}
+
+// Find returns a message and whether it still waits.
+func (st *State) Find(seq int64) (*Msg, bool) {
+	for i, l := range [][]Msg{st.Msgs, st.Old} {
+		for _, m := range l {
+			if m.Seq == seq {
+				return &m, i == 0
+			}
 		}
 	}
-	return nil
+	return nil, false
+}
+
+type Recent struct {
+	Msg
+	Waiting bool
+}
+
+// Recent is the last 10 messages, newest first, and any older one that still
+// waits.
+func (st *State) Recent() []Recent {
+	var out []Recent
+	for _, m := range st.Msgs {
+		out = append(out, Recent{m, true})
+	}
+	for _, m := range st.Old {
+		out = append(out, Recent{m, false})
+	}
+	slices.SortFunc(out, func(a, b Recent) int { return cmp.Compare(b.Seq, a.Seq) })
+	n := 0
+	return slices.DeleteFunc(out, func(m Recent) bool { n++; return n > keepRecent && !m.Waiting })
 }
 
 // Level is red when a High or Urgent message waits, amber for any other, else "".
@@ -158,7 +205,7 @@ func (st *State) Level() string {
 	return lv
 }
 
-// Unpaired forgets the master; waiting messages go with it.
+// Unpaired forgets the master; its messages go with it.
 func (st *State) Unpaired() {
-	st.Pairing, st.TokenEnc, st.After, st.Msgs = nil, "", 0, nil
+	st.Pairing, st.TokenEnc, st.After, st.Msgs, st.Old = nil, "", 0, nil, nil
 }

@@ -83,6 +83,7 @@ type agentView struct {
 	wiring
 	SNMPPorts int       `json:"snmp_ports,omitempty"` // a switch read over SNMP: how many ports it has
 	Connected []connRef `json:"connected,omitempty"`  // device page of a switch: what is on it
+	DevState  *devState `json:"dev_state,omitempty"`
 }
 
 func (s *Server) setVia(v *agentView, via string, down, full bool) {
@@ -178,6 +179,7 @@ func (s *Server) view(a *Agent, full bool) agentView {
 		v.Features, v.Updates, v.OSSupport, v.State, v.StateAt, v.Vulns = []string{}, nil, nil, nil, nil, nil
 		v.AgentReport, v.IsMaster = false, false
 	}
+	v.DevState = v.state()
 	return v
 }
 
@@ -218,6 +220,21 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 func (s *Server) buildOverview() []byte {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
+	agents, virtuals, active := s.deviceViews()
+	s.sortViews(agents)
+	up := s.upstreamView()
+	b, _ := json.Marshal(map[string]any{
+		"agents": agents, "groups": s.st.st.Groups, "active_jobs": active, "server_time": time.Now().Unix(),
+		"settings": s.st.st.Settings, "repo": s.repo.summary(),
+		"virtuals": virtuals, "upstream": up, "gateway": s.gateway(), "health": totalsOf(agents, virtuals, up),
+		"agent_max": maxAgentDevices, "via_tips": s.tipLinks(),
+	})
+	return b
+}
+
+// deviceViews: every device as the overview shows it, and the number of open
+// jobs. The caller holds s.st.mu.
+func (s *Server) deviceViews() ([]agentView, []virtualView, int) {
 	active := 0
 	s.ovBusy = map[string]int{}
 	for _, j := range s.st.st.Jobs {
@@ -234,14 +251,7 @@ func (s *Server) buildOverview() []byte {
 	for _, d := range s.st.st.Locals {
 		agents = append(agents, s.localDeviceView(d, false))
 	}
-	s.sortViews(agents)
-	b, _ := json.Marshal(map[string]any{
-		"agents": agents, "groups": s.st.st.Groups, "active_jobs": active, "server_time": time.Now().Unix(),
-		"settings": s.st.st.Settings, "repo": s.repo.summary(),
-		"virtuals": s.virtualViews(), "upstream": s.upstreamView(), "gateway": s.gateway(),
-		"agent_max": maxAgentDevices, "via_tips": s.tipLinks(),
-	})
-	return b
+	return agents, s.virtualViews(), active
 }
 
 func (s *Server) agentOr404(w http.ResponseWriter, r *http.Request) *Agent {

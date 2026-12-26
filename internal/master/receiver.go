@@ -378,14 +378,25 @@ func (s *Server) handleReceiverPoll(w http.ResponseWriter, r *http.Request) {
 		}
 		rc.mu.Unlock()
 	}()
-	if wait {
-		t := time.NewTimer(receiverPollWait)
-		select {
-		case <-ch:
-		case <-t.C:
-		case <-r.Context().Done():
+	bar, tag := s.healthNow()
+	if has := r.URL.Query()["health"]; wait && (len(has) == 0 || has[0] == tag) {
+		t, tick := time.NewTimer(receiverPollWait), time.NewTicker(healthEvery)
+		for wait {
+			select {
+			case <-tick.C:
+				if b, now := s.healthNow(); now != tag {
+					bar, tag = b, now
+					wait = false
+				}
+				continue
+			case <-ch:
+			case <-t.C:
+			case <-r.Context().Done():
+			}
+			wait = false
 		}
 		t.Stop()
+		tick.Stop()
 	}
 	rc.mu.Lock()
 	a = rc.app(id)
@@ -402,7 +413,7 @@ func (s *Server) handleReceiverPoll(w http.ResponseWriter, r *http.Request) {
 		latest = o.Version
 	}
 	s.idx.mu.Unlock()
-	writeJSON(w, map[string]any{"msgs": msgs, "master": s.cfg.Version, "receiver": latest})
+	writeJSON(w, map[string]any{"msgs": msgs, "master": s.cfg.Version, "receiver": latest, "health": bar, "health_tag": tag})
 }
 
 func (s *Server) handleReceiverUnpair(w http.ResponseWriter, r *http.Request) {

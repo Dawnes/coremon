@@ -262,14 +262,17 @@ func authed(ctx context.Context, p *Pairing, method, path string, host, version 
 }
 
 type PollResult struct {
-	Msgs   []Msg  `json:"msgs"`
-	Latest string `json:"receiver"` // newest Receiver the master knows of
+	Msgs   []Msg            `json:"msgs"`
+	Latest string           `json:"receiver"` // newest Receiver the master knows of
+	Health *rcvproto.Health `json:"health"`
+	Tag    string           `json:"health_tag"` // changes with the health bar
 }
 
-// Poll waits up to about 50 seconds for messages newer than after; with
+// Poll waits up to about 50 seconds for messages newer than after, or for a
+// health bar other than the one with tag have; with
 // quick the master answers at once (right after a start or a reconnect).
-func Poll(ctx context.Context, hc *http.Client, p *Pairing, after int64, quick bool, host, version string) (*PollResult, error) {
-	q := "/api/receiver/poll?after=" + strconv.FormatInt(after, 10)
+func Poll(ctx context.Context, hc *http.Client, p *Pairing, after int64, have string, quick bool, host, version string) (*PollResult, error) {
+	q := "/api/receiver/poll?after=" + strconv.FormatInt(after, 10) + "&health=" + url.QueryEscape(have)
 	if quick {
 		q += "&wait=0"
 	}

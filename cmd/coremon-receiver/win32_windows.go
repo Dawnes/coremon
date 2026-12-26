@@ -36,6 +36,13 @@ var (
 	pGetWindowText           = user32.NewProc("GetWindowTextW")
 	pGetWindowTextLength     = user32.NewProc("GetWindowTextLengthW")
 	pFindWindow              = user32.NewProc("FindWindowW")
+	pGetDC                   = user32.NewProc("GetDC")
+	pReleaseDC               = user32.NewProc("ReleaseDC")
+	pGetWindowRect           = user32.NewProc("GetWindowRect")
+	pScreenToClient          = user32.NewProc("ScreenToClient")
+	pSetWindowPos            = user32.NewProc("SetWindowPos")
+	pGetKeyState             = user32.NewProc("GetKeyState")
+	pGetFocus                = user32.NewProc("GetFocus")
 	pGetAncestor             = user32.NewProc("GetAncestor")
 	pCreatePopupMenu         = user32.NewProc("CreatePopupMenu")
 	pAppendMenu              = user32.NewProc("AppendMenuW")
@@ -169,6 +176,23 @@ const (
 	bmGetCheck   = 0x00F0
 	bmSetCheck   = 0x00F1
 	ssEtchedHorz = 0x0010
+
+	wsBorder        = 0x00800000
+	lbsNotify       = 0x0001
+	lbsOwnerDraw    = 0x0010
+	lbsHasStrings   = 0x0040
+	lbsNoIntegral   = 0x0100
+	lbAddString     = 0x0180
+	lbResetContent  = 0x0184
+	lbSetCurSel     = 0x0186
+	lbGetCurSel     = 0x0188
+	lbSetItemHeight = 0x01A0
+	lbnSelChange    = 1
+	odtListBox      = 2
+
+	swpNoSize     = 0x0001
+	swpNoZOrder   = 0x0004
+	swpNoActivate = 0x0010
 
 	mfString    = 0x0000
 	mfGrayed    = 0x0001

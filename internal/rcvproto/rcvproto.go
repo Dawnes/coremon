@@ -55,6 +55,25 @@ func ValidNonce(n string) bool {
 	return err == nil
 }
 
+// Health is the health bar: how many devices are in each state, and what
+// there is to do.
+type Health struct {
+	Total       int `json:"total"`
+	OK          int `json:"ok"`
+	Attention   int `json:"att"`
+	Problem     int `json:"prob"`
+	Down        int `json:"down"`
+	Unreachable int `json:"unr"`
+	Maint       int `json:"maint"`
+	Unknown     int `json:"unk"`
+
+	Updates  int    `json:"updates"`
+	Security int    `json:"security"`
+	Reboots  int    `json:"reboots"`
+	Net      string `json:"net,omitempty"`       // the name of the internet connection, when it is shown
+	NetState string `json:"net_state,omitempty"` // wait, ok, partial or down
+}
+
 // Level is the tray colour of a message: red for High and Urgent, else amber.
 func Level(prio int) string {
 	if prio >= 4 {

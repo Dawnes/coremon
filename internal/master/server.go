@@ -103,6 +103,7 @@ type Server struct {
 	ports         portState
 	snmp          snmpStates
 	ov            ovCache
+	health        healthCache
 	ovBusy        map[string]int // open jobs per agent while the overview is built; guarded by st.mu
 	pinger        pingFunc
 	svcCheck      svcCheckFunc

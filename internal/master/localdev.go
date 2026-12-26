@@ -392,6 +392,7 @@ func (s *Server) localDeviceView(d *LocalDevice, full bool) agentView {
 	}
 	v.Conflicts = s.localConflicts(d)
 	s.setVia(&v, d.Via, d.Maint == nil && lv.Checked && !lv.Up, full)
+	v.DevState = v.state()
 	return v
 }
 
