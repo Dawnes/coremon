@@ -59,6 +59,7 @@ const ICONS = {
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   send: '<path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4 18-7Z"/>',
   terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',
+  switch: '<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 14v-3M10 14v-3M14 14v-3M18 14v-3"/>',
   network: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/>',
 };
 const icon = (n) => raw(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`);
@@ -597,7 +598,7 @@ const NAV = [
 ];
 const SUBNAV = {
   devices: () => [['cards', 'Cards'], ['list', 'List'], ['grouping', 'Grouping'], ['apps', 'Applications'], ['map', 'Map']],
-  network: () => [['list', 'List'], ['matrix', 'Matrix'], ['macs', 'MAC Addresses'], ...(canChange() ? [['reach', 'Reachabilitizer']] : [])],
+  network: () => [['list', 'List'], ['matrix', 'Matrix'], ['macs', 'MAC Addresses'], ...(canChange() ? [['lldp', 'LLDP'], ['reach', 'Reachabilitizer']] : [])],
   about: () => [['about', 'About'], ['license', 'License']],
   activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
   reporting: () => [['top', 'Top lists'], ['health', 'Health']],
@@ -634,7 +635,7 @@ const navOpen = {
 function navItems() {
   const [active, sub] = currentRoute(), open = navOpen.get();
   return html`${NAV.filter(([h]) => h !== 'reporting' || canChange()).map(([h, ic, lbl]) => html`<a href="#/${h}" class="${active === h ? 'active' : ''} ${open.has(h) ? '' : 'shut'}" data-act="nav-fold" data-sec="${h}" aria-expanded="${open.has(h)}">${icon(ic)}<span class="lbl">${lbl}</span>${h === 'devices' ? html`<span id="nav-pending-main"></span>` : ''}${SUBNAV[h] ? html`<span class="chev">${icon('down')}</span>` : ''}</a>
-          ${SUBNAV[h] ? html`<div class="subnav ${open.has(h) ? '' : 'folded'}" data-sec="${h}">${SUBNAV[h]().map(([k, l]) => html`<a href="#/${h}/${k}" class="${active === h && sub === k ? 'active' : ''}">${l}${h === 'devices' && k === 'list' ? html`<span id="nav-pending"></span>` : ''}</a>`)}</div>` : ''}`)}
+          ${SUBNAV[h] ? html`<div class="subnav ${open.has(h) ? '' : 'folded'}" data-sec="${h}">${SUBNAV[h]().map(([k, l]) => html`<a href="#/${h}/${k}" class="${active === h && sub === k ? 'active' : ''}">${l}${h === 'devices' && k === 'list' ? html`<span id="nav-pending"></span>` : h === 'devices' && k === 'map' ? html`<span id="nav-tips"></span>` : ''}</a>`)}</div>` : ''}`)}
           <a href="#/account" class="mobonly ${active === 'account' ? 'active' : ''}" title="My Account">${icon('user')}</a>`;
 }
 function renderNav() {
@@ -664,6 +665,13 @@ function setPending(n) {
     const el = $(id);
     if (el) { el.className = n ? cls : ''; el.textContent = n ? String(n) : ''; el.title = n ? `${n} device${n === 1 ? '' : 's'} waiting for approval` : ''; }
   }
+  setTips(tipCount);
+}
+let tipCount = 0;
+function setTips(n) {
+  tipCount = canChange() ? n || 0 : 0;
+  const el = $('#nav-tips');
+  if (el) { el.className = tipCount ? 'count' : ''; el.textContent = tipCount || ''; el.title = tipCount ? `${tipCount} possible connection${tipCount === 1 ? '' : 's'} to review` : ''; }
 }
 
 function route() {
@@ -679,7 +687,7 @@ function route() {
     activity: { jobs: Jobs, probes: RemoteProbes, notifications: NotifyLog, audit: Audit },
     reporting: { top: TopLists, health: HealthReport },
     devices: { cards: Dashboard, list: DeviceList, grouping: GroupingPage, apps: AppList, map: MapPage },
-    network: { list: NetListPage, matrix: NetMapPage, macs: NetMacPage, reach: ReachPage },
+    network: { list: NetListPage, matrix: NetMapPage, macs: NetMacPage, lldp: NetLLDPPage, reach: ReachPage },
     about: { about: AboutPage, license: LicensePage },
   };
   const views = { device: (p) => (/^l_/.test(p[0]) ? LocalPage(p) : /^v_/.test(p[0]) ? VirtualPage(p) : AgentPage(p)), account: SettingsAccount };
@@ -822,9 +830,56 @@ function statLetters(a) {
   const what = { d: 'Disk space', m: 'Memory', c: 'CPU load' };
   return html`<span class="stl">${S.map((x) => html`<span class="${a.maint ? 'unk' : x.s}" title="${what[x.k] || x.k} is monitored">${x.k.toUpperCase()}</span>`)}</span>`;
 }
+const swIcon = (a) => (a?.switch ? html`<span class="swico" title="Switch">${icon('switch')}</span>` : '');
+const viaText = (a) => `${a.via.name}${a.via_port ? `, port ${a.via_port}` : ''}`;
+// The Port field only shows while a switch is chosen (see the change listener below).
+function portField(ov, a, inline) {
+  const sw = [...(ov?.agents || []), ...(ov?.virtuals || [])].filter((x) => x.switch).map((x) => x.id), cur = a?.via?.id || '';
+  const inp = html`<input type="text" name="via_port" value="${a?.via_port || ''}" maxlength="32" placeholder="${inline ? 'Port (optional)' : 'e.g. 7 or gi0/7'}" autocomplete="off" spellcheck="false" ${inline ? raw('style="width:140px"') : ''}>`;
+  return html`<label class="${inline ? '' : 'field'} viaport" data-sw="${sw.join(' ')}" data-cur="${cur}" ${sw.includes(cur) ? '' : 'hidden'}>${inline ? '' : 'Port (optional)'}${inp}</label>`;
+}
+const viaFields = (ov, a) => html`<div class="viarow"><div class="field">Connected via${pick('via', viaItems(ov, a?.id), a?.via?.id || '')}</div>${portField(ov, a)}</div>`;
+const switchFields = (a, inline) => html`<label class="checkrow"><input type="checkbox" name="sw" ${a?.switch ? 'checked' : ''}> This device is a switch</label>
+  <label class="${inline ? '' : 'field'} swports" ${a?.switch ? '' : 'hidden'}>${inline ? '' : 'Number of ports (optional)'}<input type="number" name="swports" min="1" max="512" value="${a?.switch_ports || ''}" ${inline ? raw('placeholder="Ports (optional)" style="width:150px"') : ''}></label>`;
+const wireBody = (f) => ({ via: f.via.value, via_port: f.via_port.value.trim(), switch: f.sw.checked, switch_ports: f.sw.checked ? +f.swports.value || 0 : 0 });
+document.addEventListener('change', (e) => {
+  const x = e.target, f = x.form;
+  if (!f) return;
+  if (x.name === 'sw' && f.swports) f.swports.closest('.swports').hidden = !x.checked;
+  if (x.name === 'via' && f.via_port) {
+    const box = f.via_port.closest('.viaport');
+    box.hidden = !box.dataset.sw.split(' ').includes(x.value) || !x.value;
+    f.via_port.value = x.value === box.dataset.cur ? f.via_port.defaultValue : '';
+  }
+});
+async function unmarkOK(ov, a, f) {
+  if (!a?.switch || f.sw.checked) return true;
+  const n = [...ov.agents, ...(ov.virtuals || [])].filter((x) => x.via?.id === a.id && x.via_port).length;
+  return !n || confirmBox('No longer a switch?', `The port${n === 1 ? '' : 's'} of ${nOf(n, 'device')} connected via ${a.name} ${n === 1 ? 'is' : 'are'} cleared. The connections stay.`, { okText: 'Clear the ports', danger: true });
+}
+function switchPanel(a) {
+  if (!a.switch) return '';
+  const cmp = (x, y) => String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' });
+  const list = [...(a.connected || [])].sort((x, y) => !x.port - !y.port || cmp(x.port || '', y.port || '') || cmp(x.name, y.name));
+  const count = {};
+  for (const x of list) if (x.port) count[x.port.toLowerCase()] = (count[x.port.toLowerCase()] || 0) + 1;
+  // gi0/7 is port 7; SFP1 and te1/0/1 are not port 1.
+  const num = (p) => +(/^(?:p|ge|gi|g|fa|e|eth|(?:bridge\/)?ether|lan)?[\d/.:]*?(\d+)$/i.exec(p || '')?.[1] || 0);
+  const used = new Set(list.map((x) => num(x.port))), free = [];
+  for (let i = 1; i <= (a.switch_ports || 0); i++) {
+    if (used.has(i)) continue;
+    const r = free.at(-1);
+    if (r && r[1] === i - 1) r[1] = i; else free.push([i, i]);
+  }
+  return html`<div class="panel panel-pad" style="margin-bottom:16px"><h2 style="margin:0 0 8px">Ports</h2>
+    ${list.length ? html`<div class="tblwrap"><table class="tbl"><tbody>${list.map((x) => html`<tr><td class="w1 nowrap mono">${x.port || html`<span class="dim" title="Port not set">—</span>`}</td>
+      <td><a href="#/device/${x.id}"><b>${x.name}</b></a>${x.port && count[x.port.toLowerCase()] > 1 ? html` <span class="badge mute xs">shared port</span>` : ''}</td><td class="muted">${x.kind}</td></tr>`)}</tbody></table></div>`
+      : html`<div class="dim small">No devices are connected via it.</div>`}
+    ${a.switch_ports ? html`<div class="dim small" style="margin-top:10px">${free.length ? `Free, as far as Coremon knows: ${free.map(([x, y]) => (x === y ? x : `${x}–${y}`)).join(', ')}` : 'No free ports'} (of ${a.switch_ports})</div>` : ''}</div>`;
+}
 function viaLine(a) {
   const ch = [...(a.via_chain || [])].reverse();
-  return html`<div class="sub">Connected via ${ch.length ? ch.map((x, i) => html`${i ? ' › ' : ''}<a href="#/device/${x.id}">${x.name}</a>`) : html`<span class="dim">none</span>`}</div>`;
+  return html`<div class="sub">Connected via ${ch.length ? ch.map((x, i) => html`${i ? ' › ' : ''}<a href="#/device/${x.id}">${x.name}</a>`) : html`<span class="dim">none</span>`}${a.via && a.via_port ? `, port ${a.via_port}` : ''}</div>`;
 }
 function ledRow(a, consoleWhy) {
   const led = (cls, txt, tip) => html`<span class="led ${cls}" title="${tip}"><i></i>${txt}</span>`;
@@ -1245,7 +1300,7 @@ function Dashboard() {
     const worst = a.maint ? 'unk' : ['down', 'unk'].find((s) => stats.some((x) => x.s === s)) || 'ok';
     return html`
       <div class="card ${virt ? 'virt' : ''} ${accent} ${st.sel.has(a.id) ? 'sel' : ''}" data-act="open-agent" data-id="${a.id}" ${pickable ? raw('data-pick="1"') : ''} ${arranging() ? raw('data-drag="agent" draggable="true"') : ''}>
-        <div class="top">${arranging() ? html`<span class="grip" title="Drag to reorder or move to another group">${icon('grip')}</span>` : ''}${agentDot(a)}<div class="name" title="${a.name}">${a.name}</div>
+        <div class="top">${arranging() ? html`<span class="grip" title="Drag to reorder or move to another group">${icon('grip')}</span>` : ''}${agentDot(a)}<div class="name" title="${a.name}">${a.name}</div>${swIcon(a)}
           ${S ? html`<span class="lframe ${worst}">${S}</span>` : ''}${word ? html`<span class="state ${cls}">${word}</span>` : ''}</div>
         ${sub}${lines}
         ${badges ? html`<div class="crow">${badges}</div>` : ''}
@@ -1283,7 +1338,7 @@ function Dashboard() {
   function virtualCard(a) {
     const ds = devState(a), n = a.checks?.svc_total;
     const look = ds ? ofState(ds) : a.unreach ? { accent: 'a-unr', word: 'Unreachable', cls: 'unr', lines: noteLine(`behind ${a.unreach.name}`) } : {};
-    return tile(a, { ...look, virt: true, sub: html`${subLine(ds ? `Virtual · ${n} Passive Push${n === 1 ? '' : 'es'}` : 'Virtual')}${a.via ? subLine(`Connected via ${a.via.name}`, a.via.name) : ''}` });
+    return tile(a, { ...look, virt: true, sub: html`${subLine(ds ? `Virtual · ${n} Passive Push${n === 1 ? '' : 'es'}` : 'Virtual')}${a.via ? subLine(`Connected via ${viaText(a)}`, viaText(a)) : ''}` });
   }
   function card(a) {
     if (isVirtual(a)) return virtualCard(a);
@@ -1358,6 +1413,7 @@ function Dashboard() {
     const A = d.agents;
     const pending = A.filter((a) => a.status === 'pending').length;
     setPending(pending);
+    setTips(d.via_tips);
     setHTML($('#d-pend'), pending && canChange() ? html`<div class="notice row"><span><b>${pending} device${pending === 1 ? ' is' : 's are'} waiting for approval.</b> ${pending === 1 ? 'It receives' : 'They receive'} no commands until approved.</span><span class="spacer"></span>
       <button class="btn primary sm" data-act="review">${icon('check')} Review</button></div>` : '');
     setHTML($('#d-stats'), statTiles(d));
@@ -1684,7 +1740,7 @@ function DeviceList([, cmd]) {
     const u = a.updates, f = a.facts, can = foldable(a), open = can && st.open.has(a.id);
     return html`<tr>
       <td class="nowrap" title="${statusText(a)}${a.below_min ? ` (agent ${a.core_version}, lowest allowed ${a.min_agent})` : ''}">${agentDot(a)}${statusText(a) === 'online' || statusText(a) === '' ? '' : html` <span class="small ${a.maint ? 'c-blue' : a.unreach ? 'c-unr' : statusText(a) === 'unknown' ? 'dim' : a.status === 'pending' || a.status === 'report_only' || a.below_min || statusText(a) === 'waiting' || statusText(a) === 'partly online' || / (service|check)s? down/.test(statusText(a)) ? 'c-amber' : 'c-red'}">${statusText(a)}</span>`}</td>
-      <td class="nowrap">${can ? html`<button type="button" class="foldbtn ${open ? 'open' : ''}" data-act="fold" data-id="${a.id}" title="${open ? 'Hide' : 'Show'} its services">${icon('chev')}</button>` : html`<span class="foldsp"></span>`}<a href="${a.upstream ? '#/settings/upstream' : `#/device/${a.id}`}"><b>${a.name}</b></a>${a.ip_conflicts?.length ? html` <span class="badge sec xs" title="${a.ip_conflicts.map((c) => `IP ${c.ip} is also used by ${c.name}`).join('\n')}">IP also used</span>` : ''}</td>
+      <td class="nowrap">${can ? html`<button type="button" class="foldbtn ${open ? 'open' : ''}" data-act="fold" data-id="${a.id}" title="${open ? 'Hide' : 'Show'} its services">${icon('chev')}</button>` : html`<span class="foldsp"></span>`}<a href="${a.upstream ? '#/settings/upstream' : `#/device/${a.id}`}"><b>${a.name}</b></a>${swIcon(a)}${a.ip_conflicts?.length ? html` <span class="badge sec xs" title="${a.ip_conflicts.map((c) => `IP ${c.ip} is also used by ${c.name}`).join('\n')}">IP also used</span>` : ''}</td>
       <td class="nowrap">${isVirtual(a) ? html`<span class="dim">—</span>` : stateBadge(devState(a))}</td>
       <td class="opt small nowrap">${isVirtual(a) ? html`<span class="dim">—</span>` : (f.ips || []).length ? ipLabel(f) : ''}${a.local?.resolved ? html` <span class="dim" title="The address the last check went to">→ ${a.local.resolved}</span>` : ''}</td>
       <td class="opt nowrap" title="${a.below_min || isLocal(a) || isVirtual(a) ? '' : osLabel(f)}">${a.upstream ? html`<span class="dim" title="The internet connection, pinged by the master (Settings → Upstream)">upstream</span>` : isVirtual(a) ? html`<span class="dim" title="Virtual device: not checked">virtual</span>` : isLocal(a) ? html`<span class="dim" title="Monitored by the master with a ping; no agent">agentless</span>` : a.below_min ? html`<span class="dim">—</span>` : clipText(osShort(f), 14)}</td>
@@ -1890,6 +1946,9 @@ function MapPage() {
         const s = lineState(n, k, mode), d = `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`, tk = `t:${n.id}:${k.id}`;
         out.push(html`<path class="mapline ${k.remote ? 'remote' : ''} ${s.cut ? 'cut' : ''} ${s.bad ? 'bad' : ''}" data-k="${tk}" d="${d}"/>`);
         out.push(html`<path class="mappulse ${s.live ? 'live' : ''}" data-p="${tk}" d="${d}" pathLength="100" style="animation-delay:${(k.depth % 2) * 2.5}s"/>`);
+        if (mode !== 'monitor' && n.a?.switch && k.a?.via_port && k.a.via?.id === n.id) {
+          out.push(html`<text class="mapport" data-k="${tk}" x="${x1 + (x2 - x1) * 0.75}" y="${y1 + (y2 - y1) * 0.9 + 3.5}" text-anchor="middle">${clipText(k.a.via_port, 9)}<title>Port ${k.a.via_port}</title></text>`);
+        }
         if (s.cut && !n.a?.unreach) {
           const cx = x1 + 16, cy = y1 + (y2 - y1) * 0.04;
           out.push(html`<path class="mapcut" data-k="${tk}" d="M${cx - 4} ${cy - 4} L${cx + 4} ${cy + 4} M${cx + 4} ${cy - 4} L${cx - 4} ${cy + 4}"/>`);
@@ -1909,9 +1968,53 @@ function MapPage() {
     }
     return out;
   }
+  let tips = { tips: [], ignored: 0 }, drawTips = null;
+  function gotTips(d) {
+    tips = d;
+    const n = d.tips.filter((x) => x.kind === 'link').length;
+    setTips(n);
+    setHTML($('#map-tips'), d.tips.length || d.ignored ? html`<div class="notice small row" style="margin-bottom:12px">
+      ${d.tips.length ? html`<span>${n ? html`Coremon found <b>${n} possible connection${n === 1 ? '' : 's'}</b> between your devices.` : 'Coremon noticed something about your network.'}</span><button class="btn sm" data-act="tips-open">Review</button>` : ''}
+      ${d.ignored ? html`<span class="dim">${d.ignored} ignored</span><button class="btn ghost sm" data-act="tips-restore">Show again</button>` : ''}</div>` : '');
+    drawTips?.();
+  }
+  function tipsModal() {
+    const dev = (x) => html`<b>${x.name}</b>`;
+    const send = (path, body) => async (t) => {
+      t.disabled = true;
+      try { await POST(path, body(t)); toast('Saved', 'ok'); } finally { await refresh(); }
+    };
+    const refresh = async () => { gotTips(await GET('via')); st.view = null; view.refresh().catch(() => {}); };
+    const fresh = () => tips.tips.filter((x) => x.kind === 'link' && !x.now && !x.now_port).map((x) => x.key);
+    const text = (x) => {
+      if (x.kind === 'link') return html`${dev(x.device)} → ${dev(x.to)}${x.port ? `, port ${x.port}` : ''}<div class="dim small">${x.why}${x.now ? html` Now it is set to ${dev(x.now)}.` : x.now_port ? ` Now it is set to port ${x.now_port}.` : ''}${x.marks ? html` Accepting also marks ${dev(x.to)} as a switch.` : ''}</div>`;
+      if (x.kind === 'switch') return html`${dev(x.device)} is not marked as a switch<div class="dim small">${x.why}</div>`;
+      if (x.kind === 'new') return html`The switch ${dev(x)}${x.ips?.length ? html` (<span class="mono">${x.ips[0]}</span>)` : ''} is not in Coremon<div class="dim small">Heard by ${x.devices.slice(0, 5).map((d) => d.name).join(', ')}${x.devices.length > 5 ? ` and ${x.devices.length - 5} more` : ''}. Add it ${x.ips?.length ? 'with this address' : 'as a virtual device with this name'} to connect them.</div>`;
+      return html`The switch of ${dev(x.device)} is not clear<div class="dim small">${x.why} Set it yourself on its device page.</div>`;
+    };
+    const m = openModal(html`<h3>Possible connections</h3><div id="tips"></div>
+      <div class="actions"><span id="tips-all"></span><button class="btn primary" data-act="close">Close</button></div>`, {
+      wide: true, onClose: () => { drawTips = null; }, acts: {
+        accept: send('via/accept', (t) => ({ keys: [t.dataset.k] })),
+        all: send('via/accept', () => ({ keys: fresh() })),
+        ignore: send('via/ignore', (t) => ({ key: t.dataset.k })),
+        close: () => closeModal(),
+      },
+    });
+    const table = (l) => html`<div class="tblwrap"><table class="tbl"><tbody>${l.map((x) => html`<tr><td>${text(x)}</td>
+        <td class="w1 nowrap" style="text-align:right">${x.kind === 'link' ? html`<button class="btn sm" data-act="accept" data-k="${x.key}">Accept</button> ` : x.kind === 'switch' ? html`<button class="btn sm" data-act="accept" data-k="${x.key}">Mark as switch</button> ` : ''}<button class="btn ghost sm" data-act="ignore" data-k="${x.key}">Ignore</button></td></tr>`)}</tbody></table></div>`;
+    drawTips = () => {
+      const links = tips.tips.filter((x) => x.kind === 'link'), other = tips.tips.filter((x) => x.kind !== 'link');
+      setHTML($('#tips', m.el), html`${links.length ? table(links) : html`<div class="empty">No possible connections to review.</div>`}
+        ${other.length ? html`<h4 style="margin:18px 0 8px">Also noticed</h4>${table(other)}` : ''}`);
+      const n = fresh().length;
+      setHTML($('#tips-all', m.el), n > 1 ? html`<button class="btn" data-act="all" title="Links you set yourself are not changed">Accept ${n} new links</button>` : '');
+    };
+    drawTips();
+  }
   function tip(n) {
     const a = n.a, p = checker(a);
-    return `${a ? a.name : 'Master'}: ${health(a)[1]}${a?.probe_on ? ' · can act as a remote probe' : ''}${p ? ` · checked by ${p.name}` : ''}${a?.via ? ` · connected via ${a.via.name}` : ''}`;
+    return `${a ? a.name : 'Master'}: ${health(a)[1]}${a?.probe_on ? ' · can act as a remote probe' : ''}${p ? ` · checked by ${p.name}` : ''}${a?.via ? ` · connected via ${viaText(a)}` : ''}`;
   }
   const CLOUD = 'M30 58 A20 20 0 0 1 26 18 A26 26 0 0 1 72 -2 A32 32 0 0 1 128 6 A22 22 0 0 1 156 30 A16 16 0 0 1 150 58 Z';
   function cloudSub(u) {
@@ -1934,20 +2037,21 @@ function MapPage() {
       <text class="cl-name" x="90" y="27" text-anchor="middle">${clipText(n.a.name, 16)}</text>
       <text class="cl-sub" id="cloudsub" x="90" y="44" text-anchor="middle">${cloudSub(st.data?.upstream)}</text></g>`;
   }
+  const swMark = (a) => (a?.switch ? html`<g class="swmark" transform="translate(${W - 23} 4) scale(0.66)"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 14v-3M10 14v-3M14 14v-3M18 14v-3"/></g>` : '');
   function box(n, mode) {
     if (isVirtual(n.a) && n.a.special) return cloudBox(n);
     const a = n.a, [cls, , down] = health(a), name = a ? a.name : 'Master';
     if (isVirtual(a)) {
       return html`<g class="mapbox virt click ${cls === 'unr' ? 'unr' : ''}" id="map-${n.id}" data-id="${n.id}" data-act="open" transform="translate(${n.x} ${n.y})">
         <title>${tip(n)}</title><rect width="${W}" height="${H}" rx="8"/><circle cx="16" cy="${H / 2}" r="4.5"/>
-        <text x="30" y="${H / 2 - 2}">${clipText(name, 20)}</text><text class="ip" x="30" y="${H / 2 + 11}">virtual</text></g>`;
+        <text x="30" y="${H / 2 - 2}">${clipText(name, a.switch ? 17 : 20)}</text><text class="ip" x="30" y="${H / 2 + 11}">virtual</text>${swMark(a)}</g>`;
     }
     const ip = a && !isLocal(a) ? devIP(a) : '';
     const p = mode !== 'monitor' ? checker(a) : null;
     return html`<g class="mapbox ${cls} ${down ? 'down' : ''} ${a?.maint ? 'maint' : ''} ${a ? 'click' : ''}" id="map-${n.id}" data-id="${n.id}" ${a ? raw(`data-act="open"`) : ''} transform="translate(${n.x} ${n.y})">
       <title>${tip(n)}</title><rect width="${W}" height="${H}" rx="8"/><circle cx="16" cy="${H / 2}" r="5"/>
-      ${ip || p ? html`<text x="30" y="${H / 2 - 2}">${clipText(name, p ? 16 : 20)}</text>${ip ? html`<text class="ip" x="30" y="${H / 2 + 11}">${ip}</text>` : ''}`
-        : html`<text x="30" y="${H / 2 + 4.5}">${clipText(name, 20)}</text>`}
+      ${ip || p ? html`<text x="30" y="${H / 2 - 2}">${clipText(name, p ? 16 : a?.switch ? 17 : 20)}</text>${ip ? html`<text class="ip" x="30" y="${H / 2 + 11}">${ip}</text>` : ''}`
+        : html`<text x="30" y="${H / 2 + 4.5}">${clipText(name, a?.switch ? 17 : 20)}</text>`}${swMark(a)}
       ${p ? html`<text class="tag" x="${W - 8}" y="${H / 2 + 11}" text-anchor="end">by ${clipText(p.name, 12)}</text>` : ''}
       ${mode === 'monitor' && a?.probe_on ? html`<circle class="probedot" cx="${W - 9}" cy="${H - 9}" r="3.5"/>` : ''}</g>`;
   }
@@ -1977,7 +2081,7 @@ function MapPage() {
     setHTML($('#map-tabs'), VIEWS.map(([k, l]) => html`<button class="${st.mode === k ? 'on' : ''}" data-act="mode" data-m="${k}">${l}</button>`));
     setHTML($('#map-sw'), probes ? html`<label class="minisw" style="width:auto" title="Dotted lines from each remote probe to the devices it checks"><input type="checkbox" data-change="map-lines" ${st.lines ? 'checked' : ''}><span class="track"></span><span class="on">Remote probe lines</span><span class="off">Remote probe lines</span></label>` : '');
     st.nodes = new Map(all.map((n) => [n.id, n]));
-    const key = mode + '|' + all.map((n) => `${n.id}@${n.x},${n.y}${n.remote ? 'r' : ''}${n.a?.unreach ? 'u' : ''}/${checker(n.a)?.id || ''}`).join('|') + '|' + all.map((n) => (n.a ? n.a.name + '/' + devIP(n.a) : '')).join(',');
+    const key = mode + '|' + all.map((n) => `${n.id}@${n.x},${n.y}${n.remote ? 'r' : ''}${n.a?.unreach ? 'u' : ''}/${checker(n.a)?.id || ''}`).join('|') + '|' + all.map((n) => (n.a ? `${n.a.name}/${devIP(n.a)}/${n.a.switch ? 's' : ''}${n.a.via_port || ''}` : '')).join(',');
     if (key === st.key) {
       for (const n of all) {
         const g = document.getElementById('map-' + n.id);
@@ -2087,10 +2191,18 @@ function MapPage() {
   return {
     interval: 5000,
     mount(el) {
-      el.innerHTML = r(html`${subTabs('devices', 'map')}<div class="page-head"><div><h1>Map</h1></div></div><div class="row maptabs" style="gap:18px"><div class="tabs" id="map-tabs"></div><span id="map-sw"></span></div><div id="map"></div>`);
+      el.innerHTML = r(html`${subTabs('devices', 'map')}<div class="page-head"><div><h1>Map</h1></div></div><div class="row maptabs" style="gap:18px"><div class="tabs" id="map-tabs"></div><span id="map-sw"></span></div><div id="map-tips"></div><div id="map"></div>`);
     },
-    async refresh() { const d = await GET('overview'); d.groups ||= []; st.data = d; render(); },
+    async refresh() {
+      const [d, tips] = await Promise.all([GET('overview'), canChange() ? GET('via') : null]);
+      d.groups ||= [];
+      st.data = d;
+      if (tips) gotTips(tips);
+      render();
+    },
     acts: {
+      'tips-open': () => tipsModal(),
+      'tips-restore': async () => { await POST('via/ignore', { restore: true }); gotTips(await GET('via')); },
       open: (t) => { location.hash = '#/device/' + t.dataset.id; },
       'open-up': () => { location.hash = '#/settings/upstream'; },
       mode: (t) => { st.mode = t.dataset.m; st.key = ''; render(); },
@@ -2241,7 +2353,7 @@ function AgentPage([id, tab]) {
     return html`
       ${crumbs(a.name)}
       <div class="page-head syshead">
-        <div class="headinfo"><div class="row">${agentDot(a)}<h1>${a.name}</h1>
+        <div class="headinfo"><div class="row">${agentDot(a)}<h1>${a.name}</h1>${swIcon(a)}
           ${a.status === 'report_only' ? roBadge(a) : ''}${a.status === 'pending' ? html`<span class="badge upd">pending approval</span>` : ''}
           <span class="tag">${icon('folder')} ${g ? g.name : 'Ungrouped'}</span>${verPill(a)}</div>
           <div class="sub">${a.below_min ? html`agent ${a.core_version} · upgrade only · ${a.online ? 'online' : raw('offline, last seen ' + r(when(a.last_seen)))}` : html`${[osLabel(f), f.kernel, f.arch, f.virt].filter(Boolean).map((x) => html`<span class="nowrap">${x}</span> · `)}<span class="nowrap" title="${lastReboot(a)}">${a.online ? 'online, up ' + dur(f.uptime_sec) : raw('offline, last seen ' + r(when(a.last_seen)))}</span>`}</div>
@@ -2273,7 +2385,7 @@ function AgentPage([id, tab]) {
   function agentMenu(a) {
     if (!canChange() || a.removing) return [];
     if (a.status === 'pending') return [['reject', 'trash', 'Reject', { danger: true }]];
-    const items = [['agent-edit', 'edit', 'Edit', { title: 'Name, Connected via and group' }]];
+    const items = [['agent-edit', 'edit', 'Edit', { title: 'Name, Connected via, switch and group' }]];
     if (!a.below_min && a.status === 'active') items.push(['report-only', 'pause', 'Report only', { title: 'Only report: no update checks, installs or reboots' }]);
     if (!a.below_min && a.status === 'report_only') items.push(['allow-changes', 'play', 'Allow changes', a.report_locked ? { off: true, title: 'Report only is locked on the device itself; the lock can only be removed there' } : {}]);
     if (!a.maint && !a.is_master) items.push(['maint-start', 'pause', 'Maintenance', { title: 'Pause all checks.' }]);
@@ -2433,7 +2545,7 @@ function AgentPage([id, tab]) {
     ];
     const o = a.os_support;
     const lts = o?.phase === 'lts' && f.os_id === 'debian' ? html`<div class="notice" style="margin-bottom:16px">${osLabel(f)} is in its LTS phase${o.reg_end ? ` since ${ymd(o.reg_end)}` : ''}: security support is limited, not every package gets fixes. Plan an upgrade to the next Debian release before ${ymd(o.until)}.</div>` : '';
-    return html`${lts}<div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>${unitsPanel(a)}${networkPanel(f)}${(() => { const ch = checkHistory(a.checks, st.hr, false, a); return html`${ch}${metricGraphs(a, st.hr, !ch)}${upsGraphs(a.checks, st.hr)}`; })()}${portsPanel(a)}${agentPanel(a)}${probePanel(a)}`;
+    return html`${lts}<div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v ?? '—'}</div></div>`)}</div></div>${switchPanel(a)}${unitsPanel(a)}${networkPanel(f)}${(() => { const ch = checkHistory(a.checks, st.hr, false, a); return html`${ch}${metricGraphs(a, st.hr, !ch)}${upsGraphs(a.checks, st.hr)}`; })()}${portsPanel(a)}${agentPanel(a)}${probePanel(a)}`;
   }
   function unitsPanel(a) {
     const fu = failedUnits(a);
@@ -2644,7 +2756,8 @@ function AgentPage([id, tab]) {
       : 'Services of this device checked from outside, by the master or another agent, as for an agentless device. The device\'s own status still comes from its agent.'}</span>
       <span class="spacer"></span>${ifChange(html`<button class="btn sm" data-act="checks-edit">${icon('edit')} Address and checker</button><button class="btn primary sm" data-act="svc-add">${icon('plus')} Add service</button>`)}</div>
       ${out && !a.maint ? html`<div class="notice grey"><b>Unknown – ${out.note}.</b> The shown results are the last ones received from <a href="#/device/${out.id}">${out.name}</a>.</div>` : ''}`;
-    return html`${head}${servicesTable(st, L)}`;
+    const hint = a.smart_hint ? ifChange(html`<div class="notice blue small row" style="margin-bottom:12px"><span>This device has ${a.found.disks} disk${a.found.disks === 1 ? '' : 's'}. Install <span class="mono">smartmontools</span> to check ${a.found.disks === 1 ? 'its' : 'their'} health.</span><span class="spacer"></span><button class="btn ghost sm" data-act="smart-hide">Hide</button></div>`) : '';
+    return html`${head}${hint}${servicesTable(st, L)}`;
   }
   function render() {
     const d = st.data;
@@ -2714,6 +2827,7 @@ function AgentPage([id, tab]) {
         toast(`${name} is no longer monitored`, 'ok');
         render();
       },
+      'smart-hide': async () => { await POST(`agents/${id}/smarthint/hide`); st.data.agent.smart_hint = false; render(); },
       'apps-view': (t) => { st.appsAll = t.dataset.v === '1'; render(); },
       'agent-update': async () => {
         const res = await POST(`agents/${id}/core`, {});
@@ -2829,8 +2943,9 @@ async function sevSave(sv, id, f) {
       <div class="field">Checked by${pick('probe', probeItems(pa, cur, a?.local.probe?.name), cur)}</div>
       <div class="dim small">Master: the master checks the device itself. An agent: that agent checks it, for a network the master cannot reach; its results come in with the agent's contact. ${isNew ? '' : 'The history is kept when this changes.'}
         Only agents with Remote probe switched on are listed; switch it on on the agent's device page.</div>
-      <div class="field">Connected via${pick('via', viaItems(ov, a?.id), a?.via?.id || '')}</div>
+      ${viaFields(ov, a)}
       <div class="dim small">${VIA_HINT}</div>
+      ${switchFields(a)}
       <label class="field">Group<select name="group">${groupOptions(groups, a?.group_id || '')}</select></label>
       ${sevBlock(sv, a?.group_id || '')}
       <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">${isNew ? html`${icon('plus')} Add device` : 'Save'}</button></div>
@@ -2838,7 +2953,8 @@ async function sevSave(sv, id, f) {
     acts: {
       cancel: () => closeModal(),
       save: async (f) => {
-        const body = { name: f.name.value, address: f.address.value.trim(), group_id: f.group.value, probe: f.probe.value, via: f.via.value };
+        const body = { name: f.name.value, address: f.address.value.trim(), group_id: f.group.value, probe: f.probe.value, ...wireBody(f) };
+        if (!(await unmarkOK(ov, a, f))) return;
         const res = await POST(isNew ? 'locals' : `locals/${a.id}`, body);
         if (!isNew) await sevSave(sv, a.id, f);
         closeModal();
@@ -2853,14 +2969,15 @@ async function agentEditModal(ov, ag, done) {
   openModal(html`<h3>Edit ${ag.name}</h3><form class="form" data-submit="save">
     <label class="field">Display name<input type="text" name="name" value="${ag.name}" maxlength="64" autofocus required></label>
     <div class="dim small">Host name on the device: ${ag.facts?.hostname || '—'}. Only the name shown in Coremon changes.</div>
-    <div class="field">Connected via${pick('via', viaItems(ov, ag.id), ag.via?.id || '')}</div>
+    ${viaFields(ov, ag)}
     <div class="dim small">${VIA_HINT}</div>
+    ${switchFields(ag)}
     <label class="field">Group<select name="group">${groupOptions(ov.groups || [], ag.group_id || '')}</select></label>
     ${sevBlock(sv, ag.group_id || '')}
     <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">Save</button></div></form>`, {
     acts: {
       cancel: () => closeModal(),
-      save: async (f) => { await POST('agents/' + ag.id, { name: f.name.value, via: f.via.value, group_id: f.group.value }); await sevSave(sv, ag.id, f); closeModal(); toast('Saved', 'ok'); done?.(); },
+      save: async (f) => { if (!(await unmarkOK(ov, ag, f))) return; await POST('agents/' + ag.id, { name: f.name.value, ...wireBody(f), group_id: f.group.value }); await sevSave(sv, ag.id, f); closeModal(); toast('Saved', 'ok'); done?.(); },
     },
   });
 }
@@ -2868,14 +2985,15 @@ async function virtualEditModal(ov, v, done) {
   const sv = await GET(`severity?id=${v.id}`).catch(() => null);
   openModal(html`<h3>Edit ${v.name}</h3><form class="form" data-submit="save">
     <label class="field">Name<input type="text" name="name" value="${v.name}" maxlength="64" autofocus required></label>
-    <div class="field">Connected via${pick('via', viaItems(ov, v.id), v.via?.id || '')}</div>
+    ${viaFields(ov, v)}
     <div class="dim small">A virtual device is not checked: it passes on the state of the devices above it.</div>
+    ${switchFields(v)}
     <label class="field">Group<select name="group">${groupOptions(ov.groups, v.group_id || '')}</select></label>
     ${sevBlock(sv, v.group_id || '')}
     <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">Save</button></div></form>`, {
     acts: {
       cancel: () => closeModal(),
-      save: async (f) => { await POST(`virtuals/${v.id}`, { name: f.name.value, via: f.via.value, group_id: f.group.value }); await sevSave(sv, v.id, f); closeModal(); toast('Saved', 'ok'); done?.(); },
+      save: async (f) => { if (!(await unmarkOK(ov, v, f))) return; await POST(`virtuals/${v.id}`, { name: f.name.value, ...wireBody(f), group_id: f.group.value }); await sevSave(sv, v.id, f); closeModal(); toast('Saved', 'ok'); done?.(); },
     },
   });
 }
@@ -3092,7 +3210,7 @@ const addrText = (L) => html`<span class="mono">${L.address}</span>${L.resolved 
 const STEP_LABEL = { lookup: 'Name lookup', connect: 'Connect', greeting: 'Greeting', tls: 'TLS handshake', cert: 'Certificate valid', cert_time: 'Valid in time', cert_days: 'Certificate days', http: 'HTTP status',
   query: 'Query', rcode: 'Server status', records: 'Records', expect: 'Expected value', time: 'Response time', ups: 'UPS', alarm: 'Battery and load', mains: 'Mains power' };
 const stepLabel = (k) => STEP_LABEL[k] || k;
-const svcProto = (s) => (s.method === 'os_support' ? 'OS SUPPORT' : s.method === 'push' ? 'PASSIVE PUSH' : s.method === 'pve_guest' ? `PROXMOX GUEST ${s.guest}` : s.metric ? { disk: `DISK ${s.mount}`, memory: 'MEMORY', load: 'CPU', ups_battery: 'UPS BATTERY' }[s.method] || '' : s.method === 'nut' ? `UPS ${s.ups}` : `${(s.method || 'tcp').toUpperCase()} ${s.port}`);
+const svcProto = (s) => (isHealth(s) ? HEALTH[s.method].proto : s.method === 'os_support' ? 'OS SUPPORT' : s.method === 'push' ? 'PASSIVE PUSH' : s.method === 'pve_guest' ? `PROXMOX GUEST ${s.guest}` : s.metric ? { disk: `DISK ${s.mount}`, memory: 'MEMORY', load: 'CPU', ups_battery: 'UPS BATTERY' }[s.method] || '' : s.method === 'nut' ? `UPS ${s.ups}` : `${(s.method || 'tcp').toUpperCase()} ${s.port}`);
 const metricLimit = (s) => (s.method === 'ups_battery' ? `< ${s.limit}%` : s.method === 'disk' && s.limit_kind === 'free' ? `< ${s.limit} GB free` : s.method === 'load' ? `> ${s.limit} per core` : `> ${s.limit}% used`);
 const metricTotal = (s) => (s.method === 'load' ? '' : (/ of (\S+ [KMGT]?B)$/.exec(s.banner || '') || [])[1] || '');
 const metricVal = (s, v) => (s.method === 'load' ? v.toFixed(2) : s.limit_kind === 'free' ? `${v.toFixed(1)} GB` : `${Math.round(v)}%`);
@@ -3112,6 +3230,10 @@ function svcSteps(s) {
 function svcState(s) {
   if (s.paused) return html`<span class="badge mute xs">paused</span>`;
   if (s.stale) return html`<span class="badge mute xs" title="${s.method === 'ups_battery' ? 'The UPS reports no percentage now.' : 'The agent is offline.'}">unknown</span>`;
+  if (isHealth(s)) {
+    if (!s.checked) return s.last_check ? html`<span class="badge mute xs" title="${s.banner || ''}">unknown</span>` : html`<span class="badge mute xs">waiting</span>`;
+    return !s.up ? html`<span class="badge sec xs" title="${s.last_error || ''}">down</span>` : s.warn ? html`<span class="badge upd xs" title="${s.warn}">attention</span>` : html`<span class="badge ok xs">ok</span>`;
+  }
   const tries = s.metric ? (n) => `${n} of ${s.readings} past the limit` : s.method === 'pve_guest' ? (n) => `${n} of ${s.readings} not running` : s.method === 'nut' ? (n) => `${n} of ${s.readings} checks` : (n) => `retry ${n} of ${s.retries}`;
   if (!s.checked) return s.fails ? html`<span class="badge upd xs" title="${s.last_error || ''}">${tries(s.fails)}</span>` : html`<span class="badge mute xs">waiting</span>`;
   const up = s.metric ? 'ok' : 'up';
@@ -3158,7 +3280,7 @@ const ownWindow = (m) => m === 'cert' || m === 'nut' || m === 'ups_battery';
 const upsOf = (dev) => (chk(dev)?.services || []).find((s) => s.method === 'nut');
 function serviceModal(dev, svc, presets0, lim, methods, done) {
   const isNew = !svc;
-  const presets = presets0.filter((p) => (p.method === 'ups_battery' ? upsOf(dev) : !p.agent || !isLocal(dev)));
+  const presets = presets0.filter((p) => (p.method === 'ups_battery' ? upsOf(dev) : HEALTH[p.method] ? !isLocal(dev) && healthOffer(dev, p.method) && !(chk(dev)?.services || []).some((x) => x.method === p.method) : !p.agent || !isLocal(dev)));
   const canPing = isNew && (chk(dev)?.ping_mode ?? 'removed') === 'removed';
   const pingFirst = canPing && isLocal(dev);
   const p0 = presets[0];
@@ -3177,6 +3299,7 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
   };
   const metricDef = { disk: [90, 3], memory: [90, 5], load: [1.5, 5] };
   const drawMetric = (f, p) => {
+    if (HEALTH[p.method]) return setHTML($('#svc-metric'), healthFields(dev, p.method, null, p.name));
     const keep = svc && svc.preset === p.key, m = p.method;
     const kind = keep ? svc.limit_kind || 'used' : 'used';
     const disks = dev.disks || [];
@@ -3351,6 +3474,12 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
           toast(isNew ? `${body.name} added` : 'Saved', 'ok');
           return done?.(res);
         }
+        if (HEALTH[p?.method]) {
+          const res = await POST(`locals/${dev.id}/services`, { preset: p.key, ...healthBody(dev, p.method, f) });
+          closeModal();
+          toast(`${f.mname.value} added: the agent reads it now, the result follows within a minute or two`, 'ok');
+          return done?.(res);
+        }
         if (p?.agent) {
           const body = { preset: p.key, name: f.mname.value, limit: +f.limit.value, readings: +f.readings.value };
           if (p.method === 'disk') Object.assign(body, { mount: f.mount.value, limit_kind: f.kind.value });
@@ -3458,7 +3587,7 @@ function VirtualPage([id]) {
     setHTML($('#v-page'), html`
       ${crumbs(v.name)}
       <div class="page-head syshead">
-        <div class="headinfo"><div class="row">${agentDot(v)}<h1>${v.name}</h1>
+        <div class="headinfo"><div class="row">${agentDot(v)}<h1>${v.name}</h1>${swIcon(v)}
           <span class="tag">${icon('folder')} ${g ? g.name : 'Ungrouped'}</span><span class="verpill loc" title="Not checked: it passes on the state of the devices above it">virtual</span></div>
           ${viaLine(v)}${ledRow(v)}</div>
         <span class="spacer"></span>
@@ -3466,12 +3595,12 @@ function VirtualPage([id]) {
       </div>
       ${v.unreach ? html`<div class="notice unr"><b>Unreachable</b> — <a href="#/device/${v.unreach.id}"><b>${v.unreach.name}</b></a>, which it is connected via, is down or in maintenance. The devices connected via this one are cut off too.</div>` : ''}
       ${pushes(v)}
-      <div class="panel panel-pad"><h2 style="margin:0 0 8px">Connected via this device</h2>
+      ${v.switch ? switchPanel(v) : html`<div class="panel panel-pad"><h2 style="margin:0 0 8px">Connected via this device</h2>
         ${below.length ? html`<table class="tbl"><tbody>${below.map((a) => html`<tr><td class="nowrap">${agentDot(a)} <a href="#/device/${a.id}"><b>${a.name}</b></a></td><td class="muted">${kind(a)}</td><td class="mono small">${devIP(a) || html`<span class="dim">—</span>`}</td></tr>`)}</tbody></table>`
-          : html`<div class="dim small">No devices are connected via it.</div>`}</div>`);
+          : html`<div class="dim small">No devices are connected via it.</div>`}</div>`}`);
   }
   const refresh = () => view?.refresh?.();
-  const vmenu = () => (canChange() ? [['edit', 'edit', 'Edit', { title: 'Name, Connected via and group' }], ['delete', 'trash', 'Delete…', { danger: true }]] : []);
+  const vmenu = () => (canChange() ? [['edit', 'edit', 'Edit', { title: 'Name, Connected via, switch and group' }], ['delete', 'trash', 'Delete…', { danger: true }]] : []);
   const sacts = serviceActs(sst, id, refresh);
   return {
     interval: 5000,
@@ -3527,7 +3656,7 @@ function checkHistory(L, h, agentless, dev) {
   const showPing = agentless || P || (pingH?.hist || []).length;
   if (!showPing && !svcs.length) return '';
   const title = h.label();
-  const word = (s) => (s.metric || s.method === 'pve_guest' ? 'reading' : s.method === 'push' ? 'push' : 'check');
+  const word = (s) => (s.metric || isHealth(s) || s.method === 'pve_guest' ? 'reading' : s.method === 'push' ? 'push' : 'check');
   const ping = html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Ping, ${title}</h2><span class="spacer"></span>
       ${!P ? html`<span class="dim small">not pinged</span>` : pingH.uptime >= 0 ? html`<span class="muted small">${pctText(pingH.uptime)} of the pings answered${on ? '' : ' (paused)'}</span>` : html`<span class="dim small">${on ? (H ? 'no pings in this period' : 'no pings yet') : 'paused'}</span>`}</div>
       ${uptimeBar(pingH ? pingH.hist : [], { zoom: true }, bw)}
@@ -3537,7 +3666,7 @@ function checkHistory(L, h, agentless, dev) {
       <button class="btn sm" data-act="tab" data-t="services">${canChange() ? 'Configure' : 'Details'}</button></div>
       ${svcs.length ? html`<div class="svcsum">${svcs.map((s) => html`
         <div class="svcsum-row ${s.paused ? 'paused' : ''}"><div class="svcsum-name">${svcState(s)} <b>${s.name}</b> <span class="dim small mono">${svcProto(s)}</span>${s.reverse ? html` <span class="badge info xs" title="Reverse mode: reachable counts as down">reverse</span>` : ''}
-          ${s.last_error && !s.paused && !(s.up && !s.fails) ? html`<span class="svcsum-why c-red" title="${s.last_error}">${s.failed ? `${stepLabel(s.failed)}: ` : ''}${s.last_error}</span>` : ''}</div>
+          ${s.last_error && !s.paused && !(s.up && !s.fails) ? html`<span class="svcsum-why c-red" title="${s.last_error}">${s.failed ? `${stepLabel(s.failed)}: ` : ''}${s.last_error}</span>` : s.warn ? html`<span class="svcsum-why c-amber" title="${s.warn}">${s.warn}</span>` : ''}</div>
           ${s.method === 'os_support' ? html`<div class="svcsum-bar">${supportLine(dev?.os_support, s, dev?.enrolled_at)}</div><div class="svcsum-pct"></div></div>` : html`
           <div class="svcsum-bar">${uptimeBar(svcH(s).hist, { word: word(s), compact: true, zoom: true }, bw)}</div>
           <div class="svcsum-pct dim small">${svcH(s).uptime >= 0 ? `${pctText(svcH(s).uptime)} ${word(s) === 'reading' ? 'ok' : word(s) === 'push' ? 'pushes on time' : 'up'}` : H ? `no ${plural(word(s))} in this period` : `no ${plural(word(s))} yet`}</div></div>`}`)}</div>`
@@ -3569,7 +3698,7 @@ function LocalPage([id, tab]) {
     return html`
       ${on ? '' : html`<div class="notice blue">${pingNote(L)} Its status comes from its running services: up while at least one is up.${canChange() ? html` ${L.ping_mode === 'paused' ? 'Resume' : 'Add'} the ping on the <a href="#" data-act="tab" data-t="services">Services</a> tab.` : ''}</div>`}
       <div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v}</div></div>`)}</div></div>
-      ${checkHistory(L, st.hr, true)}${upsGraphs(L, st.hr)}${portsPanel(a)}`;
+      ${switchPanel(a)}${checkHistory(L, st.hr, true)}${upsGraphs(L, st.hr)}${portsPanel(a)}`;
   }
   function servicesTab(a, L) {
     const head = html`<div class="row" style="margin-bottom:12px"><span class="muted small">The ping and the services are checked ${L.probe ? html`by the agent <b>${L.probe.name}</b>, on its own schedule` : 'from the master'}.</span>
@@ -3587,7 +3716,7 @@ function LocalPage([id, tab]) {
     setHTML($('#a-head'), html`
       ${crumbs(a.name)}
       <div class="page-head syshead">
-        <div class="headinfo"><div class="row">${agentDot(a)}<h1>${a.name}</h1>
+        <div class="headinfo"><div class="row">${agentDot(a)}<h1>${a.name}</h1>${swIcon(a)}
           <span class="tag">${icon('folder')} ${g ? g.name : 'Ungrouped'}</span><span class="verpill loc" title="${L.probe ? `Checked by the agent ${L.probe.name}` : 'Monitored by the master itself'}; no agent is installed on it">agentless${L.probe ? ` · via ${L.probe.name}` : ''}</span></div>
           <div class="sub">${L.address}${L.resolved ? ` (${L.resolved})` : ''} · ${state}${!a.maint && !out && L.up && L.svc_down ? html` · ${L.svc_down} of ${L.svc_total} services down${L.svc_fail ? html` · <span class="c-red">${L.svc_fail.name}: ${L.svc_fail.error || 'down'}</span>` : ''}` : ''}</div>
           ${viaLine(a)}${ledRow(a)}</div>
@@ -3659,7 +3788,7 @@ function servicesTable(st, L) {
           ${ifChange(html`${pauseBtn(P.mode === 'paused', 'ping-pause', '')}<button class="btn danger sm iconbtn" data-act="ping-remove" title="Delete">${icon('trash')}</button>`)}</div></td>
       </tr>` : '';
     return html`<div class="panel scrollx"><table class="tbl svctbl"><thead><tr><th>Status</th><th>Service</th><th>Answer</th><th>Response</th><th>Checked</th><th>Last 24 hours</th><th>Check</th><th class="w1"></th></tr></thead>
-      <tbody>${pingRow}${svcs.map((s) => (s.method === 'os_support' ? osSupportRow(st, s) : s.method === 'pve_guest' ? guestRow(st, s) : s.metric ? metricRow(st, s) : s.method === 'push' ? pushRow(st, s, st.data?.agent?.id, st.render) : html`<tr class="${s.paused ? 'dimrow' : ''}">
+      <tbody>${pingRow}${svcs.map((s) => (s.method === 'os_support' ? osSupportRow(st, s) : s.method === 'pve_guest' ? guestRow(st, s) : isHealth(s) ? healthRow(st, s) : s.metric ? metricRow(st, s) : s.method === 'push' ? pushRow(st, s, st.data?.agent?.id, st.render) : html`<tr class="${s.paused ? 'dimrow' : ''}">
         <td class="nowrap">${svcState(s)}${s.checked && !s.paused ? html`<div class="dim small">${dur(now() - s.since)}</div>` : ''}</td>
         <td class="nowrap"><b>${s.name}</b> ${s.reverse ? html`<span class="badge info xs" title="Reverse mode: reachable counts as down">reverse</span>` : ''}<div class="dim small mono">${svcProto(s)}${svcTarget(s)}</div>${svcSteps(s)}</td>
         <td class="small ${s.method === 'nut' ? '' : 'mono banner'}">${s.banner && (s.method !== 'nut' || s.ups_now) ? html`<span title="${s.banner}">${s.banner}</span>` : html`<span class="dim">${s.greeting || s.method === 'nut' || s.method === 'https' || s.method === 'dns' ? '—' : 'not waited for'}</span>`}</td>
@@ -3743,6 +3872,100 @@ function guestSvcModal(dev, s, done) {
       save: async (f) => { const v = await POST(`locals/${dev.id}/services/${s.id}`, { readings: +f.readings.value }); closeModal(); toast('Saved', 'ok'); done(v); },
     },
   });
+}
+// ---- disk health, pools and guest backups (diskhealth.go) ----
+const HEALTH = {
+  disk_health: { proto: 'SMART', every: 'every hour', about: 'The agent reads what each disk says about itself with smartctl, every hour. Down when a disk reports that it is failing or has unreadable sectors; attention for replaced sectors and for an SSD that is almost worn out. Sleeping disks are not woken up, and nothing is changed on the disks.' },
+  pools: { proto: 'ZFS AND RAID', every: 'every 5 min', about: 'The agent reads the state of the ZFS pools and Linux software RAID on this device, every 5 minutes. Down when a pool or array is degraded, has read or write errors, or when the last scrub found errors it could not repair.' },
+  guest_backup: { proto: 'PROXMOX BACKUPS', every: 'every hour', about: 'The agent looks every hour for the newest backup of each guest on all backup storages of this node, including Proxmox Backup Server. Templates are left out. When a storage cannot be reached, a missing backup counts as unknown.' },
+};
+const dayCount = (n) => `${n} day${n === 1 ? '' : 's'}`;
+const isHealth = (s) => !!HEALTH[s?.method];
+const healthOffer = (dev, m) => (m === 'disk_health' ? dev.found?.disks > 0 : m === 'pools' ? dev.found?.pools > 0 : dev.facts?.platform?.id === 'pve');
+const guestLabel = (g) => `${g.type === 'lxc' ? 'LXC' : 'VM'} ${g.id}${g.name ? ` ${g.name}` : ''}`;
+function healthFields(dev, m, cur, name) {
+  const own = cur?.own_days || {}, days = cur?.days || 2;
+  const guests = (dev.guests?.guests || []).filter((g) => !g.template);
+  return html`
+    <label class="field">Name<input type="text" name="mname" value="${cur ? cur.name : name}" maxlength="48" required></label>
+    ${m === 'disk_health' && dev.found && !dev.found.smart ? html`<div class="notice" style="margin:0">This check needs the package <span class="mono">smartmontools</span> (version 7 or newer) on ${dev.name}. Until it is installed, the state stays unknown.</div>` : ''}
+    ${m === 'guest_backup' ? html`<label class="field">Too old after (days)<input type="number" name="days" min="1" max="365" value="${days}" required></label>
+      ${guests.length ? html`<div class="field">Guests that differ<div class="hguests"><table class="tbl"><thead><tr><th>Guest</th><th>Own days</th><th>Exclude</th></tr></thead><tbody>${guests.map((g) => html`<tr>
+        <td>${guestLabel(g)}</td><td><input type="number" name="own_${g.id}" min="1" max="365" value="${own[g.id] || ''}" placeholder="${days}" aria-label="Own days of ${guestLabel(g)}"></td>
+        <td><input type="checkbox" name="skip_${g.id}" ${own[g.id] === 0 ? 'checked' : ''} aria-label="Exclude ${guestLabel(g)}"></td></tr>`)}</tbody></table></div></div>` : ''}` : ''}
+    <div class="dim small">${HEALTH[m].about}</div>`;
+}
+function healthBody(dev, m, f, cur) {
+  const body = { name: f.mname.value };
+  if (m !== 'guest_backup') return body;
+  const own = { ...(cur?.own_days || {}) };
+  for (const g of (dev.guests?.guests || []).filter((x) => !x.template)) {
+    delete own[g.id];
+    if (f[`skip_${g.id}`].checked) own[g.id] = 0;
+    else if (+f[`own_${g.id}`].value) own[g.id] = +f[`own_${g.id}`].value;
+  }
+  return { ...body, days: +f.days.value, own_days: own };
+}
+function healthSvcModal(dev, s, done) {
+  openModal(html`<h3>Edit ${s.name}</h3><form class="form" data-submit="save">${healthFields(dev, s.method, s)}
+    <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">Save</button></div></form>`, {
+    wide: s.method === 'guest_backup',
+    acts: {
+      cancel: () => closeModal(),
+      save: async (f) => { const v = await POST(`locals/${dev.id}/services/${s.id}`, healthBody(dev, s.method, f, s)); closeModal(); toast('Saved', 'ok'); done(v); },
+    },
+  });
+}
+function healthDetails(dev, s) {
+  const h = s.health || {}, items = h.items || [];
+  const badge = (it, ok = 'ok') => (it ? html`<span class="badge ${it.warn ? 'upd' : 'sec'} xs">${it.warn ? 'attention' : 'problem'}</span>` : html`<span class="badge ok xs">${ok}</span>`);
+  const why = (it) => (it ? html`<div class="${it.warn ? 'c-amber' : 'c-red'} small">${it.why}</div>` : '');
+  const none = html`<span class="dim">—</span>`;
+  let table = '';
+  if (h.disks?.length) {
+    table = html`<table class="tbl"><thead><tr><th>State</th><th>Disk</th><th class="num">Size</th><th class="num">Temperature</th><th class="num">In use</th><th class="num">Life used</th></tr></thead><tbody>${h.disks.map((d) => {
+      const it = items.find((x) => x.key === (d.serial || d.name)), told = d.passed != null || it;
+      return html`<tr><td class="nowrap">${told ? badge(it) : html`<span class="badge mute xs">unknown</span>`}${d.asleep ? html`<div class="dim small">asleep</div>` : ''}</td>
+        <td><b class="mono">${d.name.replace('/dev/', '')}</b> ${d.model || ''}${d.serial ? html`<div class="dim small mono">${d.serial}</div>` : ''}${why(it && { ...it, why: it.why.replace(`, ${d.model}`, '') })}</td>
+        <td class="num nowrap">${d.size ? bytes(d.size) : none}</td><td class="num nowrap">${d.temp ? `${d.temp} \u00b0C` : none}</td>
+        <td class="num nowrap">${d.hours ? dayCount(Math.max(1, Math.round(d.hours / 24))) : none}</td><td class="num nowrap">${d.worn != null ? `${d.worn}%` : none}</td></tr>`;
+    })}</tbody></table>`;
+  } else if (h.pools?.length) {
+    table = html`<table class="tbl"><thead><tr><th>State</th><th>Name</th><th>Type</th><th>Reported as</th></tr></thead><tbody>${h.pools.map((p) => {
+      const it = items.find((x) => x.key === `${p.kind} ${p.name}`);
+      return html`<tr><td>${badge(it)}</td><td><b>${p.name}</b>${why(it)}</td><td class="nowrap">${p.kind === 'zfs' ? 'ZFS' : 'RAID'}</td><td>${p.state.toLowerCase()}${p.note ? html`<div class="dim small">${p.note}</div>` : ''}</td></tr>`;
+    })}</tbody></table>`;
+  } else if (h.guests?.length) {
+    const st = { ok: ['ok', 'ok'], old: ['sec', 'too old'], none: ['sec', 'no backup'], new: ['info', 'new guest'], skip: ['mute', 'excluded'], unknown: ['mute', 'unknown'] };
+    const G = new Map((dev.guests?.guests || []).map((g) => [g.id, g])), limit = (id) => s.own_days?.[id] ?? s.days;
+    const away = (h.stores || []).filter((x) => x.error);
+    table = html`${away.map((x) => html`<div class="notice" style="margin-bottom:12px">Storage <b>${x.name}</b>: ${x.error}</div>`)}
+      <table class="tbl"><thead><tr><th>State</th><th>Guest</th><th>Last backup</th><th>Storage</th><th class="num">Too old after</th></tr></thead><tbody>${h.guests.map((g) => html`<tr class="${g.state === 'skip' ? 'dimrow' : ''}">
+        <td class="nowrap"><span class="badge ${st[g.state]?.[0] || 'mute'} xs">${st[g.state]?.[1] || g.state}</span></td><td>${G.has(g.id) ? guestLabel(G.get(g.id)) : g.id}</td>
+        <td class="nowrap">${g.at ? html`${fmtDate(g.at)} <span class="dim small">(${dur(now() - g.at)} ago)</span>` : none}</td><td>${g.store || none}</td>
+        <td class="num nowrap">${limit(g.id) ? dayCount(limit(g.id)) : none}</td></tr>`)}</tbody></table>`;
+  }
+  openModal(html`<h3>${s.name} of ${dev.name}</h3>
+    <div class="dim small" style="margin:-6px 0 12px">As read by the agent${s.last_check ? html`, ${when(s.last_check)}` : ''}.</div>
+    ${!s.checked && s.banner ? html`<div class="notice grey" style="margin-bottom:12px"><b>Unknown:</b> ${s.banner}.</div>` : ''}
+    <div class="tblwrap scrollx">${table || html`<div class="empty">Nothing read yet.</div>`}</div>
+    <div class="actions"><button type="button" class="btn primary" data-act="close">Close</button></div>`, { wide: true, acts: { close: () => closeModal() } });
+}
+function healthRow(st, s) {
+  const said = !s.paused && !s.stale;
+  return html`<tr class="${s.paused ? 'dimrow' : ''}">
+    <td class="nowrap">${svcState(s)}${s.checked && said ? html`<div class="dim small">${dur(now() - s.since)}</div>` : ''}</td>
+    <td class="nowrap"><b>${s.name}</b><div class="dim small mono">${svcProto(s)}</div></td>
+    <td class="small">${s.banner && !s.stale ? s.banner : html`<span class="dim">${s.stale ? 'no readings now' : '—'}</span>`}</td>
+    <td class="small nowrap"><span class="dim">—</span></td>
+    <td class="small">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting for the agent</span>`}${said && s.last_error ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}${said && s.warn ? html`<div class="c-amber small" style="font-weight:400">${s.warn}</div>` : ''}</td>
+    <td style="min-width:150px">${uptimeBar(s.hist, { word: 'reading', compact: true })}<div class="dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} ok` : 'no readings yet'}</div></td>
+    <td class="dim small nowrap">${HEALTH[s.method].every}${s.method === 'guest_backup' ? html`<br>down after ${dayCount(s.days)}` : ''}</td>
+    <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
+      <button class="btn ghost sm" data-act="svc-health" data-sid="${s.id}" title="What the agent read last" ${s.health ? '' : 'disabled'}>Show</button>
+      <button class="btn ghost sm iconbtn" data-act="svc-check" data-sid="${s.id}" title="Read again now" ${st.checking.has(s.id) || s.paused || s.stale ? 'disabled' : ''}>${st.checking.has(s.id) ? html`<span class="spin"></span>` : icon('refresh')}</button>
+      ${ifChange(html`${pauseBtn(s.paused, 'svc-pause', `data-sid="${esc(s.id)}"`)}<button class="btn ghost sm iconbtn" data-act="svc-edit" data-sid="${s.id}" title="Edit">${icon('edit')}</button><button class="btn danger sm iconbtn" data-act="svc-delete" data-sid="${s.id}" title="Delete">${icon('trash')}</button>`)}</div></td>
+  </tr>`;
 }
 // ---- Passive Pushes (push.go) ----
 // The addresses are for administrators only: fetched once per page load.
@@ -3949,7 +4172,9 @@ function serviceActs(st, id, render) {
     'svc-add': () => serviceModal(st.data.agent, null, st.data.presets, st.data.svc_limits, st.data.svc_methods, setAgent),
     'svc-edit': (t) => (svc(t.dataset.sid)?.method === 'os_support' ? osSupportModal(st.data.agent, svc(t.dataset.sid), setAgent)
       : svc(t.dataset.sid)?.method === 'push' ? pushModal(st.data.agent, svc(t.dataset.sid), setAgent)
+      : isHealth(svc(t.dataset.sid)) ? healthSvcModal(st.data.agent, svc(t.dataset.sid), setAgent)
       : svc(t.dataset.sid)?.method === 'pve_guest' ? guestSvcModal(st.data.agent, svc(t.dataset.sid), setAgent) : serviceModal(st.data.agent, svc(t.dataset.sid), st.data.presets, st.data.svc_limits, st.data.svc_methods, setAgent)),
+    'svc-health': (t) => healthDetails(st.data.agent, svc(t.dataset.sid)),
     'svc-cert': (t) => certModal(svc(t.dataset.sid)),
     'svc-pause': async (t) => {
       const s = svc(t.dataset.sid);
@@ -3958,7 +4183,7 @@ function serviceActs(st, id, render) {
     },
     'svc-delete': async (t) => {
       const s = svc(t.dataset.sid);
-      if (!(await confirmBox(`Delete ${s.name}${s.metric || s.method === 'pve_guest' || s.method === 'push' ? '' : ` (port ${s.port})`}?`, s.method === 'push' ? 'Its addresses stop working, and its history is removed.' : s.method === 'nut' && L().services.some((x) => x.method === 'ups_battery') ? 'It is no longer checked, and its history is removed. The UPS battery metric is deleted with it.' : 'It is no longer checked, and its history is removed.', { okText: 'Delete service', danger: true }))) return;
+      if (!(await confirmBox(`Delete ${s.name}${s.metric || isHealth(s) || s.method === 'pve_guest' || s.method === 'push' ? '' : ` (port ${s.port})`}?`, s.method === 'push' ? 'Its addresses stop working, and its history is removed.' : s.method === 'nut' && L().services.some((x) => x.method === 'ups_battery') ? 'It is no longer checked, and its history is removed. The UPS battery metric is deleted with it.' : 'It is no longer checked, and its history is removed.', { okText: 'Delete service', danger: true }))) return;
       setAgent(await POST(`locals/${id}/services/${s.id}/delete`));
       toast(`${s.name} deleted`, 'ok');
     },
@@ -3968,7 +4193,8 @@ function serviceActs(st, id, render) {
       try {
         st.data.agent = await POST(`locals/${id}/services/${sid}/check`);
         const s = svc(sid);
-        if (s) toast(s.up && !s.fails ? `${s.name} is up` : `${s.name}: ${s.last_error || 'not up'}`, s.up && !s.fails ? 'ok' : 'err');
+        if (isHealth(s)) toast(`The agent reads ${s.name} again: the result follows within a minute or two`, 'ok');
+        else if (s) toast(s.up && !s.fails ? `${s.name} is up` : `${s.name}: ${s.last_error || 'not up'}`, s.up && !s.fails ? 'ok' : 'err');
       } finally { st.checking.delete(sid); render(); }
     },
   };
@@ -4006,7 +4232,8 @@ function deviceAdmin(st) {
         <form class="row" style="margin-top:14px" data-submit="v-add">
           <input type="text" name="name" placeholder="Name, e.g. switch-attic" maxlength="64" style="width:220px" required>
           <select name="group" title="Group">${groupOptions(groups, '')}</select>
-          <span title="Connected via: the device it sits behind on the network">${pick('via', viaItems(st.data, '').map((x) => ({ ...x, label: `Connected via: ${x.label}`, find: `${x.find || ''} ${x.label}` })), '', { style: 'width:250px' })}</span>
+          <span title="Connected via: the device it sits behind on the network">${pick('via', viaItems(st.data, '').map((x) => ({ ...x, label: `Connected via: ${x.label}`, find: `${x.find || ''} ${x.label}` })), '', { style: 'width:250px' })}</span>${portField(st.data, null, true)}
+          ${switchFields(null, true)}
           <button class="btn primary">${icon('plus')} Add device</button>
         </form>` : st.addType === 'agent' ? html`
         <div class="muted small">An agent on the device does all checks: updates, applications, CVEs and system details. Generates a single-use install command. Run it as <b>root</b> on the device (VM, container, bare metal). The agent connects out to the master. No SSH or open ports needed.</div>
@@ -4024,7 +4251,8 @@ function deviceAdmin(st) {
           <input type="text" name="address" placeholder="IP address or name, e.g. nas.example.lan" style="width:240px" required spellcheck="false" autocomplete="off">
           <select name="group" title="Group">${groupOptions(groups, '')}</select>
           <span title="Checked by: the master itself, or an agent for a network the master cannot reach">${pick('probe', probeItems(st.probes || { agents: [], max: 200 }, '').map((x) => ({ ...x, label: `Checked by: ${x.label}` })), '', { style: 'width:230px' })}</span>
-          <span title="Connected via: the device it sits behind on the network">${pick('via', viaItems(st.data, '').map((x) => ({ ...x, label: `Connected via: ${x.label}`, find: `${x.find || ''} ${x.label}` })), '', { style: 'width:250px' })}</span>
+          <span title="Connected via: the device it sits behind on the network">${pick('via', viaItems(st.data, '').map((x) => ({ ...x, label: `Connected via: ${x.label}`, find: `${x.find || ''} ${x.label}` })), '', { style: 'width:250px' })}</span>${portField(st.data, null, true)}
+          ${switchFields(null, true)}
           <button class="btn primary">${icon('plus')} Add device</button>
         </form>
         <div class="dim small" style="margin-top:8px">${ADDR_HINT} Devices checked by different agents may share an IP address (separate networks). Only agents with Remote probe switched on (on the agent's device page) can check devices.
@@ -4072,13 +4300,13 @@ function deviceAdmin(st) {
       reject: (t) => agentReject(st.data.agents.find((a) => a.id === t.dataset.id), () => view.refresh()),
       'add-type': (t) => { st.addType = t.dataset.t; addPanel(); },
       'l-add': async (f) => {
-        const res = await POST('locals', { name: f.name.value, address: f.address.value.trim(), group_id: f.group.value, probe: f.probe.value, via: f.via.value });
+        const res = await POST('locals', { name: f.name.value, address: f.address.value.trim(), group_id: f.group.value, probe: f.probe.value, ...wireBody(f) });
         closeModal();
         toast(`${res.name} added — the first ping follows within seconds`, 'ok');
         view.refresh();
       },
       'v-add': async (f) => {
-        const res = await POST('virtuals', { name: f.name.value, group_id: f.group.value, via: f.via.value });
+        const res = await POST('virtuals', { name: f.name.value, group_id: f.group.value, ...wireBody(f) });
         closeModal();
         toast(`${res.name} added`, 'ok');
         view.refresh();
@@ -5279,7 +5507,70 @@ function ReachPage() {
       'rc-go': () => go(),
     },
   };
-}function NetMacPage() {
+}
+function NetLLDPPage() {
+  const st = { d: null, q: '' };
+  const name = (x) => x.name || x.ips?.[0] || x.chassis;
+  const types = (x) => (x.types || []).join(', ');
+  const port = (x) => html`${x.port}${x.port_desc && x.port_desc !== x.port ? html` <span class="dim">(${x.port_desc})</span>` : ''}`;
+  const by = (x) => html`<a href="#/device/${x.by.id}"><b>${x.by.name}</b></a>`;
+  const off = (x) => (x.online ? '' : html` <span class="badge mute xs" title="The device is offline: this is what it heard before">offline</span>`);
+  const hit = (...v) => !st.q || v.some((s) => String(s || '').toLowerCase().includes(st.q.toLowerCase()));
+  const key = (x) => [x.by.id, x.iface, x.chassis, x.port].join('|');
+  function why(c) {
+    if (c.state === 'nolink') return 'No network connection on this card';
+    if (c.state === 'off') return 'This card is switched off';
+    if (c.state === 'error') return html`<span class="c-red">Cannot listen: ${c.error}</span>`;
+    const t = dur(now() - c.since);
+    return c.last ? html`Listening, nothing received since ${fmtDate(c.last)}` : `Listening for ${t}, nothing received`;
+  }
+  const names = (l) => l.map((x, i) => html`${i ? ', ' : ''}<a href="#/device/${x.id}">${x.name}</a>`);
+  function render() {
+    const d = st.d;
+    if (!d) return;
+    if (d.off) {
+      setHTML($('#lldp-silent'), '');
+      return setHTML($('#lldp-rows'), html`<div class="panel empty">LLDP is switched off. <a href="#/settings/general">Settings → General</a></div>`);
+    }
+    const rows = d.rows.filter((x) => hit(x.by.name, x.iface, x.name, x.chassis, x.port, x.port_desc, x.known?.name, types(x), ...(x.ips || [])));
+    const silent = d.silent.filter((c) => hit(c.by.name, c.name));
+    setHTML($('#lldp-rows'), html`<div class="panel scrollx"><table class="tbl lldp"><thead><tr><th>Received by</th><th>From</th><th>Port</th><th>Address</th><th>Type</th><th>Last received</th></tr></thead>
+      <tbody>${rows.length ? rows.map((x) => html`<tr class="click ${x.gone ? 'gdim' : ''}" data-act="lldp-show" data-k="${key(x)}">
+        <td class="nowrap">${by(x)} <span class="dim mono small">${x.iface}</span>${off(x)}</td>
+        <td><b>${name(x)}</b><div class="dim small">${x.known ? html`${icon('check')} <a href="#/device/${x.known.id}">${x.known.name}</a>` : 'not in Coremon'}</div></td>
+        <td>${port(x)}</td><td class="mono nowrap">${x.ips?.[0] || '—'}</td><td>${types(x) || '—'}</td>
+        <td class="nowrap">${when(x.last)}${x.gone ? html` <span class="badge mute xs">gone</span>` : ''}</td></tr>`)
+        : html`<tr><td colspan="6" class="dim">${d.rows.length ? 'Nothing matches.' : 'Nothing received yet.'}</td></tr>`}</tbody></table></div>`);
+    setHTML($('#lldp-silent'), html`${silent.length ? html`<h2 style="margin:22px 0 10px">Nothing received</h2><div class="panel scrollx"><table class="tbl"><thead><tr><th>Device</th><th>Network card</th><th>Status</th></tr></thead>
+      <tbody>${silent.map((c) => html`<tr><td class="nowrap">${by(c)}${off(c)}</td><td class="mono">${c.name}</td><td>${why(c)}</td></tr>`)}</tbody></table></div>` : ''}
+      <div class="dim small" style="margin-top:14px">${d.guests.length ? html`<div>Not listening, because these are guests or containers: ${names(d.guests)}.</div>` : ''}
+      ${d.waiting.length ? html`<div>No information from the agent yet: ${names(d.waiting)}.</div>` : ''}</div>`);
+  }
+  function show(x) {
+    const kv = [['Name', x.name], ['In Coremon', x.known ? html`<a href="#/device/${x.known.id}">${x.known.name}</a>` : 'no'], ['ID', html`<span class="mono">${x.chassis}</span>`],
+      ['Type', types(x)], ['Port', port(x)], ['VLAN', x.vlan], ['Addresses', x.ips?.length ? html`${x.ips.map((i) => html`<div class="mono">${i}</div>`)}` : ''],
+      ['Manufacturer', x.maker], ['Model', x.model], ['Firmware', x.firmware], ['Serial number', x.serial],
+      ['Received by', html`${x.by.name} <span class="mono">${x.iface}</span>`], ['Last received', fmtDate(x.last, true)]].filter(([, v]) => v);
+    openModal(html`<h3>${name(x)}</h3>${x.gone ? html`<div class="notice small" style="margin-bottom:14px">It no longer announces itself. This is what it sent before.</div>` : ''}
+      <div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v}</div></div>`)}</div>
+      ${x.desc ? html`<div class="facts" style="margin-top:14px;display:block"><div class="k">Description</div><div class="v">${x.desc}</div></div>` : ''}
+      <div class="actions"><button class="btn primary" data-act="close">Close</button></div>`, { wide: true, acts: { close: () => closeModal() } });
+  }
+  return {
+    interval: 10000,
+    mount(el) {
+      el.innerHTML = r(html`${subTabs('network', 'lldp')}
+        <div class="page-head"><div><h1>LLDP</h1><div class="sub">Switches and other devices that announce themselves to your agents</div></div></div>
+        <div class="notice blue small" style="margin-bottom:14px">A switch sends a separate LLDP message out of each of its ports, and only the device at the other end of that cable receives it. A normal switch doesn't pass the message on to its other ports.</div>
+        <div class="toolbar"><input type="search" class="search" id="lldp-q" placeholder="Search device, switch, port…"></div>
+        <div id="lldp-rows"></div><div id="lldp-silent"></div>`);
+      $('#lldp-q').addEventListener('input', (e) => { st.q = e.target.value.trim(); render(); });
+    },
+    async refresh() { st.d = await GET('network/lldp'); render(); },
+    acts: { 'lldp-show': (t, e) => { const l = e.target.closest('a'); if (l) { location.hash = l.getAttribute('href'); return; } const x = st.d.rows.find((y) => key(y) === t.dataset.k); if (x) show(x); } },
+  };
+}
+function NetMacPage() {
   const st = { d: null, q: '', f: 'all', on: 'all', priv: false, sel: new Set(), sort: 'ip', dir: 1 };
   const SORTS = {
     status: (m) => ['unknown', 'known', 'device'].indexOf(m.status),
@@ -6105,7 +6396,7 @@ function NotifyLog() {
       ${d.waiting ? html`<div class="notice">${d.waiting} message${d.waiting === 1 ? '' : 's'} waiting to be sent.</div>` : ''}`,
     table: (d) => html`<table class="tbl logtbl"><thead><tr><th>Time</th><th>Status</th><th>Endpoint</th><th>Event</th><th>Rule</th><th>Message</th><th>Detail</th></tr></thead><tbody>
       ${d.entries.map((x, i) => { const [cls, txt] = nlStatus(x.status); return html`<tr class="clickable" data-act="nl-open" data-i="${i}" title="Show the whole message"><td class="muted mono small nowrap">${fmtDate(x.at, true)}</td><td><span class="badge ${cls} xs">${txt}</span></td>
-        <td class="small">${target(d, x.target) || html`<span class="dim">${x.target ? 'deleted' : 'all'}</span>`}</td><td class="small">${NOTIFY_EVENT[x.event] || x.event}</td><td class="small">${x.rule || ''}</td><td class="full">${x.title}</td><td class="muted small full">${x.error || ''}</td></tr>`; })}</tbody></table>`,
+        <td class="small">${target(d, x.target) || html`<span class="dim">${x.target ? 'deleted' : x.status === 'held' ? 'none' : 'all'}</span>`}</td><td class="small">${NOTIFY_EVENT[x.event] || x.event}</td><td class="small">${x.rule || ''}</td><td class="full">${x.title}</td><td class="muted small full">${x.error || ''}</td></tr>`; })}</tbody></table>`,
     acts: {
       'nl-open': (t) => {
         const d = v.st.d;
@@ -6114,7 +6405,7 @@ function NotifyLog() {
         const [cls, txt] = nlStatus(x.status);
         openModal(html`<h2 style="margin:0 0 4px">${x.title}</h2>
           <div class="row small muted" style="gap:10px;flex-wrap:wrap;margin-bottom:10px"><span>${fmtDate(x.at, true)}</span><span class="badge ${cls} xs">${txt}</span>
-            <span>${target(d, x.target) || (x.target ? 'deleted endpoint' : 'all endpoints')}</span><span>${NOTIFY_EVENT[x.event] || x.event}</span>${x.rule ? html`<span>rule ${x.rule}</span>` : ''}</div>
+            <span>${target(d, x.target) || (x.target ? 'deleted endpoint' : x.status === 'held' ? 'not sent' : 'all endpoints')}</span><span>${NOTIFY_EVENT[x.event] || x.event}</span>${x.rule ? html`<span>rule ${x.rule}</span>` : ''}</div>
           ${x.body ? html`<div class="nl-body">${x.body}</div>` : html`<div class="dim small">No message text stored for this entry.</div>`}
           ${x.error ? html`<div class="small c-amber" style="margin-top:8px">${x.error}</div>` : ''}
           <div class="actions"><button class="btn ghost" data-act="close" autofocus>Close</button></div>`, { acts: { close: () => closeModal() } });
@@ -6463,6 +6754,7 @@ function SettingsGeneral() {
 
         ${canChange() ? '' : html`<div class="notice blue">Your account is read-only: you can see these settings but not change them.</div>`}
         <div class="setgrid">
+        <div class="setcol">
         ${block('agents', 'Agents', 'How the master works with its agents', html`
             <label class="field">Heartbeat (seconds)<input type="number" name="hb" min="${L.heartbeat_min}" max="${L.heartbeat_max}" value="${s.heartbeat_sec}"></label>
             <div class="dim small" id="hb-hint"></div>
@@ -6471,16 +6763,6 @@ function SettingsGeneral() {
             <label class="field">Lowest allowed agent version<select name="minagent">
               ${[...(d.agent_versions || [])].reverse().map((v, i) => html`<option value="${v}" ${v === (s.min_agent_version || d.min_agent) ? 'selected' : ''}>${v}${i === 0 ? ' (oldest stored)' : ''}</option>`)}</select></label>
             <div class="dim small">Older agents can still connect, but only to be updated: the master stores and shows none of their data and runs nothing else on them.</div>`)}
-        ${block('ping', 'Ping', 'How devices are pinged, by the master and by remote probes', html`
-            ${pg.error ? html`<div class="notice red" style="margin:0"><b>The master cannot send pings.</b> ${pg.error}</div>` : ''}
-            <div class="dim small">The same for every device with a ping: agentless devices, and agent devices with a ping on their Services tab. Services have their own settings, on each device's Services tab.</div>
-            <label class="field">Ping every (seconds)<input type="number" name="interval" min="${PL.interval_min}" max="${PL.interval_max}" value="${ps.interval_sec}" required></label>
-            <div class="dim small">${PL.interval_min}–${PL.interval_max} seconds. Default 60.</div>
-            <label class="field">Wait for an answer (seconds)<input type="number" name="timeout" min="${PL.timeout_min}" max="${PL.timeout_max}" value="${ps.timeout_sec}" required></label>
-            <div class="dim small">${PL.timeout_min}–${PL.timeout_max} seconds. Default 2.</div>
-            <label class="field">Down after this many unanswered pings in a row<input type="number" name="down" min="${PL.down_min}" max="${PL.down_max}" value="${ps.down_after}" required></label>
-            <div class="dim small" id="lc-hint"></div>
-            <div class="dim small">${pg.method ? `The master sends pings through a ${pg.method}.` : 'The master has sent no ping yet.'} A device known by a name is looked up first, with the checking system's own DNS setup.</div>`)}
         ${block('access', 'Website & sign-in', 'How people and agents reach the master, and how users sign in', html`
             <label class="field">Website port<select name="port">
               <option value="8443" ${s.ui_port !== 443 ? 'selected' : ''}>8443 (default)</option>
@@ -6505,6 +6787,29 @@ function SettingsGeneral() {
             <label class="field">Sign out after<select name="hours">
               ${[4, 12, 24].map((n) => html`<option value="${n}" ${n === s.session_hours ? 'selected' : ''}>${n} hours${n === 12 ? ' (default)' : ''}</option>`)}</select></label>
             <div class="dim small">Counted from the sign-in, for every user, also while the website is in use.</div>`)}
+        ${block('time', 'Time zone', 'The times on the website, of backups and of notifications', html`
+            <div class="field">Time zone${pick('tz', zoneItems(s.time_zone), s.time_zone, { ph: 'Search a city, region or abbreviation…' })}</div>
+            <div class="dim small">Every time on the website is shown in this zone, for every user, whatever zone their browser is in. Automatic backups run at 01:00 in it, and notifications use it for quiet hours and the daily summary. Summer time is followed automatically.</div>`)}
+        ${block('remote', 'Remote commands', 'A console on agent device pages: commands typed there run on the device', html`
+            <label class="checkrow"><input type="checkbox" name="rc" ${s.remote_commands ? 'checked' : ''}> Enable remote commands</label>
+            <div class="dim small">Adds a Console button to the agent device pages for sending commands. The file system is read-only for these commands. Every command runs at most 15 seconds. Devices in report-only mode refuse remote commands.</div>
+            <label class="checkrow"><input type="checkbox" name="rcro" ${s.remote_readonly ? 'checked' : ''}> Allow read-only users</label>
+            <div class="dim small">Read-only users may then open the console too, and run only cd, ls, pwd, uname, uptime and ps (with any options), without shell features such as pipes or wildcards.</div>`)}
+        </div>
+        <div class="setcol">
+        ${block('ping', 'Ping', 'How devices are pinged, by the master and by remote probes', html`
+            ${pg.error ? html`<div class="notice red" style="margin:0"><b>The master cannot send pings.</b> ${pg.error}</div>` : ''}
+            <div class="dim small">The same for every device with a ping: agentless devices, and agent devices with a ping on their Services tab. Services have their own settings, on each device's Services tab.</div>
+            <label class="field">Ping every (seconds)<input type="number" name="interval" min="${PL.interval_min}" max="${PL.interval_max}" value="${ps.interval_sec}" required></label>
+            <div class="dim small">${PL.interval_min}–${PL.interval_max} seconds. Default 60.</div>
+            <label class="field">Wait for an answer (seconds)<input type="number" name="timeout" min="${PL.timeout_min}" max="${PL.timeout_max}" value="${ps.timeout_sec}" required></label>
+            <div class="dim small">${PL.timeout_min}–${PL.timeout_max} seconds. Default 2.</div>
+            <label class="field">Down after this many unanswered pings in a row<input type="number" name="down" min="${PL.down_min}" max="${PL.down_max}" value="${ps.down_after}" required></label>
+            <div class="dim small" id="lc-hint"></div>
+            <div class="dim small">${pg.method ? `The master sends pings through a ${pg.method}.` : 'The master has sent no ping yet.'} A device known by a name is looked up first, with the checking system's own DNS setup.</div>`)}
+        ${block('lldp', 'Network layout', 'How agents find the switch they are connected to', html`
+            <label class="checkrow"><input type="checkbox" name="lldp" ${s.lldp_off ? '' : 'checked'}> Agents listen for switches (LLDP)</label>
+            <div class="dim small">Used by Network → LLDP and for suggestions on the Map. Agents only listen, they send nothing on the network. When off, they stop listening and send nothing about it to the master.</div>`)}
         ${block('lookups', 'Online lookups', 'What the master fetches from the internet, and how often', html`
             <label class="field">Look up OS support dates<select name="osinfo">
               ${(d.os_info_choices || [3, 14, 30, 90]).map((n) => html`<option value="${n}" ${n === s.os_info_days ? 'selected' : ''}>every ${n} days${n === 14 ? ' (default)' : ''}</option>`)}</select></label>
@@ -6526,14 +6831,7 @@ function SettingsGeneral() {
             <div class="dim small">Activity › Remote Probes then also lists each batch of check results a remote probe sends, for 20 seconds, with the checks that failed. For all users.</div>
             <div class="field">Devices menu opens on<div class="segsw">${[['cards', 'Cards'], ['list', 'List']].map(([k, l]) => html`<label><input type="radio" name="home" value="${k}" ${k === (s.devices_home || 'cards') ? 'checked' : ''}><span>${l}</span></label>`)}</div></div>
             <div class="dim small">The page shown when you open Devices or sign in. The menu order stays the same. For all users.</div>`)}
-        ${block('remote', 'Remote commands', 'A console on agent device pages: commands typed there run on the device', html`
-            <label class="checkrow"><input type="checkbox" name="rc" ${s.remote_commands ? 'checked' : ''}> Enable remote commands</label>
-            <div class="dim small">Adds a Console button to the agent device pages for sending commands. The file system is read-only for these commands. Every command runs at most 15 seconds. Devices in report-only mode refuse remote commands.</div>
-            <label class="checkrow"><input type="checkbox" name="rcro" ${s.remote_readonly ? 'checked' : ''}> Allow read-only users</label>
-            <div class="dim small">Read-only users may then open the console too, and run only cd, ls, pwd, uname, uptime and ps (with any options), without shell features such as pipes or wildcards.</div>`)}
-        ${block('time', 'Time zone', 'The times on the website, of backups and of notifications', html`
-            <div class="field">Time zone${pick('tz', zoneItems(s.time_zone), s.time_zone, { ph: 'Search a city, region or abbreviation…' })}</div>
-            <div class="dim small">Every time on the website is shown in this zone, for every user, whatever zone their browser is in. Automatic backups run at 01:00 in it, and notifications use it for quiet hours and the daily summary. Summer time is followed automatically.</div>`)}
+        </div>
         </div>`);
       st.d = d;
       st.me = meFrom(d);
@@ -6631,6 +6929,7 @@ function SettingsGeneral() {
         if (res.ui_port_error) toast(res.ui_port_error, 'err');
         else toast('Website & sign-in settings saved', 'ok');
       },
+      'save-lldp': async (f) => { await POST('settings/lldp', { lldp: f.lldp.checked }); toast('Network layout settings saved', 'ok'); },
       'save-security': async (f) => {
         const hours = +f.hours.value, was = st.d.settings.session_hours;
         const since = was * 3600 - (signOut.at - Date.now()) / 1000;

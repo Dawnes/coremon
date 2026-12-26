@@ -78,7 +78,7 @@ func TestAuditPages(t *testing.T) {
 	s.st.st.Locals["l_nas"] = &LocalDevice{ID: "l_nas", Name: "nas"}
 	f, _ := os.Create(s.audit.path)
 	for i := 0; i < 120; i++ {
-		e := auditEntry{Time: now - int64(120-i)*3600, Actor: "admin", IP: "10.77.0.9", Action: "login"}
+		e := auditEntry{Time: now - int64(120-i)*3600 + 60, Actor: "admin", IP: "10.77.0.9", Action: "login"}
 		switch i % 4 {
 		case 1:
 			e = auditEntry{Time: e.Time, Actor: "agent", Action: "updates.upgrade_all", Agent: "l_nas", Target: "old name"}

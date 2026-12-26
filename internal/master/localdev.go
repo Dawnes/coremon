@@ -25,9 +25,10 @@ type LocalDevice struct {
 	Order   int    `json:"order"`
 	AddedAt int64  `json:"added_at"`
 	Checks
-	Maint *Maintenance   `json:"maint,omitempty"`
-	Via   string         `json:"via,omitempty"`
-	Sev   map[string]int `json:"sev,omitempty"` // notification severity per event; none: the group's
+	Maint *Maintenance `json:"maint,omitempty"`
+	Via   string       `json:"via,omitempty"`
+	wiring
+	Sev map[string]int `json:"sev,omitempty"` // notification severity per event; none: the group's
 }
 
 const (
@@ -422,7 +423,7 @@ func (s *Server) checksView(d *Checks, full, noReadings bool) *localView {
 	running := []serviceView{}
 	for _, sv := range d.Services {
 		v := s.serviceView(sv, now, full)
-		if (noReadings && (sv.byAgent() || sv.isGuest())) || (sv.isBattery() && d.charge() == nil) {
+		if (noReadings && (sv.byAgent() || sv.isGuest() || sv.isHealth())) || (sv.isBattery() && d.charge() == nil) {
 			v.Checked, v.Stale = false, true
 		}
 		svcs = append(svcs, v)
@@ -437,7 +438,7 @@ func (s *Server) checksView(d *Checks, full, noReadings bool) *localView {
 			if lv.SvcFail == nil {
 				lv.SvcFail = &svcFailView{Name: v.Name, Step: v.Failed, Method: v.Method, Error: v.LastError}
 			}
-		case v.Checked && v.Fails == 0:
+		case v.Checked && v.Fails == 0 && v.Warn == "":
 			lv.SvcOK++
 		case v.Checked && v.Up:
 			lv.SvcRetry++
@@ -744,6 +745,7 @@ func (s *Server) handleLocalCreate(w http.ResponseWriter, r *http.Request) {
 		GroupID string `json:"group_id"`
 		Probe   string `json:"probe"`
 		Via     string `json:"via"`
+		wireReq
 	}
 	if !readJSON(w, r, &req, 4096) {
 		return
@@ -777,6 +779,10 @@ func (s *Server) handleLocalCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if d.wiring, err = s.newWire(d.wiring, "", d.Via, req.wireReq); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if req.Probe != "" {
 		if err := s.probeAllowed(req.Probe, 1, s.ownIPs()); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
@@ -791,6 +797,7 @@ func (s *Server) handleLocalCreate(w http.ResponseWriter, r *http.Request) {
 	if d.Via != "" {
 		detail += ", connected via " + s.viaName(d.Via)
 	}
+	detail += d.detail()
 	s.writeLocalAudit(r, "device.local_added", d, detail)
 	s.probeSyncAll(time.Now())
 	writeJSON(w, s.localDeviceView(d, false))
@@ -803,6 +810,7 @@ func (s *Server) handleLocalUpdate(w http.ResponseWriter, r *http.Request) {
 		GroupID *string `json:"group_id"`
 		Probe   *string `json:"probe"`
 		Via     *string `json:"via"`
+		wireReq
 	}
 	if !readJSON(w, r, &req, 4096) {
 		return
@@ -820,6 +828,11 @@ func (s *Server) handleLocalUpdate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+	}
+	wire, err := s.newWire(d.wiring, d.Via, via, req.wireReq)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	// Everything is checked before anything changes.
 	name := ""
@@ -879,6 +892,7 @@ func (s *Server) handleLocalUpdate(w http.ResponseWriter, r *http.Request) {
 		changes = append(changes, "connected via "+s.viaName(d.Via)+" → "+s.viaName(via))
 		d.Via = via
 	}
+	changes = append(changes, s.setWire(d.ID, wire)...)
 	if ip != d.Address {
 		changes = append(changes, "address "+d.Address+" → "+ip)
 		d.Address, d.Resolved = ip, ""

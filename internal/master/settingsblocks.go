@@ -40,6 +40,7 @@ type settingsBlock struct {
 	TimeZone           string `json:"time_zone"`
 	RemoteCmds         bool   `json:"remote_commands"`
 	RemoteRO           bool   `json:"remote_readonly"`
+	LLDP               bool   `json:"lldp"`
 }
 
 func devicesHome(v string) string {
@@ -144,7 +145,7 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 			bad("unknown time zone " + req.TimeZone)
 			return
 		}
-	case "remote":
+	case "remote", "lldp":
 	default:
 		http.Error(w, "unknown settings block", http.StatusNotFound)
 		return
@@ -188,6 +189,15 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 		detail = fmt.Sprintf("remote commands %s, read-only users %s", onOff(set.RemoteCmds), onOff(set.RemoteRO))
 		if !set.RemoteCmds {
 			s.cons = nil
+		}
+	case "lldp":
+		detail = "LLDP " + onOff(req.LLDP)
+		if set.LLDPOff == req.LLDP {
+			set.LLDPOff = !req.LLDP
+			for _, a := range s.st.st.Agents {
+				a.LLDP, a.Neighbors = nil, nil
+				s.wake(a.ID)
+			}
 		}
 	}
 	now := *set

@@ -48,13 +48,25 @@ func (s *Server) notifyConds(now time.Time, full bool) map[string]*ntfCond {
 				ups.setUPS(&lv.Services[i], bat, ts)
 			}
 		}
+		for _, sv := range ch.Services {
+			if sv.isHealth() && !sv.Paused {
+				ev := map[bool]string{true: "backup", false: "storage"}[sv.Method == methodBackups]
+				c := out[ev+":"+id]
+				if c == nil {
+					c = base(ev, id, name, gid, sev)
+				}
+				v := s.serviceView(sv, ts, false)
+				v.Checked = v.Checked && !noReadings
+				c.addHealth(sv, &v)
+			}
+		}
 		if devDown {
 			svc.Known, res.Known = false, false // the device event covers it
 			return
 		}
 		lv := s.checksView(ch, true, noReadings)
 		for i, sv := range ch.Services {
-			if sv.Paused || i >= len(lv.Services) || sv.isOSSupport() || sv.Method == metricLoad || sv.Method == probe.MethodNUT || sv.isBattery() {
+			if sv.Paused || i >= len(lv.Services) || sv.isOSSupport() || sv.isHealth() || sv.Method == metricLoad || sv.Method == probe.MethodNUT || sv.isBattery() {
 				continue
 			}
 			v := lv.Services[i]
@@ -84,9 +96,6 @@ func (s *Server) notifyConds(now time.Time, full bool) map[string]*ntfCond {
 		if !on {
 			c.Down, c.Since = true, a.LastSeen
 			c.Why = "No contact from its agent since " + clockText(cfg, a.LastSeen) + "."
-			if b := s.blockedBy(a.ID, ts); b != nil {
-				c.Behind = b.Name
-			}
 		}
 		if agentHasChecks(a) {
 			services(a.ID, a.Name, a.GroupID, a.Sev, a.Checks, !on, !on)
@@ -130,9 +139,6 @@ func (s *Server) notifyConds(now time.Time, full bool) map[string]*ntfCond {
 				if e := strings.TrimSuffix(strings.TrimSpace(l.Checks.LastError), "."); e != "" {
 					c.Why = fmt.Sprintf("No answer to %d pings in a row: %s.", l.Checks.Fails, e)
 				}
-				if b := s.blockedBy(l.ID, ts); b != nil {
-					c.Behind = b.Name
-				}
 			}
 		}
 		services(l.ID, l.Name, l.GroupID, l.Sev, &l.Checks, pingDown, false)
@@ -140,6 +146,15 @@ func (s *Server) notifyConds(now time.Time, full bool) map[string]*ntfCond {
 	for _, v := range s.st.st.Virtuals {
 		if v.Special == "" {
 			services(v.ID, v.Name, v.GroupID, v.Sev, v.Checks, false, false)
+		}
+	}
+	below := s.withBelow()
+	for _, c := range out {
+		if c.noContact() {
+			s.placeCond(c, below, ts)
+			if c.Event == "ups" && c.Cause != "" {
+				c.Known = false // no answer says nothing about the UPS
+			}
 		}
 	}
 	return out
@@ -187,6 +202,8 @@ func (c *ntfCond) stateTitle() string {
 			return c.Name + ": " + plural(len(c.Items), "disk or memory check") + " over the limit"
 		}
 		return c.Name + ": disk and memory within the limits"
+	case "storage", "backup":
+		return c.healthTitle()
 	case "updates":
 		return c.Name + ": " + plural(c.Count, "update") + " waiting"
 	case "security":
@@ -206,12 +223,19 @@ func (c *ntfCond) text(kind string, inc *ntfIncident, at time.Time, nth, max int
 	if c.Behind != "" {
 		behind = " It is connected via " + c.Behind + ", which is down or in maintenance."
 	}
-	since := spanText(at.Unix() - inc.Since)
+	end := at.Unix()
+	if inc.Back > 0 {
+		end = inc.Back
+	}
+	since := spanText(end - inc.Since)
 	down := []string{"red_circle"}
 	if c.Sev == sevEmergency {
 		down = []string{"rotating_light"}
 	}
 	remind := fmt.Sprintf("For %s now (reminder %d of %d).", since, nth, max)
+	if len(c.Affected) > 0 || (kind == "up" && inc.Told) {
+		return c.groupText(kind, inc, remind, since, grp, down)
+	}
 	first := ""
 	if len(c.Items) > 0 {
 		first = c.Items[0].Name + " on " + c.Name
@@ -227,6 +251,9 @@ func (c *ntfCond) text(kind string, inc *ntfIncident, at time.Time, nth, max int
 	}
 	if c.Event == "ups" {
 		return c.upsText(kind, inc, remind, since, grp, down)
+	}
+	if c.Event == "storage" || c.Event == "backup" {
+		return c.healthText(kind, inc, remind, since, grp, down)
 	}
 	switch c.Event + "/" + kind {
 	case "agent/down":

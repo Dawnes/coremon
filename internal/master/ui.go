@@ -76,16 +76,26 @@ type agentView struct {
 	ViaChain     []devRef                   `json:"via_chain,omitempty"`   // device page: every device above it, nearest first
 	Unreach      *devRef                    `json:"unreach,omitempty"`     // down, cut off behind this device (down or in maintenance)
 	Disks        []proto.DiskInfo           `json:"disks,omitempty"`       // agent device page: its filesystems, for a Disk space service
+	Found        *healthFound               `json:"found,omitempty"`       // agent device page: disks and pools that could be checked
+	SmartHint    bool                       `json:"smart_hint,omitempty"`  // agent device page: it has disks but no smartmontools
 	Guests       *guestsView                `json:"guests,omitempty"`      // agent device page, Proxmox VE host: its containers and VMs
 	Ports        *portsView                 `json:"ports,omitempty"`       // device page: the detailed scan
+	wiring
+	Connected []connRef `json:"connected,omitempty"` // device page of a switch: what is on it
 }
 
 func (s *Server) setVia(v *agentView, via string, down, full bool) {
 	if via != "" {
 		v.Via = s.devRefOf(via)
 	}
+	if x := s.wire(v.ID); x != nil {
+		v.wiring = *x
+	}
 	if full {
 		v.ViaChain = s.viaChain(v.ID)
+		if v.IsSwitch {
+			v.Connected = s.connected(v.ID)
+		}
 	}
 	v.Unreach = s.unreachable(v.ID, down)
 }
@@ -152,7 +162,7 @@ func (s *Server) view(a *Agent, full bool) agentView {
 		v.Checks = s.checksView(a.Checks, full, !v.Online)
 	}
 	if full {
-		v.Disks = a.Disks
+		v.Disks, v.Found, v.SmartHint = a.Disks, a.Found, a.smartHint()
 		if p := a.Facts.Platform; p != nil && p.ID == "pve" {
 			v.Guests = s.guestsViewOf(a)
 		}
@@ -225,7 +235,7 @@ func (s *Server) buildOverview() []byte {
 		"agents": agents, "groups": s.st.st.Groups, "active_jobs": active, "server_time": time.Now().Unix(),
 		"settings": s.st.st.Settings, "repo": s.repo.summary(),
 		"virtuals": s.virtualViews(), "upstream": s.upstreamView(), "gateway": s.gateway(),
-		"agent_max": maxAgentDevices,
+		"agent_max": maxAgentDevices, "via_tips": s.tipLinks(),
 	})
 	return b
 }
@@ -325,6 +335,7 @@ func (s *Server) handleAgentUpdate(w http.ResponseWriter, r *http.Request) {
 		GroupID    *string `json:"group_id"`
 		ReportOnly *bool   `json:"report_only"`
 		Via        *string `json:"via"`
+		wireReq
 	}
 	if !readJSON(w, r, &req, 16<<10) {
 		return
@@ -335,16 +346,25 @@ func (s *Server) handleAgentUpdate(w http.ResponseWriter, r *http.Request) {
 	if a == nil {
 		return
 	}
+	via, err := a.Via, error(nil)
 	if req.Via != nil {
-		via, err := s.checkVia(a.ID, *req.Via)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		if via != a.Via {
-			s.audit.writeAgent(actor(r), clientIP(r), "device.via_changed", a, "connected via "+s.viaName(a.Via)+" → "+s.viaName(via))
-			a.Via = via
-		}
+		via, err = s.checkVia(a.ID, *req.Via)
+	}
+	wire := a.wiring
+	if err == nil {
+		wire, err = s.newWire(a.wiring, a.Via, via, req.wireReq)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var changes []string
+	if via != a.Via {
+		changes = append(changes, "connected via "+s.viaName(a.Via)+" → "+s.viaName(via))
+		a.Via = via
+	}
+	if changes = append(changes, s.setWire(a.ID, wire)...); len(changes) > 0 {
+		s.audit.writeAgent(actor(r), clientIP(r), "device.via_changed", a, strings.Join(changes, "; "))
 	}
 	if req.Name != nil {
 		n, err := checkName("device name", *req.Name, maxSystemName)

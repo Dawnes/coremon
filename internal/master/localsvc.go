@@ -50,6 +50,10 @@ type Service struct {
 
 	Guest int `json:"guest,omitempty"`
 
+	OwnDays map[int]int `json:"own_days,omitempty"` // guest backups: days of a guest that differ, 0: excluded
+	Health  *svcHealth  `json:"-"`
+	Asked   int64       `json:"-"` // a new number makes the agent read it again
+
 	UPS string `json:"ups,omitempty"` // nut: the name of the UPS on the NUT server
 
 	Secret    string   `json:"secret,omitempty"`
@@ -152,6 +156,9 @@ var svcPresets = []svcPreset{
 	{Key: metricDisk, Name: "Disk space", Group: "Measured by the agent", Method: metricDisk, Agent: true},
 	{Key: metricMem, Name: "Memory", Group: "Measured by the agent", Method: metricMem, Agent: true},
 	{Key: metricLoad, Name: "CPU load", Group: "Measured by the agent", Method: metricLoad, Agent: true},
+	{Key: methodDisks, Name: "Disk health", Group: "Measured by the agent", Method: methodDisks, Agent: true},
+	{Key: methodPools, Name: "Pools and RAID", Group: "Measured by the agent", Method: methodPools, Agent: true},
+	{Key: methodBackups, Name: "Guest backups", Group: "Measured by the agent", Method: methodBackups, Agent: true},
 	// The port is part of the web address the admin enters (443 when none).
 	{Key: "cert", Name: "Certificate Validity", Port: 443, Group: "Certificates", Method: probe.MethodCert},
 	{Key: "ups", Name: "UPS (NUT)", Port: probe.NUTPort, Group: "Power", Method: probe.MethodNUT},
@@ -320,6 +327,10 @@ type serviceView struct {
 	UPS    string                `json:"ups,omitempty"`
 	UPSNow *proto.UPSInfo        `json:"ups_now,omitempty"`
 	Series map[string][]valPoint `json:"series,omitempty"`
+
+	Health  *svcHealth  `json:"health,omitempty"` // device page only
+	OwnDays map[int]int `json:"own_days,omitempty"`
+	Warn    string      `json:"warn,omitempty"` // up, but worth a look
 }
 
 func (s *Server) serviceView(sv *Service, now int64, full bool) serviceView {
@@ -335,6 +346,14 @@ func (s *Server) serviceView(sv *Service, now int64, full bool) serviceView {
 		}
 	} else if sv.isGuest() {
 		v.Guest, v.Readings = sv.Guest, sv.Readings
+	} else if sv.isHealth() {
+		v.OwnDays = sv.OwnDays
+		if sv.Up && !sv.Paused {
+			v.Warn = itemText(sv.Health.problems(true))
+		}
+		if full {
+			v.Health = sv.Health
+		}
 	} else if sv.isPush() {
 		v.Push = sv.pushView()
 	} else if !sv.isOSSupport() {
@@ -503,7 +522,9 @@ type serviceReq struct {
 	Expect    *string `json:"expect"`
 	MaxMs     *int    `json:"max_ms"`
 	CertTime  *bool   `json:"cert_time"`
-	Days      *int    `json:"days"` // os_support
+	Days      *int    `json:"days"` // os_support, guest_backup
+
+	OwnDays *map[int]int `json:"own_days"`
 
 	GracePct *int      `json:"grace_pct"`
 	OnlyIP   *bool     `json:"only_ip"`
@@ -559,6 +580,9 @@ func (req *serviceReq) apply(sv *Service) error {
 	}
 	if sv.isPush() {
 		return req.applyPush(sv)
+	}
+	if sv.isHealth() || (req.Preset != nil && healthKinds[*req.Preset].kind != "") {
+		return req.applyHealth(sv)
 	}
 	if req.Method != nil && *req.Method == methodPush {
 		return errors.New("a check cannot be changed into a Passive Push: add a Passive Push instead")
@@ -726,6 +750,9 @@ func (sv *Service) describe() string {
 	if sv.isPush() {
 		return sv.describePush()
 	}
+	if sv.isHealth() {
+		return sv.describeHealth()
+	}
 	if sv.Method == probe.MethodNUT {
 		return sv.describeUPS()
 	}
@@ -771,7 +798,7 @@ func (sv *Service) describe() string {
 
 func (s *Server) resetService(sv *Service) {
 	sv.Checked, sv.Up, sv.Since, sv.LastCheck, sv.LastOK, sv.RTTUs, sv.Fails, sv.LastError, sv.Banner, sv.Failed, sv.Hist = false, false, 0, 0, 0, 0, 0, "", "", "", nil
-	sv.Value, sv.Vals, sv.Cert, sv.UPSNow, sv.Series = 0, nil, nil, nil, nil
+	sv.Value, sv.Vals, sv.Cert, sv.UPSNow, sv.Series, sv.Health = 0, nil, nil, nil, nil, nil
 	s.loc.mu.Lock()
 	delete(s.loc.next, sv.ID)
 	s.loc.mu.Unlock()
@@ -779,7 +806,7 @@ func (s *Server) resetService(sv *Service) {
 
 func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 	var req serviceReq
-	if !readJSON(w, r, &req, 4096) {
+	if !readJSON(w, r, &req, maxServiceBody) {
 		return
 	}
 	s.st.mu.Lock()
@@ -792,7 +819,7 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("at most %d services per device", maxServices), http.StatusBadRequest)
 		return
 	}
-	if (req.Method == nil || *req.Method != methodPush) && (req.Preset == nil || *req.Preset != metricBattery) {
+	if (req.Method == nil || *req.Method != methodPush) && (req.Preset == nil || (*req.Preset != metricBattery && healthKinds[*req.Preset].kind == "")) {
 		if err := s.probeRoom(d.Checks); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -815,6 +842,13 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.adopt()
+	} else if sv.isHealth() {
+		if code, err := s.healthPlace(d, sv); err != nil {
+			http.Error(w, err.Error(), code)
+			return
+		}
+		d.adopt()
+		s.askHealth(d.Agent, sv)
 	} else if sv.isBattery() {
 		if code, err := d.batteryPlace(sv); err != nil {
 			http.Error(w, err.Error(), code)
@@ -850,7 +884,7 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request) {
 	var req serviceReq
-	if !readJSON(w, r, &req, 4096) {
+	if !readJSON(w, r, &req, maxServiceBody) {
 		return
 	}
 	s.st.mu.Lock()
@@ -888,7 +922,7 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-	} else if n.isOSSupport() || n.isGuest() {
+	} else if n.isOSSupport() || n.isGuest() || n.isHealth() {
 	} else if msg := d.upsTaken(&n); msg != "" {
 		http.Error(w, msg, http.StatusConflict)
 		return
@@ -902,6 +936,9 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request) {
 	*sv = n
 	if wasUPS && restart {
 		s.upsChanged(r, d, sv)
+	}
+	if sv.isHealth() && d.Agent != nil && !sv.Paused {
+		s.judgeHealth(d.Agent, sv, time.Now())
 	}
 	if restart {
 		s.resetService(sv)
@@ -953,6 +990,9 @@ func (s *Server) handleServiceDelete(w http.ResponseWriter, r *http.Request) {
 	s.st.markDirty()
 	s.markChecks()
 	s.writeDevAudit(r, "device.service_removed", d.ID, d.Name, gone.describe())
+	if gone.isHealth() {
+		s.wake(d.ID)
+	}
 	if gone.Method == probe.MethodNUT {
 		s.dropBattery(r, d)
 	}
@@ -985,6 +1025,16 @@ func (s *Server) handleServiceCheck(w http.ResponseWriter, r *http.Request) {
 	if d.service(sid).isGuest() {
 		s.st.mu.Unlock()
 		http.Error(w, "decided from the guest list the agent sends: use Refresh on the Proxmox tab", http.StatusConflict)
+		return
+	}
+	if sv := d.service(sid); sv.isHealth() {
+		defer s.st.mu.Unlock()
+		if sv.Paused || !s.online(d.Agent, time.Now().Unix()) {
+			http.Error(w, map[bool]string{true: "this service is paused", false: "the agent is offline"}[sv.Paused], http.StatusConflict)
+			return
+		}
+		s.askHealth(d.Agent, sv)
+		writeJSON(w, s.devView(d, true))
 		return
 	}
 	if d.service(sid).isPush() {
@@ -1060,13 +1110,16 @@ func (s *Server) handleServicePause(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, noCheckMsg, http.StatusConflict)
 		return
 	}
-	if !req.Paused && !sv.isOSSupport() && !sv.isGuest() && !sv.isPush() && !sv.isBattery() {
+	if !req.Paused && !sv.isOSSupport() && !sv.isGuest() && !sv.isPush() && !sv.isBattery() && !sv.isHealth() {
 		if err := s.probeRoom(d.Checks); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
 	}
 	sv.Paused = req.Paused
+	if sv.isHealth() {
+		s.askHealth(d.Agent, sv)
+	}
 	if !sv.Paused {
 		sv.Fails = 0
 		sv.PushBase = time.Now().Unix()

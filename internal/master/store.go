@@ -40,6 +40,7 @@ type Settings struct {
 	RemoteCmds         bool     `json:"remote_commands,omitempty"`
 	RemoteRO           bool     `json:"remote_readonly,omitempty"`
 	OUIOff             bool     `json:"oui_off,omitempty"`
+	LLDPOff            bool     `json:"lldp_off,omitempty"`
 }
 
 var osInfoChoices = []int{3, 14, 30, 90}
@@ -139,22 +140,27 @@ const (
 )
 
 type Agent struct {
-	ID           string           `json:"id"`
-	Name         string           `json:"name"`
-	GroupID      string           `json:"group_id"`
-	Order        int              `json:"order"`
-	Status       string           `json:"status"`
-	AgentKey     string           `json:"agent_key,omitempty"`
-	EnrollIP     string           `json:"enroll_ip,omitempty"`
-	EnrolledAt   int64            `json:"enrolled_at"`
-	ProbeHold    *string          `json:"probe_hold,omitempty"`
-	ProbeOn      bool             `json:"probe_on,omitempty"`
-	Maint        *Maintenance     `json:"maint,omitempty"`
-	Checks       *Checks          `json:"checks,omitempty"`
-	Via          string           `json:"via,omitempty"`
+	ID         string       `json:"id"`
+	Name       string       `json:"name"`
+	GroupID    string       `json:"group_id"`
+	Order      int          `json:"order"`
+	Status     string       `json:"status"`
+	AgentKey   string       `json:"agent_key,omitempty"`
+	EnrollIP   string       `json:"enroll_ip,omitempty"`
+	EnrolledAt int64        `json:"enrolled_at"`
+	ProbeHold  *string      `json:"probe_hold,omitempty"`
+	ProbeOn    bool         `json:"probe_on,omitempty"`
+	Maint      *Maintenance `json:"maint,omitempty"`
+	Checks     *Checks      `json:"checks,omitempty"`
+	Via        string       `json:"via,omitempty"`
+	wiring
 	IgnoredUnits []string         `json:"ignored_units,omitempty"`
+	NoSmartHint  bool             `json:"no_smart_hint,omitempty"`
 	Sev          map[string]int   `json:"sev,omitempty"` // notification severity per event; none: the group's
 	Disks        []proto.DiskInfo `json:"-"`
+	Found        *healthFound     `json:"-"` // disks and pools the agent could check
+	Neighbors    []proto.Neighbor `json:"-"` // switches it hears (LLDP)
+	LLDP         *lldpState       `json:"-"`
 
 	Guests      *guestState                `json:"-"` // Proxmox VE host: its containers and VMs (latest list)
 	ProbeCap    bool                       `json:"-"` // the agent can probe agentless devices
@@ -320,6 +326,8 @@ type State struct {
 	CheckRoundAt int64 `json:"-"` // agents.dat
 
 	LoginsFilled bool `json:"logins_filled,omitempty"`
+
+	IgnoredTips []string `json:"ignored_tips,omitempty"` // "Connected via" suggestions
 }
 
 const maxJobs = 3000

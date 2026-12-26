@@ -15,6 +15,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -88,6 +89,16 @@ type ntfCond struct {
 	Items                                         []ntfItem // services, disks and memory that are down
 	Count                                         int       // updates waiting
 	What, Detail                                  string    // ups: "UPS on nas", and what it reports
+
+	// Where it stands in the network (notifygroup.go).
+	Cause        string // the topmost device above it that is down or in maintenance; Behind is its name
+	CauseMaint   bool
+	Above, Below bool  // a working device above it; it is down itself, with devices behind it
+	AboveOK      int64 // when that device last proved that it works
+	Held         bool
+	By           string   // held: the key of the outage it belongs to
+	Affected     []string // the devices held because of this one
+	TopSev       int      // the highest severity of those
 }
 
 type ntfItem struct {
@@ -100,6 +111,8 @@ type ntfTrack struct {
 	Sent      bool
 	Reminders int
 	Next      int64
+	Joined    bool       // from a device behind it
+	To        []RuleSend // the endpoints it sent to
 }
 
 type ntfIncident struct {
@@ -109,6 +122,14 @@ type ntfIncident struct {
 	SentTo map[string]bool
 	Old    map[string]bool   // items that were down before it, without a message
 	Seen   map[string]string // items already in a message: ID → name
+
+	Hit     map[string]string // devices affected by it: ID → name
+	TopSev  int
+	Told    bool  // a message named the affected devices
+	Joined  bool  // it has tracks from devices behind it
+	Back    int64 // it works again, waiting for the devices behind it
+	Blocked int64 // when it was last behind a device that is down
+	NewAt   int64 // when an item was added that is not in a message yet
 }
 
 type ntfHeld struct {
@@ -123,6 +144,7 @@ type notifyState struct {
 	path     string
 	prev     map[string]*ntfCond
 	inc      map[string]*ntfIncident
+	hold     map[string]*ntfHold
 	sends    map[string][]int64
 	held     map[string]*ntfHeld // endpoint|incident: messages over the limit
 	started  time.Time
@@ -218,7 +240,7 @@ func (s *Server) notifyTickOnce(now time.Time) {
 	if cfg.anyOn() {
 		n.route(&cfg, conds, now)
 	} else {
-		n.prev, n.inc = conds, map[string]*ntfIncident{}
+		n.prev, n.inc, n.hold = conds, map[string]*ntfIncident{}, nil
 		if len(n.f.Held) > 0 {
 			n.f.Held, n.dirty = nil, true
 		}
@@ -257,10 +279,11 @@ func (s *Server) sevOf(event string, own map[string]int, groupID string) int {
 
 func (n *notifyState) route(cfg *NotifySettings, conds map[string]*ntfCond, at time.Time) {
 	baseline := n.prev == nil || at.Sub(n.started) < notifyGrace
+	n.gather(conds)
 	for key, c := range conds {
 		p := n.prev[key]
 		if !c.Known && p != nil {
-			c.Down, c.Since, c.Why, c.Behind, c.Items, c.Count = p.Down, p.Since, p.Why, p.Behind, p.Items, p.Count
+			c.Down, c.Since, c.Why, c.Items, c.Count = p.Down, p.Since, p.Why, p.Items, p.Count
 			if c.Event == "ups" {
 				c.What, c.Detail, c.Sev = p.What, p.Detail, p.Sev
 			}
@@ -269,8 +292,17 @@ func (n *notifyState) route(cfg *NotifySettings, conds map[string]*ntfCond, at t
 			continue
 		}
 		if p == nil {
-			if c.Event == "ups" && c.Down { // back from a pause or maintenance
-				n.open(cfg, key, c, nil, at)
+			if c.Down && (c.Event == "ups" || c.Event == "storage" || c.Event == "backup") { // back from a pause or maintenance
+				n.begin(cfg, key, c, nil, at)
+			}
+			continue
+		}
+		if h := n.hold[key]; h != nil {
+			if !c.Down {
+				delete(n.hold, key)
+			} else if !c.noContact() { // the UPS answers again, with a problem
+				delete(n.hold, key)
+				n.open(cfg, key, c, nil, at, h.From)
 			}
 			continue
 		}
@@ -280,23 +312,32 @@ func (n *notifyState) route(cfg *NotifySettings, conds map[string]*ntfCond, at t
 			inc, done = n.upsWorse(cfg, key, c, p, inc, at)
 		}
 		switch {
+		case c.Down && !p.Down && inc != nil:
+			inc.Back = 0 // down again before the recovery was sent
 		case c.Down && !p.Down:
-			n.open(cfg, key, c, nil, at)
+			n.begin(cfg, key, c, nil, at)
+		case !c.Down && p.Down && inc != nil && inc.Told:
+			inc.Back = at.Unix()
 		case !c.Down && p.Down && inc != nil:
 			n.recovered(cfg, key, c, inc, at)
 			delete(n.inc, key)
 		case c.Down && inc != nil:
 			inc.Sev = max(inc.Sev, c.Sev)
-			n.also(cfg, key, c, inc, at, done)
+			if c.mayAdd(inc, at.Unix()) {
+				n.also(cfg, key, c, inc, at, done)
+			}
 			n.progress(cfg, key, c, inc, at)
 		case c.Down && c.Event != "ups" && c.hasNew(p): // on top of what was down at the start
-			n.open(cfg, key, c, p.Items, at)
+			n.begin(cfg, key, c, p.Items, at)
 		}
 	}
 	for key := range n.inc {
 		if conds[key] == nil {
 			delete(n.inc, key) // gone, or in maintenance
 		}
+	}
+	if !baseline {
+		n.group(cfg, conds, at)
 	}
 	n.prev = conds
 	n.releaseThrottled(cfg, conds, at)
@@ -307,30 +348,29 @@ func (n *notifyState) route(cfg *NotifySettings, conds map[string]*ntfCond, at t
 }
 
 func newIncident(c *ntfCond, ts int64) *ntfIncident {
-	inc := &ntfIncident{Since: c.Since, Sev: c.Sev, SentTo: map[string]bool{}, Seen: map[string]string{}}
+	inc := &ntfIncident{Since: c.Since, Sev: c.Sev, SentTo: map[string]bool{}, Seen: map[string]string{}, Hit: map[string]string{}}
 	if inc.Since == 0 || inc.Since > ts {
 		inc.Since = ts
 	}
 	return inc
 }
 
-func (n *notifyState) open(cfg *NotifySettings, key string, c *ntfCond, old []ntfItem, at time.Time) {
-	ts := at.Unix()
-	inc := newIncident(c, ts)
+func (n *notifyState) open(cfg *NotifySettings, key string, c *ntfCond, old []ntfItem, at time.Time, from int64) {
+	inc := newIncident(c, at.Unix())
 	if len(old) > 0 {
-		inc.Since, inc.Old = ts, map[string]bool{}
+		inc.Since, inc.Old = from, map[string]bool{}
 		for _, it := range old {
 			inc.Old[it.ID] = true
 		}
 	}
 	matched := false
 	for _, r := range cfg.Rules {
-		if ok, _ := r.matchWhy(c, at, cfg.loc()); !ok {
+		if ok, _ := r.matchWhy(c, time.Unix(from, 0), cfg.loc()); !ok {
 			continue
 		}
 		matched = true
 		if !r.Daily {
-			inc.Tracks = append(inc.Tracks, &ntfTrack{Rule: r.ID, Due: ts + int64(r.Wait)*60})
+			inc.Tracks = append(inc.Tracks, &ntfTrack{Rule: r.ID, Due: from + int64(r.Wait)*60})
 		}
 		if r.Stop {
 			break
@@ -366,11 +406,13 @@ func (n *notifyState) progress(cfg *NotifySettings, key string, c *ntfCond, inc 
 					to = append(to, s)
 				}
 			}
+			t.To = to
+			inc.Told = inc.Told || len(c.Affected) > 0
 			n.sendTo(cfg, r, to, key, c, "down", inc, at, 0)
 		case t.Sent && r.Repeat > 0 && t.Reminders < r.RepeatMax && ts >= t.Next:
 			t.Reminders++
 			t.Next = ts + int64(r.Repeat)*60
-			n.sendTo(cfg, r, r.Send, key, c, "remind", inc, at, t.Reminders)
+			n.sendTo(cfg, r, t.sends(r, inc), key, c, "remind", inc, at, t.Reminders)
 		}
 	}
 }
@@ -419,7 +461,7 @@ func (n *notifyState) recovered(cfg *NotifySettings, key string, c *ntfCond, inc
 			continue
 		}
 		var to []RuleSend
-		for _, s := range r.Send {
+		for _, s := range t.sends(r, inc) {
 			if !done[s.Target] {
 				done[s.Target] = true
 				to = append(to, s)
@@ -430,6 +472,11 @@ func (n *notifyState) recovered(cfg *NotifySettings, key string, c *ntfCond, inc
 }
 
 func (n *notifyState) sendTo(cfg *NotifySettings, r *NotifyRule, to []RuleSend, key string, c *ntfCond, kind string, inc *ntfIncident, at time.Time, nth int) {
+	if c.TopSev > c.Sev {
+		x := *c
+		x.Sev = c.TopSev
+		c = &x
+	}
 	title, body, tags := c.text(kind, inc, at, nth, r.RepeatMax)
 	click := ""
 	if !cfg.NoLink && cfg.PublicURL != "" {
@@ -538,6 +585,12 @@ func (n *notifyState) releaseQuiet(cfg *NotifySettings, conds map[string]*ntfCon
 		case m.Kind != "up" && (c == nil || !c.Down):
 			why = "recovered during the quiet hours"
 			dropped[k] = true
+			if inc := n.inc[m.Key]; inc != nil && inc.Back > 0 { // no recovery either
+				inc.Joined = true
+				for _, tr := range inc.Tracks {
+					tr.To = slices.DeleteFunc(tr.To, func(s RuleSend) bool { return s.Target == m.Target })
+				}
+			}
 		case m.Kind == "up" && dropped[k]:
 			why = "recovered during the quiet hours"
 		case m.Kind == "remind" && last[k] != i:

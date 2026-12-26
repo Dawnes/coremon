@@ -144,6 +144,8 @@ var notifyEventDefs = []notifyEventDef{
 	{"service", "Service down", []string{"agent", "local", "virtual"}, sevCritical},
 	{"ups", "UPS alert", []string{"agent", "local", "virtual"}, sevCritical},
 	{"resource", "Disk or memory alert", []string{"agent", "local"}, sevWarning},
+	{"storage", "Disk or pool failing", []string{"agent"}, sevCritical},
+	{"backup", "Backup too old", []string{"agent"}, sevWarning},
 	{"updates", "Updates available", []string{"agent"}, sevInfo},
 	{"security", "Critical updates available", []string{"agent"}, sevWarning},
 	{"reboot", "Reboot required", []string{"agent"}, sevWarning},

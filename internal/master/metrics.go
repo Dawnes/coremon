@@ -55,7 +55,7 @@ func (sv *Service) byAgent() bool {
 func (c *Checks) outside() []*Service {
 	out := make([]*Service, 0, len(c.Services))
 	for _, sv := range c.Services {
-		if !sv.isMetric() && !sv.isOSSupport() && !sv.isGuest() && !sv.isPush() {
+		if !sv.isMetric() && !sv.isOSSupport() && !sv.isGuest() && !sv.isPush() && !sv.isHealth() {
 			out = append(out, sv)
 		}
 	}

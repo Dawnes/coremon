@@ -316,8 +316,8 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 .tbl.guests tbody tr:hover { background: rgba(255, 255, 255, 0.03); }
 .tbl.guests .gname { width: 22%; max-width: 300px; }
 .tbl.guests .gips { overflow-wrap: anywhere; }
-.tbl.guests tr.gdim td { color: var(--muted); }
-.tbl.guests tr.gdim b { color: var(--muted); font-weight: 500; }
+.tbl.guests tr.gdim td, .tbl.lldp tr.gdim td { color: var(--muted); }
+.tbl.guests tr.gdim b, .tbl.lldp tr.gdim b { color: var(--muted); font-weight: 500; }
 .gtype { display: inline-block; min-width: 38px; text-align: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; }
 .gtype.lxc { color: #67e8f9; background: rgba(34, 211, 238, 0.1); border: 1px solid rgba(34, 211, 238, 0.3); }
 .gtype.vm { color: #c4b5fd; background: rgba(167, 139, 250, 0.1); border: 1px solid rgba(167, 139, 250, 0.3); }
@@ -542,6 +542,10 @@ pre.unitlog { margin: 0; max-height: 300px; overflow: auto; padding: 10px 12px; 
 .nt-chip svg { width: 14px; height: 14px; flex: none; }
 @media (max-width: 640px) { .nt-row { grid-template-columns: 1fr; gap: 4px; } }
 .svctbl td { vertical-align: top; }
+.hguests { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; margin-top: 6px; }
+.hguests td { padding: 5px 12px; }
+.hguests input[type=number] { width: 84px; padding: 5px 8px; }
+.hguests input[type=checkbox] { width: auto; margin: 0; }
 .svctbl .banner { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .svcsum { display: grid; gap: 10px; }
 .svcsum-row { display: grid; grid-template-columns: minmax(180px, 260px) 1fr 80px; gap: 14px; align-items: center; }
@@ -598,7 +602,8 @@ pre.unitlog { margin: 0; max-height: 300px; overflow: auto; padding: 10px 12px; 
 @media (prefers-reduced-motion: reduce) { .flash-off, .card .dot.off { animation: none; } }
 /* Settings > General: blocks side by side on wide screens, stacked on narrow ones. */
 .setgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
-.setgrid > .panel { min-width: 0; }
+.setgrid > .panel, .setgrid > .setcol { min-width: 0; }
+.setcol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 @media (max-width: 1100px) { .setgrid { grid-template-columns: 1fr; } }
 /* Devices > Map */
 .mapwrap { padding: 16px; overflow: hidden; position: relative; }
@@ -629,6 +634,13 @@ pre.unitlog { margin: 0; max-height: 300px; overflow: auto; padding: 10px 12px; 
 .mapbox.bad rect { stroke: rgba(248, 113, 113, 0.85); } .mapbox.bad circle { fill: var(--red); }
 .mapbox.unk rect { stroke: rgba(148, 163, 184, 0.55); } .mapbox.unk circle { fill: #94a3b8; }
 .mapbox text.ip { fill: var(--dim); font-family: var(--mono); font-size: 10.5px; font-weight: 400; }
+.swico { display: inline-flex; margin-left: 6px; color: var(--muted); vertical-align: -3px; flex-shrink: 0; } .swico svg { width: 16px; height: 16px; }
+.row > .swico { margin-left: 0; }
+.viarow { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; } .viarow > div.field { flex: 1 1 200px; min-width: 0; } .viarow > .viaport { flex: 0 0 130px; } .viarow > .viaport input { width: 100%; min-width: 0; }
+.viaport[hidden], .swports[hidden] { display: none; }
+.mapport { fill: var(--text); font-family: var(--mono); font-size: 10.5px; paint-order: stroke; stroke: var(--panel-solid); stroke-width: 5px; stroke-linejoin: round; }
+.mapsvg.focus .mapport { opacity: 0.12; } .mapsvg.focus .mapport.hl { opacity: 1; }
+.swmark { fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; } .mapbox .swmark rect, .mapbox.click:hover .swmark rect { fill: none; stroke: inherit; stroke-width: 1.8; stroke-dasharray: none; filter: none; animation: none; }
 .mapbox text.tag { fill: var(--cyan); font-size: 10px; font-weight: 500; }
 /* Unreachable: cut off behind a device that is down; dimmed, dashed lines below the break. */
 .mapbox.unr rect { stroke: rgba(129, 140, 248, 0.75); stroke-dasharray: 4 3; } .mapbox.unr circle { fill: var(--unr); }

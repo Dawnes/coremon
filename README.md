@@ -12,6 +12,16 @@ It can also scan your network for new or vanished devices and list the
 well-known ports they answer on, route notifications by event, severity
 and time of day to ntfy or Pushover, back itself up, and more.
 
+When a switch goes down, you get one message with the number of devices behind
+it instead of one per device. Set **Connected via** on your devices for this.
+Coremon suggests these links under **Devices → Map**, from your Proxmox guests
+and from switches that announce themselves with LLDP. Mark a device as a
+switch with **Edit** to also note which port each device is on.
+
+The agent can also watch for failing disks, degraded ZFS pools and RAID arrays,
+and Proxmox guests without a recent backup. Add these checks on the **Services**
+tab of a device; the disk check needs the package `smartmontools` on it.
+
 ## Install the master
 
 Create a Debian or Ubuntu LXC (1 core, 512 MB RAM, 2 GB disk is plenty) with

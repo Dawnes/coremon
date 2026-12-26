@@ -71,9 +71,16 @@ func reportItems(cfg *NotifySettings, conds map[string]*ntfCond) (map[string][]s
 		}
 		return keys[i] < keys[j]
 	})
-	out := map[string][]string{}
+	out, told := map[string][]string{}, map[string]bool{}
 	for _, k := range keys {
 		c := conds[k]
+		line, about := c, k
+		if c.Held {
+			if about = c.By; about == "" {
+				continue // behind a device in maintenance
+			}
+			line = conds[about]
+		}
 		when := time.Unix(c.Since, 0)
 		if c.Since == 0 {
 			when = time.Now()
@@ -85,9 +92,9 @@ func reportItems(cfg *NotifySettings, conds map[string]*ntfCond) (map[string][]s
 			}
 			if r.Daily {
 				for _, s := range r.Send {
-					if !done[s.Target] {
-						done[s.Target] = true
-						out[s.Target] = append(out[s.Target], c.reportLine(cfg))
+					if !done[s.Target] && !told[s.Target+"|"+about] {
+						done[s.Target], told[s.Target+"|"+about] = true, true
+						out[s.Target] = append(out[s.Target], line.reportLine(cfg))
 					}
 				}
 			}
@@ -104,12 +111,15 @@ func (c *ntfCond) reportLine(cfg *NotifySettings) string {
 	switch c.Event {
 	case "agent", "ping":
 		line = c.Name + ": " + eventPhrase(c.Event)
-	case "service", "resource":
+	case "service", "resource", "storage", "backup":
 		var names []string
 		for _, it := range c.Items {
 			names = append(names, it.Name)
 		}
 		line += ": " + strings.Join(names, ", ")
+	}
+	if len(c.Affected) > 0 {
+		line += ", " + plural(len(c.Affected), "device") + " affected"
 	}
 	if c.Since > 0 {
 		line += " (since " + clockText(cfg, c.Since) + ")"

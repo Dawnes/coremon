@@ -55,6 +55,8 @@ type Agent struct {
 	pr        *prober
 	met       *meter
 	gs        *guestWatch
+	hw        *healthWatch
+	nb        *lldpWatch
 }
 
 type Mode struct {
@@ -112,7 +114,7 @@ func Run(ctx context.Context, opt Options) (int, error) {
 		}
 	}
 	a := &Agent{opt: opt, running: map[string]bool{}, exitReq: make(chan int, 1),
-		feats: map[string]feature.Feature{}, locks: map[string]*sync.Mutex{}, heartbeat: 60, pr: newProber(), met: newMeter(), gs: newGuestWatch()}
+		feats: map[string]feature.Feature{}, locks: map[string]*sync.Mutex{}, heartbeat: 60, pr: newProber(), met: newMeter(), gs: newGuestWatch(), hw: newHealthWatch(), nb: newLLDPWatch()}
 	for _, f := range features() {
 		info := f.Info()
 		a.feats[info.Name] = f
@@ -165,6 +167,8 @@ func Run(ctx context.Context, opt Options) (int, error) {
 	go a.pr.loop(ctx)
 	go a.met.loop(ctx)
 	go a.gs.loop(ctx)
+	go a.hw.loop(ctx)
+	go a.nb.loop(ctx)
 	go a.probeSendLoop(ctx)
 	go a.pollLoop(ctx)
 
@@ -251,6 +255,7 @@ func (a *Agent) pollLoop(ctx context.Context) {
 		rep, taken := a.pr.take(probeBatch, time.Now())
 		met, metTaken := a.met.take(time.Now())
 		guests := a.gs.take(time.Now())
+		health, healthTaken := a.hw.take(time.Now())
 		err := a.cl.postJSON(ctx, "/api/agent/poll", proto.PollRequest{
 			Protocol:        proto.ProtocolVersion,
 			CoreVersion:     a.opt.Version,
@@ -265,10 +270,13 @@ func (a *Agent) pollLoop(ctx context.Context) {
 			Probe:           &rep,
 			Metrics:         met,
 			Guests:          guests,
+			Health:          health,
+			LLDP:            a.nb.report(time.Now()),
 		}, &resp, timeout)
 		if err != nil {
 			a.pr.putBack(taken)
 			a.met.putBack(metTaken)
+			a.hw.putBack(healthTaken)
 			if ctx.Err() != nil {
 				return
 			}
@@ -299,6 +307,8 @@ func (a *Agent) pollLoop(ctx context.Context) {
 		}
 		backoff = 2 * time.Second
 		a.gs.sent(guests, time.Now())
+		a.hw.ask(resp.Health)
+		a.nb.set(resp.LLDP)
 		if resp.Heartbeat >= 5 && resp.Heartbeat <= 600 {
 			a.heartbeat = resp.Heartbeat
 		}

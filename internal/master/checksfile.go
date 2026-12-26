@@ -41,6 +41,7 @@ type runFields struct {
 
 	UPSNow *proto.UPSInfo       `json:"ups,omitempty"`    // UPS checks: the last values
 	Series map[string][]valSlot `json:"series,omitempty"` // UPS checks: charge, runtime and load in five-minute slots
+	Health *svcHealth           `json:"health,omitempty"` // disks, pools and guest backups: the last values
 }
 
 type devRun struct {
@@ -65,14 +66,14 @@ func (d *Checks) setRun(r runFields) {
 
 func (sv *Service) run() runFields {
 	return runFields{Checked: sv.Checked, Up: sv.Up, Since: sv.Since, LastCheck: sv.LastCheck, LastOK: sv.LastOK,
-		RTTUs: sv.RTTUs, Fails: sv.Fails, LastError: sv.LastError, Banner: sv.Banner, Failed: sv.Failed, Hist: sv.Hist, Value: sv.Value, Vals: sv.Vals, Cert: sv.Cert, UPSNow: sv.UPSNow, Series: sv.Series}
+		RTTUs: sv.RTTUs, Fails: sv.Fails, LastError: sv.LastError, Banner: sv.Banner, Failed: sv.Failed, Hist: sv.Hist, Value: sv.Value, Vals: sv.Vals, Cert: sv.Cert, UPSNow: sv.UPSNow, Series: sv.Series, Health: sv.Health}
 }
 
 func (sv *Service) setRun(r runFields) {
 	sv.Checked, sv.Up, sv.Since, sv.LastCheck, sv.LastOK, sv.RTTUs, sv.Fails, sv.LastError, sv.Banner, sv.Failed, sv.Hist, sv.Value, sv.Vals =
 		r.Checked, r.Up, r.Since, r.LastCheck, r.LastOK, r.RTTUs, r.Fails, r.LastError, r.Banner, r.Failed, r.Hist, r.Value, r.Vals
 	sv.Cert = cleanCert(r.Cert)
-	sv.UPSNow, sv.Series = r.UPSNow, r.Series
+	sv.UPSNow, sv.Series, sv.Health = r.UPSNow, r.Series, r.Health
 }
 
 func (s *Server) checksPath() string { return filepath.Join(s.cfg.DataDir, checksFileName) }

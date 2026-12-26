@@ -117,6 +117,111 @@ type PollRequest struct {
 	Probe           *ProbeReport  `json:"probe,omitempty"`
 	Metrics         *Metrics      `json:"metrics,omitempty"`
 	Guests          *GuestReport  `json:"guests,omitempty"`
+	Health          *HealthPoll   `json:"health,omitempty"`
+	LLDP            *LLDPReport   `json:"lldp_heard,omitempty"`
+}
+
+type LLDPReport struct {
+	On        bool       `json:"on"`              // as the master last said; off: it does not listen
+	Guest     bool       `json:"guest,omitempty"` // a guest or container: it does not listen
+	Cards     []LLDPCard `json:"cards,omitempty"`
+	Neighbors []Neighbor `json:"neighbors,omitempty"`
+}
+
+const (
+	CardListens = "listens"
+	CardNoLink  = "nolink" // no cable, or nothing at the other end
+	CardOff     = "off"
+	CardError   = "error"
+)
+
+type LLDPCard struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+	Error string `json:"error,omitempty"`
+	SecS  int64  `json:"sec,omitempty"`   // how long it has been listening
+	Count int64  `json:"count,omitempty"` // messages received
+}
+
+// Neighbor is a device that announces itself with LLDP on a network card.
+type Neighbor struct {
+	Iface    string   `json:"iface"`
+	Chassis  string   `json:"chassis"` // its ID, mostly a MAC address
+	Name     string   `json:"name,omitempty"`
+	Port     string   `json:"port"`
+	PortDesc string   `json:"port_desc,omitempty"`
+	IPs      []string `json:"ips,omitempty"`
+	Other    bool     `json:"other,omitempty"` // it says it is no switch, router or access point
+	Types    []string `json:"types,omitempty"` // what it says it is
+	Desc     string   `json:"desc,omitempty"`
+	VLAN     int      `json:"vlan,omitempty"`
+	Maker    string   `json:"maker,omitempty"`
+	Model    string   `json:"model,omitempty"`
+	Serial   string   `json:"serial,omitempty"`
+	Firmware string   `json:"firmware,omitempty"`
+	AgoS     int64    `json:"ago_s,omitempty"` // last received
+	Gone     bool     `json:"gone,omitempty"`  // it went quiet or said goodbye
+}
+
+// Disks, pools and backups are read only when the master asks for them.
+const (
+	HealthDisks   = "disks"
+	HealthPools   = "pools"
+	HealthBackups = "backups"
+)
+
+type HealthPoll struct {
+	Disks   int              `json:"disks"` // physical disks on this device
+	Smart   bool             `json:"smart"` // smartctl is installed
+	Pools   int              `json:"pools"` // ZFS pools and software RAID arrays
+	Asked   map[string]int64 `json:"asked,omitempty"`
+	Reports []HealthReport   `json:"reports,omitempty"`
+}
+
+type HealthReport struct {
+	Kind    string        `json:"kind"`
+	AgoMs   int64         `json:"ago_ms"`
+	Error   string        `json:"error,omitempty"`
+	Disks   []DiskHealth  `json:"disks,omitempty"`
+	Pools   []PoolHealth  `json:"pools,omitempty"`
+	Backups []GuestBackup `json:"backups,omitempty"`
+	Stores  []BackupStore `json:"stores,omitempty"`
+}
+
+type DiskHealth struct {
+	Name     string `json:"name"`
+	Model    string `json:"model,omitempty"`
+	Serial   string `json:"serial,omitempty"`
+	Size     uint64 `json:"size,omitempty"`
+	Asleep   bool   `json:"asleep,omitempty"` // not read, to let it sleep
+	Error    string `json:"error,omitempty"`
+	Passed   *bool  `json:"passed,omitempty"`   // the disk's own verdict; nil: it gives none
+	Critical int    `json:"critical,omitempty"` // NVMe: the critical warning bits
+	Pending  int64  `json:"pending,omitempty"`  // unreadable sectors
+	Lost     int64  `json:"lost,omitempty"`     // uncorrectable sectors
+	Replaced int64  `json:"replaced,omitempty"`
+	Worn     *int   `json:"worn,omitempty"` // percent of its life used
+	Temp     int    `json:"temp,omitempty"`
+	Hours    int64  `json:"hours,omitempty"`
+}
+
+type PoolHealth struct {
+	Name     string   `json:"name"`
+	Kind     string   `json:"kind"` // "zfs" or "raid"
+	State    string   `json:"state"`
+	Problems []string `json:"problems,omitempty"`
+	Note     string   `json:"note,omitempty"` // the last scrub, or a rebuild that runs
+}
+
+type GuestBackup struct {
+	ID    int    `json:"id"`
+	At    int64  `json:"at"`
+	Store string `json:"store"`
+}
+
+type BackupStore struct {
+	Name  string `json:"name"`
+	Error string `json:"error,omitempty"`
 }
 
 const CmdGuests = "pve.guests"
@@ -355,8 +460,10 @@ type ProbeAck struct {
 }
 
 type PollResponse struct {
-	Commands  []Command `json:"commands"`
-	Heartbeat int       `json:"heartbeat,omitempty"`
+	Commands  []Command        `json:"commands"`
+	Heartbeat int              `json:"heartbeat,omitempty"`
+	Health    map[string]int64 `json:"health,omitempty"` // what to read; a new number means now
+	LLDP      bool             `json:"lldp,omitempty"`   // listen for LLDP
 }
 
 const (

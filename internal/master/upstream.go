@@ -88,19 +88,20 @@ func (s *Server) viaChain(id string) []devRef {
 }
 
 func (s *Server) dropVia(id string) {
+	s.dropTips(id)
 	for _, d := range s.st.st.Locals {
 		if d.Via == id {
-			d.Via = ""
+			d.Via, d.ViaPort = "", ""
 		}
 	}
 	for _, a := range s.st.st.Agents {
 		if a.Via == id {
-			a.Via = ""
+			a.Via, a.ViaPort = "", ""
 		}
 	}
 	for _, v := range s.st.st.Virtuals {
 		if v.Via == id {
-			v.Via = ""
+			v.Via, v.ViaPort = "", ""
 		}
 	}
 }

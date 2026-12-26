@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
@@ -300,6 +301,8 @@ func (s *Server) pollCore(ctx context.Context, agentID string, req proto.PollReq
 		}
 		s.metricIntake(a, req.Metrics, time.Now())
 		s.guestIntake(a, req.Guests, time.Now())
+		s.healthIntake(a, req.Health, time.Now())
+		s.lldpIntake(a, req.LLDP, time.Now())
 	}
 	s.syncPins(a, "scheduler")
 
@@ -348,17 +351,22 @@ func (s *Server) pollCore(ctx context.Context, agentID string, req proto.PollReq
 		s.st.mu.Lock()
 		cmds := s.takeCommands(agentID, connKeyOf(ctx))
 		held := len(cmds) == 0 && s.keyJobHeld(agentID, connKeyOf(ctx))
+		var want map[string]int64
+		if a := s.st.st.Agents[agentID]; a != nil {
+			want = s.healthWant(a)
+		}
+		lldp := !s.st.st.Settings.LLDPOff
 		s.st.mu.Unlock()
-		if len(cmds) > 0 || held {
+		if len(cmds) > 0 || held || (req.Health != nil && !maps.Equal(want, req.Health.Asked)) || (req.LLDP != nil && req.LLDP.On != lldp) {
 			// Held: answer now, so the agent polls again with the new key.
-			return &proto.PollResponse{Commands: cmds, Heartbeat: hb}, nil
+			return &proto.PollResponse{Commands: cmds, Heartbeat: hb, Health: want, LLDP: lldp}, nil
 		}
 		select {
 		case <-ch:
 		case <-mine:
-			return &proto.PollResponse{Commands: []proto.Command{}, Heartbeat: hb}, nil
+			return &proto.PollResponse{Commands: []proto.Command{}, Heartbeat: hb, Health: want, LLDP: lldp}, nil
 		case <-deadline.C:
-			return &proto.PollResponse{Commands: []proto.Command{}, Heartbeat: hb}, nil
+			return &proto.PollResponse{Commands: []proto.Command{}, Heartbeat: hb, Health: want, LLDP: lldp}, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}

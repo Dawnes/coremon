@@ -13,12 +13,13 @@ import (
 )
 
 type VirtualDevice struct {
-	ID      string         `json:"id"`
-	Name    string         `json:"name"`
-	GroupID string         `json:"group_id"`
-	Order   int            `json:"order"`
-	AddedAt int64          `json:"added_at"`
-	Via     string         `json:"via,omitempty"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	GroupID string `json:"group_id"`
+	Order   int    `json:"order"`
+	AddedAt int64  `json:"added_at"`
+	Via     string `json:"via,omitempty"`
+	wiring
 	Special string         `json:"special,omitempty"`
 	Checks  *Checks        `json:"checks,omitempty"`
 	Sev     map[string]int `json:"sev,omitempty"` // notification severity per event; none: the group's
@@ -41,6 +42,8 @@ type virtualView struct {
 	Unreach  *devRef    `json:"unreach,omitempty"` // a device above it is down or in maintenance
 	Monitor  string     `json:"monitor"`           // always "virtual"
 	Checks   *localView `json:"checks,omitempty"`
+	wiring
+	Connected []connRef `json:"connected,omitempty"` // a switch: what is on it
 }
 
 func (s *Server) virtualViews() []virtualView {
@@ -54,7 +57,10 @@ func (s *Server) virtualViews() []virtualView {
 }
 
 func (s *Server) virtualView(v *VirtualDevice, now int64) virtualView {
-	x := virtualView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Order: v.Order, Special: v.Special, Monitor: "virtual"}
+	x := virtualView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Order: v.Order, Special: v.Special, Monitor: "virtual", wiring: v.wiring}
+	if v.IsSwitch {
+		x.Connected = s.connected(v.ID)
+	}
 	if v.Via != "" {
 		x.Via = s.devRefOf(v.Via)
 		x.ViaChain = s.viaChain(v.ID)
@@ -98,6 +104,7 @@ type virtualReq struct {
 	Name    *string `json:"name"`
 	GroupID *string `json:"group_id"`
 	Via     *string `json:"via"`
+	wireReq
 }
 
 func (s *Server) handleVirtualCreate(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +127,11 @@ func (s *Server) handleVirtualCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a name is required", http.StatusBadRequest)
 		return
 	}
+	var err error
+	if v.wiring, err = s.newWire(v.wiring, "", v.Via, req.wireReq); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	v.Order = s.st.nextOrder(v.GroupID)
 	s.st.st.Virtuals[v.ID] = v
 	s.st.markDirty()
@@ -127,6 +139,7 @@ func (s *Server) handleVirtualCreate(w http.ResponseWriter, r *http.Request) {
 	if v.Via != "" {
 		detail += ", connected via " + s.viaName(v.Via)
 	}
+	detail += v.detail()
 	s.audit.add(auditEntry{Actor: actor(r), IP: clientIP(r), Action: "device.virtual_added", Agent: v.ID, Target: v.Name, Detail: detail})
 	writeJSON(w, v)
 }
@@ -147,6 +160,11 @@ func (s *Server) handleVirtualUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	wire, err := s.newWire(v.wiring, v.Via, n.Via, req.wireReq)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	var changes []string
 	if n.Name != v.Name {
 		changes = append(changes, "name "+v.Name+" → "+n.Name)
@@ -158,6 +176,7 @@ func (s *Server) handleVirtualUpdate(w http.ResponseWriter, r *http.Request) {
 		n.Order = s.st.nextOrder(n.GroupID)
 	}
 	*v = n
+	changes = append(changes, s.setWire(v.ID, wire)...)
 	s.st.markDirty()
 	if len(changes) > 0 {
 		s.audit.add(auditEntry{Actor: actor(r), IP: clientIP(r), Action: "device.virtual_changed", Agent: v.ID, Target: v.Name, Detail: strings.Join(changes, "; ")})

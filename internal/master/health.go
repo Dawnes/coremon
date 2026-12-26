@@ -165,7 +165,7 @@ func (s *Server) tickUptime(now time.Time, secs int64) {
 		was := d.SvcDown
 		d.SvcDown = nil
 		for _, sv := range ch.Services {
-			if sv.Paused || !sv.Checked || sv.isMetric() || sv.isOSSupport() || (sv.isGuest() && !up) {
+			if sv.Paused || !sv.Checked || sv.isMetric() || sv.isOSSupport() || sv.isHealth() || (sv.isGuest() && !up) {
 				continue
 			}
 			c := r.day(id, day)
