@@ -438,6 +438,8 @@ func (s *Server) routes() http.Handler {
 	change("POST /api/ui/via/ignore", s.handleViaIgnore)
 	view("GET /api/ui/network", s.handleNetwork)
 	change("GET /api/ui/network/lldp", s.handleNetLLDP)
+	change("GET /api/ui/network/switches", s.handleNetSwitches)
+	change("GET /api/ui/network/behind/{id}", s.handleBehindAP)
 	change("POST /api/ui/network/scan", s.handleNetScanSave)
 	change("POST /api/ui/network/scan/now", s.handleNetScanNow)
 	change("POST /api/ui/devices/{id}/ports/scan", s.handlePortScanNow)

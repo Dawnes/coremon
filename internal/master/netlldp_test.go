@@ -20,7 +20,7 @@ func TestNetLLDP(t *testing.T) {
 		}
 		return v
 	}
-	if v := get(); len(v.Waiting) != 1 || len(v.Rows)+len(v.Silent)+len(v.Guests) != 0 {
+	if v := get(); len(v.Waiting) != 1 || len(v.Rows)+len(v.Silent) != 0 {
 		t.Errorf("before the first report: %+v", v)
 	}
 	s.st.st.Locals["l_00000000000000e5"] = &LocalDevice{ID: "l_00000000000000e5", Name: "Switch 1", Checks: Checks{Address: "192.168.5.2"}}
@@ -39,7 +39,7 @@ func TestNetLLDP(t *testing.T) {
 		t.Errorf("silent: %+v", v.Silent)
 	}
 	s.lldpIntake(a, &proto.LLDPReport{On: true, Guest: true}, now.Add(time.Minute))
-	if v := get(); len(v.Guests) != 1 || len(v.Rows)+len(v.Silent)+len(v.Waiting) != 0 {
+	if v := get(); len(v.Rows)+len(v.Silent)+len(v.Waiting) != 0 {
 		t.Errorf("a guest: %+v", v)
 	}
 	s.lldpIntake(a, &proto.LLDPReport{On: true, Neighbors: make([]proto.Neighbor, 100), Cards: make([]proto.LLDPCard, 100)}, now)

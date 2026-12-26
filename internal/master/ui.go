@@ -81,7 +81,8 @@ type agentView struct {
 	Guests       *guestsView                `json:"guests,omitempty"`      // agent device page, Proxmox VE host: its containers and VMs
 	Ports        *portsView                 `json:"ports,omitempty"`       // device page: the detailed scan
 	wiring
-	Connected []connRef `json:"connected,omitempty"` // device page of a switch: what is on it
+	SNMPPorts int       `json:"snmp_ports,omitempty"` // a switch read over SNMP: how many ports it has
+	Connected []connRef `json:"connected,omitempty"`  // device page of a switch: what is on it
 }
 
 func (s *Server) setVia(v *agentView, via string, down, full bool) {
@@ -90,6 +91,9 @@ func (s *Server) setVia(v *agentView, via string, down, full bool) {
 	}
 	if x := s.wire(v.ID); x != nil {
 		v.wiring = *x
+	}
+	if v.IsSwitch {
+		v.SNMPPorts = s.snmpPorts(v.ID)
 	}
 	if full {
 		v.ViaChain = s.viaChain(v.ID)

@@ -1,6 +1,6 @@
 package master
 
-// Switches. Any device can be marked as one; a device that is connected via a
+// Switches and access points. Any device can be marked as one; a device that is connected via a
 // switch can have the port it is on.
 
 import (
@@ -17,15 +17,18 @@ type wiring struct {
 	IsSwitch    bool   `json:"switch,omitempty"`
 	SwitchPorts int    `json:"switch_ports,omitempty"` // how many it has, when known
 	ViaPort     string `json:"via_port,omitempty"`     // the port on the switch it is connected via
+	IsAP        bool   `json:"ap,omitempty"`
 }
 
 type wireReq struct {
 	IsSwitch    *bool   `json:"switch"`
 	SwitchPorts *int    `json:"switch_ports"`
 	ViaPort     *string `json:"via_port"`
+	IsAP        *bool   `json:"ap"`
 }
 
 const (
+	minSwitchPorts = 2
 	maxSwitchPorts = 512
 	maxPortName    = 32
 )
@@ -53,9 +56,12 @@ func (s *Server) newWire(w wiring, oldVia, via string, req wireReq) (wiring, err
 	if req.IsSwitch != nil {
 		w.IsSwitch = *req.IsSwitch
 	}
+	if req.IsAP != nil {
+		w.IsAP = *req.IsAP
+	}
 	if req.SwitchPorts != nil {
-		if *req.SwitchPorts < 0 || *req.SwitchPorts > maxSwitchPorts {
-			return w, fmt.Errorf("a switch can have at most %d ports", maxSwitchPorts)
+		if n := *req.SwitchPorts; n != 0 && (n < minSwitchPorts || n > maxSwitchPorts) {
+			return w, fmt.Errorf("the number of ports must be from %d to %d", minSwitchPorts, maxSwitchPorts)
 		}
 		w.SwitchPorts = *req.SwitchPorts
 	}
@@ -99,6 +105,12 @@ func (s *Server) setWire(id string, w wiring) (changes []string) {
 	case w.SwitchPorts != old.SwitchPorts:
 		changes = append(changes, fmt.Sprintf("number of ports %d → %d", old.SwitchPorts, w.SwitchPorts))
 	}
+	switch {
+	case w.IsAP && !old.IsAP:
+		changes = append(changes, "marked as an access point")
+	case !w.IsAP && old.IsAP:
+		changes = append(changes, "no longer an access point")
+	}
 	if w.ViaPort != old.ViaPort {
 		changes = append(changes, "port "+orNone(old.ViaPort)+" → "+orNone(w.ViaPort))
 	}
@@ -112,6 +124,9 @@ func (w wiring) detail() (t string) {
 	}
 	if w.IsSwitch {
 		t += ", a switch"
+	}
+	if w.IsAP {
+		t += ", an access point"
 	}
 	return t
 }

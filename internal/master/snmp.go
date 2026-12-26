@@ -212,6 +212,7 @@ func oidMAC(idx string) string {
 type swPort struct {
 	Index     int
 	Name      string // short, as in "Connected via … port …"
+	Full      string // the whole name, when Name is only its number
 	Names     []string
 	Alias     string // given on the switch
 	Type      int
@@ -222,7 +223,7 @@ type swPort struct {
 }
 
 func (p *swPort) physical() bool {
-	return slices.Contains([]int{6, 62, 69, 117}, p.Type)
+	return slices.Contains([]int{6, 62, 69, 117}, p.Type) && !vlanPort.MatchString(p.Name)
 }
 
 // swData is what one read of a switch gave. It never changes afterwards.
@@ -360,24 +361,37 @@ func (cl *snmpClient) ports(d *swData) (map[int]*swPort, error) {
 	return ports, nil
 }
 
-// numberPorts: 0/8 with the description "Port 8" is just port 8.
+var (
+	slotPort = regexp.MustCompile(`/(\d+)$`)
+	vlanPort = regexp.MustCompile(`(?i)^vlan[-_ ]?(?:if|interface)?[-_ ]?\d+$`)
+)
+
+// numberPorts: "gigabitEthernet 1/0/9" is just port 9, as printed on the
+// switch. Not when a number is there twice, as in a stack.
 func numberPorts(ports map[int]*swPort) {
-	number := func(p *swPort) string {
-		if n, err := strconv.Atoi(cleanPort(p.Alias)); err == nil && n > 0 && n == portNum(p.Name) {
-			return strconv.Itoa(n)
-		}
-		return ""
-	}
+	number := map[*swPort]string{}
 	count := map[string]int{}
+	twice := false
 	for _, p := range ports {
-		count[p.Name]++
-		if n := number(p); n != "" && n != p.Name {
-			count[n]++
+		if !p.physical() {
+			continue
 		}
+		n := p.Name
+		if m := slotPort.FindStringSubmatch(n); m != nil && m[1] != "0" {
+			n = m[1]
+			number[p] = n
+		}
+		count[n]++
+		twice = twice || count[n] > 1
 	}
-	for _, p := range ports {
-		if n := number(p); n != "" && count[n] == 1 {
-			p.Name, p.Alias = n, ""
+	for p, n := range number {
+		alias := cleanPort(p.Alias)
+		if count[n] > 1 || (twice && alias != n) {
+			continue
+		}
+		p.Full, p.Name = p.Name, n
+		if alias == n || strings.EqualFold(shortPort(alias), p.Full) {
+			p.Alias = ""
 		}
 	}
 }

@@ -20,6 +20,7 @@ const (
 	tipNew    = "new"    // a switch that is not in Coremon yet
 	tipUnsure = "unsure" // several switches on one network card
 	tipMark   = "switch" // Device is a switch, but not marked as one
+	tipAP     = "ap"     // the same for an access point
 
 	maxIgnoredTips = 1000
 )
@@ -243,11 +244,12 @@ func (s *Server) viaTips() []viaTip {
 			out = append(out, viaTip{Key: tipMark + "|" + id, Kind: tipMark, Device: s.devRefOf(id), Why: "LLDP says it is a switch."})
 		}
 	}
+	out = append(out, s.apTips(p, time.Now())...)
 	for _, t := range unknown {
 		slices.SortFunc(t.Devices, func(a, b devRef) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 		out = append(out, *t)
 	}
-	order := map[string]string{tipLink: "0", tipMark: "1", tipNew: "2", tipUnsure: "3"}
+	order := map[string]string{tipLink: "0", tipMark: "1", tipAP: "1", tipNew: "2", tipUnsure: "3"}
 	sortKey := func(t viaTip) string {
 		name := t.Name
 		if t.Device != nil {
@@ -369,6 +371,10 @@ func (s *Server) handleViaAccept(w http.ResponseWriter, r *http.Request) {
 			s.markSwitch(r, *t.Device)
 			n++
 		}
+		if t.Kind == tipAP {
+			s.markAP(r, *t.Device)
+			n++
+		}
 		if t.Kind != tipLink {
 			continue
 		}
@@ -407,6 +413,13 @@ func (s *Server) markSwitch(r *http.Request, d devRef) {
 	w := *s.wire(d.ID)
 	w.IsSwitch = true
 	s.audit.add(auditEntry{Actor: actor(r), IP: clientIP(r), Action: "device.switch_marked", Agent: d.ID, Target: d.Name,
+		Detail: strings.Join(s.setWire(d.ID, w), "; ") + " (suggestion accepted)"})
+}
+
+func (s *Server) markAP(r *http.Request, d devRef) {
+	w := *s.wire(d.ID)
+	w.IsAP = true
+	s.audit.add(auditEntry{Actor: actor(r), IP: clientIP(r), Action: "device.ap_marked", Agent: d.ID, Target: d.Name,
 		Detail: strings.Join(s.setWire(d.ID, w), "; ") + " (suggestion accepted)"})
 }
 

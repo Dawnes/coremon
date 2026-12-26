@@ -26,7 +26,8 @@ const (
 	snmpEvery     = 15 * time.Minute
 	snmpFresh     = time.Hour // older results give no suggestions
 	maxPortShown  = 64
-	minSNMPPass   = 8 // from the SNMP standard
+	maxPortSearch = 1000 // on Network → Topology
+	minSNMPPass   = 8    // from the SNMP standard
 	maxSNMPSecret = 64
 )
 
@@ -194,7 +195,7 @@ func samePort(a, b string) bool {
 }
 
 func (p *swPort) is(name string) bool {
-	return samePort(p.Name, name) || slices.ContainsFunc(p.Names, func(n string) bool { return strings.EqualFold(n, name) })
+	return samePort(p.Name, name) || samePort(p.Full, name) || slices.ContainsFunc(p.Names, func(n string) bool { return strings.EqualFold(n, name) })
 }
 
 // ---- whose MAC address is it ----
@@ -398,6 +399,7 @@ type snmpPortDev struct {
 
 type snmpPortView struct {
 	Name    string        `json:"name"`
+	Full    string        `json:"full,omitempty"`
 	Alias   string        `json:"alias,omitempty"`
 	Off     bool          `json:"off,omitempty"`
 	Up      bool          `json:"up,omitempty"`
@@ -425,7 +427,7 @@ type snmpView struct {
 	Elsewhere []connRef      `json:"elsewhere,omitempty"` // connected via it, but not on one of these ports
 }
 
-func (s *Server) snmpViewOf(id string) snmpView {
+func (s *Server) snmpViewOf(id string, most int) snmpView {
 	v := snmpView{Can: true}
 	if _, err := s.snmpDev(id); err != nil {
 		v.Can, v.Why = false, err.Error()
@@ -460,7 +462,7 @@ func (s *Server) snmpViewOf(id string) snmpView {
 		}
 	}
 	for i, x := range st.data.Ports {
-		pv := snmpPortView{Name: x.Name, Off: x.Off, Up: x.Up, Devices: []snmpPortDev{}}
+		pv := snmpPortView{Name: x.Name, Full: x.Full, Off: x.Off, Up: x.Up, Devices: []snmpPortDev{}}
 		if x.Alias != x.Name {
 			pv.Alias = x.Alias
 		}
@@ -511,7 +513,7 @@ func (s *Server) snmpViewOf(id string) snmpView {
 			}
 			rest = append(rest, dev)
 		}
-		room := max(maxPortShown-len(pv.Devices), 0)
+		room := max(most-len(pv.Devices), 0)
 		if len(rest) > room {
 			pv.More, rest = len(rest)-room, rest[:room]
 		}
@@ -527,7 +529,45 @@ func (s *Server) snmpViewOf(id string) snmpView {
 func (s *Server) handleSNMPGet(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
-	writeJSON(w, s.snmpViewOf(r.PathValue("id")))
+	writeJSON(w, s.snmpViewOf(r.PathValue("id"), maxPortShown))
+}
+
+func (s *Server) snmpPorts(id string) (n int) {
+	if d := s.snmpData(id).data; d != nil {
+		for _, p := range d.Ports {
+			if p.physical() {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+type switchRow struct {
+	Dev  devRef   `json:"dev"`
+	SNMP snmpView `json:"snmp"`
+}
+
+type switchesView struct {
+	Switches []switchRow `json:"switches"`
+	Without  []devRef    `json:"without"` // switches without SNMP
+}
+
+func (s *Server) handleNetSwitches(w http.ResponseWriter, r *http.Request) {
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	v := switchesView{Switches: []switchRow{}, Without: []devRef{}}
+	for id, d := range s.st.st.Locals {
+		ref := devRef{ID: id, Name: d.Name}
+		if s.st.st.SNMP[id] != nil {
+			v.Switches = append(v.Switches, switchRow{ref, s.snmpViewOf(id, maxPortSearch)})
+		} else if d.IsSwitch {
+			v.Without = append(v.Without, ref)
+		}
+	}
+	sortByName(v.Switches, func(x switchRow) string { return x.Dev.Name })
+	sortByName(v.Without, func(x devRef) string { return x.Name })
+	writeJSON(w, v)
 }
 
 func checkSNMPSecret(what, v string, min int) error {

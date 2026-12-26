@@ -45,7 +45,12 @@ func TestSwitchPorts(t *testing.T) {
 	}
 	do("locals/"+nas, `{"via_port":"<b>"}`, 400)
 	do("locals/"+nas, `{"via_port":"`+strings.Repeat("x", 33)+`"}`, 400)
-	do("virtuals/"+sw, `{"switch_ports":513}`, 400)
+	for _, n := range []string{"513", "1", "-2"} {
+		do("virtuals/"+sw, `{"switch_ports":`+n+`}`, 400)
+	}
+	do("virtuals/"+sw, `{"switch_ports":2}`, 200)
+	do("virtuals/"+sw, `{"switch_ports":0}`, 200)
+	do("virtuals/"+sw, `{"switch_ports":512}`, 200)
 
 	// No switch, no port.
 	router := add("locals", `{"name":"router","address":"192.0.2.1"}`)
@@ -98,9 +103,16 @@ func TestSwitchTips(t *testing.T) {
 		}
 	}
 	hears("02:aa:00:00:00:07", "Port 7", "switch", "access point")
-	if l := tips("an access point", 1); l[0].Marks || l[0].Port != "" {
-		t.Errorf("an access point: %+v", l[0])
+	ap := tips("an access point", 2)
+	if ap[0].Marks || ap[0].Port != "" || ap[1].Kind != tipAP || s.tipLinks() != 1 {
+		t.Errorf("an access point: %+v", ap)
 	}
+	accept(ap[1].Key)
+	if w := s.wire(id); !w.IsAP || w.IsSwitch || pve.Via != "" {
+		t.Errorf("marked: %+v", w)
+	}
+	tips("marked as an access point", 1)
+	s.wire(id).IsAP = false
 	hears("02:aa:00:00:00:07", "Port 7", "switch")
 	l := tips("new link", 1)
 	if !l[0].Marks || l[0].Port != "7" {

@@ -153,6 +153,8 @@ func testSwitch() map[string]any {
 	}
 	set(oidIfType, 500, 53)
 	set(oidIfDescr, 500, "Vlan1")
+	set(oidIfType, 501, 6) // a real port, says TP-Link
+	set(oidIfDescr, 501, "Vlan-interface1")
 	return m
 }
 
@@ -178,7 +180,7 @@ func useSwitch(t *testing.T, f *fakeSwitch) {
 
 func portOf(d *swData, name string) *swPort {
 	for _, p := range d.Ports {
-		if p.Name == name {
+		if p.is(name) {
 			return p
 		}
 	}
@@ -228,7 +230,7 @@ func checkRead(t *testing.T, cfg *snmpCfg) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Name != "sw-core" || len(d.Ports) != 8 || d.Part != "" {
+	if d.Name != "sw-core" || len(d.Ports) != 8 || d.Ports[2].Name != "3" || d.Ports[2].Full != "gi1/0/3" || d.Part != "" {
 		t.Fatalf("read %+v with %d ports", d, len(d.Ports))
 	}
 	p := portOf(d, "gi1/0/3")
@@ -277,15 +279,34 @@ func TestSNMPPortNames(t *testing.T) {
 
 func TestSNMPNumberedPorts(t *testing.T) {
 	ports := map[int]*swPort{1: {Name: "0/8", Alias: "Port 8"}, 2: {Name: "0/3", Alias: "Port 4"}, 3: {Name: "0/5", Alias: "Printer"},
-		4: {Name: "1/0/1", Alias: "Port 1"}, 5: {Name: "2/0/1", Alias: "Port 1"}, 6: {Name: "sfp1", Alias: "Port 1"}}
+		7: {Name: "0/9"}, 4: {Name: "1/0/1", Alias: "Port 1"}, 5: {Name: "2/0/1", Alias: "Port 1"}, 6: {Name: "sfp1", Alias: "Port 1"}}
+	for _, p := range ports {
+		p.Type = 6
+	}
 	numberPorts(ports)
-	for i, want := range map[int]string{1: "8 ", 2: "0/3 Port 4", 3: "0/5 Printer", 4: "1/0/1 Port 1", 5: "2/0/1 Port 1", 6: "sfp1 Port 1"} {
+	for i, want := range map[int]string{7: "0/9 ", 1: "8 ", 2: "0/3 Port 4", 3: "0/5 Printer", 4: "1/0/1 Port 1", 5: "2/0/1 Port 1", 6: "sfp1 Port 1"} {
 		if got := ports[i].Name + " " + ports[i].Alias; got != want {
 			t.Errorf("%q, not %q", got, want)
 		}
 	}
 	if !ports[1].is("0/8") || !ports[1].is("8") || ports[1].is("0/7") {
 		t.Error("port 8 by its other names")
+	}
+	ports = map[int]*swPort{1: {Name: "gigabitEthernet 1/0/1", Type: 6}, 2: {Name: "gigabitEthernet 1/0/9", Alias: "gigabitEthernet 1/0/9", Type: 6},
+		3: {Name: "Te1/0/25", Alias: "NAS", Type: 6}, 4: {Name: "Vlan-interface1", Type: 6}, 5: {Name: "3/1", Type: 161}, 6: {Name: "ether3", Type: 6}}
+	numberPorts(ports)
+	for i, want := range map[int]string{1: "1 ", 2: "9 ", 3: "25 NAS", 4: "Vlan-interface1 ", 5: "3/1 ", 6: "ether3 "} {
+		if got := ports[i].Name + " " + ports[i].Alias; got != want {
+			t.Errorf("%q, not %q", got, want)
+		}
+	}
+	if !ports[2].is("gigabitEthernet 1/0/9") || !ports[3].is("te1/0/25") {
+		t.Error("the whole name is not known")
+	}
+	for n, want := range map[string]bool{"Vlan-interface1": false, "Vlan1": false, "vlan 20": false, "vlan-trunk": true, "ether1": true} {
+		if (&swPort{Name: n, Type: 6}).physical() != want {
+			t.Errorf("%s: a port is %v", n, !want)
+		}
 	}
 }
 
@@ -378,7 +399,7 @@ func TestSNMPSuggestions(t *testing.T) {
 		return out
 	}
 	got := tips()
-	if len(got) != 3 || got["pve1"] != "sw-core gi1/0/1" || got["nas"] != "sw-core gi1/0/2" || got["sw-attic"] != "sw-core gi1/0/5" {
+	if len(got) != 3 || got["pve1"] != "sw-core 1" || got["nas"] != "sw-core 2" || got["sw-attic"] != "sw-core 5" {
 		t.Fatalf("suggestions: %v", got)
 	}
 	// Not known where the master is: a switch can be on either side.
@@ -392,7 +413,7 @@ func TestSNMPSuggestions(t *testing.T) {
 	}
 
 	do("via/accept", `{"keys":["`+nas+"|"+sw+`"]}`, 200)
-	if w := s.wire(nas); w.ViaPort != "gi1/0/2" || s.viaOf(nas) != sw {
+	if w := s.wire(nas); w.ViaPort != "2" || s.viaOf(nas) != sw {
 		t.Errorf("accepted: %+v", w)
 	}
 	do("locals/"+nas, `{"via_port":"2"}`, 200)
@@ -407,14 +428,14 @@ func TestSNMPSuggestions(t *testing.T) {
 	}
 	// Connected, but without a port: also when it is not alone there.
 	do("locals/"+tv, `{"via_port":""}`, 200)
-	if got := tips(); got["tv"] != "sw-core gi1/0/3" {
+	if got := tips(); got["tv"] != "sw-core 3" {
 		t.Errorf("port of a connected device: %v", got)
 	}
-	if v := s.snmpViewOf(sw); len(v.Elsewhere) != 0 || !v.Ports[2].Devices[0].NoPort || v.Ports[2].Devices[0].Name != "tv" || v.Ports[2].Uplink {
+	if v := s.snmpViewOf(sw, maxPortShown); len(v.Elsewhere) != 0 || !v.Ports[2].Devices[0].NoPort || v.Ports[2].Devices[0].Name != "tv" || v.Ports[2].Uplink {
 		t.Errorf("no port set: %+v", v)
 	}
 	do("locals/"+sw, `{"via":"`+attic+`"}`, 200)
-	if v := s.snmpViewOf(sw); !v.Ports[4].Uplink || v.Ports[4].Devices[0].Name != "sw-attic" || v.Ports[0].Uplink {
+	if v := s.snmpViewOf(sw, maxPortShown); !v.Ports[4].Uplink || v.Ports[4].Devices[0].Name != "sw-attic" || v.Ports[0].Uplink {
 		t.Errorf("uplink: %+v", v.Ports[4])
 	}
 	do("locals/"+sw, `{"via":""}`, 200)
@@ -426,11 +447,50 @@ func TestSNMPSuggestions(t *testing.T) {
 	}
 	do("locals/"+tv, `{"via_port":"77"}`, 200)
 	do("locals/"+nas, `{"via_port":"4"}`, 200)
-	if got := tips(); got["nas"] != "sw-core gi1/0/2" {
+	if got := tips(); got["nas"] != "sw-core 2" {
 		t.Errorf("moved to another port: %v", got)
 	}
 	do("locals/"+nas, `{"via_port":"2"}`, 200)
 
+	if b := do("agents/"+sw, "", 200); !strings.Contains(b, `"snmp_ports":8`) {
+		t.Errorf("number of ports from the switch: %s", b)
+	}
+	var page switchesView
+	s.st.st.Locals[cam].IsSwitch = true
+	if b := do("network/switches", "", 200); strings.Contains(b, "s3cret") || json.Unmarshal([]byte(b), &page) != nil || len(page.Switches) != 1 ||
+		page.Switches[0].Dev.ID != sw || len(page.Switches[0].SNMP.Ports) != 8 || !slices.ContainsFunc(page.Without, func(r devRef) bool { return r.ID == cam }) {
+		t.Errorf("all switches: %s", b)
+	}
+	s.st.st.Locals[cam].IsSwitch = false
+
+	// The tv as an access point: alone on port 3 with something unknown.
+	behind := func(id string) (v apView) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(do("network/behind/"+id, "", 200)), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if v := behind(tv); v.Switch != nil {
+		t.Errorf("not marked: %+v", v)
+	}
+	do("locals/"+tv, `{"ap":true}`, 200)
+	if v := behind(tv); v.Switch == nil || v.Switch.ID != sw || v.Port != "3" || len(v.Others) != 0 || len(v.Devices) != 1 || v.Devices[0].MAC != "02:00:00:00:00:4d" {
+		t.Errorf("behind the access point: %+v", v)
+	}
+	do("locals/"+tv, `{"ap":false}`, 200)
+	// cam shares port 5 with sw-attic, until that is connected via cam.
+	camVia := s.viaOf(cam)
+	do("locals/"+cam, `{"ap":true,"via":""}`, 200)
+	if v := behind(cam); !slices.Equal(v.Others, []string{"sw-attic"}) || len(v.Devices) != 0 {
+		t.Errorf("shared port: %+v", v)
+	}
+	do("locals/"+attic, `{"via":"`+cam+`"}`, 200)
+	if v := behind(cam); len(v.Others) != 0 || len(v.Devices) != 2 || v.Devices[0].ID != attic {
+		t.Errorf("behind it in Coremon: %+v", v)
+	}
+	do("locals/"+attic, `{"via":""}`, 200)
+	do("locals/"+cam, `{"ap":false,"via":"`+camVia+`"}`, 200)
 	var v snmpView
 	b := do("locals/"+sw+"/snmp", "", 200)
 	if err := json.Unmarshal([]byte(b), &v); err != nil || strings.Contains(b, "s3cret") || strings.Contains(b, "community") {

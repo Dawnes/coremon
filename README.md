@@ -16,8 +16,10 @@ When a switch goes down, you get one message with the number of devices behind
 it instead of one per device. Set **Connected via** on your devices for this.
 Coremon suggests these links under **Devices → Map**, from your Proxmox guests
 and from switches that announce themselves with LLDP. Mark a device as a
-switch with **Edit** to also note which port each device is on. Coremon can
-read the ports of such a switch over SNMP (v3 or v2c, read only).
+switch with **Edit** to also note which port each device is on, or as an access
+point. Coremon can read the ports of such a switch over SNMP (v3 or v2c, read
+only); **Network → Topology → Switchports** shows all of them, with a
+search.
 
 The agent can also watch for failing disks, degraded ZFS pools and RAID arrays,
 and Proxmox guests without a recent backup. Add these checks on the **Services**

@@ -1,6 +1,6 @@
 package master
 
-// Network → LLDP: what the agents hear from switches and other devices. It is
+// Network → Topology → LLDP: what the agents hear from switches and other devices. It is
 // only kept in memory.
 
 import (
@@ -76,12 +76,11 @@ type lldpView struct {
 	Off     bool          `json:"off,omitempty"`
 	Rows    []lldpRow     `json:"rows"`
 	Silent  []lldpCardRow `json:"silent"`
-	Guests  []devRef      `json:"guests"`
 	Waiting []devRef      `json:"waiting"`
 }
 
 func (s *Server) lldpView(now time.Time) lldpView {
-	v := lldpView{Rows: []lldpRow{}, Silent: []lldpCardRow{}, Guests: []devRef{}, Waiting: []devRef{}}
+	v := lldpView{Rows: []lldpRow{}, Silent: []lldpCardRow{}, Waiting: []devRef{}}
 	if v.Off = s.st.st.Settings.LLDPOff; v.Off {
 		return v
 	}
@@ -96,7 +95,6 @@ func (s *Server) lldpView(now time.Time) lldpView {
 			continue
 		}
 		if a.LLDP.Guest {
-			v.Guests = append(v.Guests, by)
 			continue
 		}
 		at := a.LLDP.At.Unix()
@@ -123,7 +121,6 @@ func (s *Server) lldpView(now time.Time) lldpView {
 	}
 	sortByName(v.Rows, func(r lldpRow) string { return r.By.Name + "\x00" + r.Iface + "\x00" + r.Name + r.Chassis + r.Port })
 	sortByName(v.Silent, func(r lldpCardRow) string { return r.By.Name + "\x00" + r.LLDPCard.Name })
-	sortByName(v.Guests, func(r devRef) string { return r.Name })
 	sortByName(v.Waiting, func(r devRef) string { return r.Name })
 	return v
 }
