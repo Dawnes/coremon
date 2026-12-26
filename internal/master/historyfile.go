@@ -454,6 +454,7 @@ func (s *Server) deviceHistory(id string, from, to int64) (ping histSeries, svcs
 	}
 	inMem := func(d int64) bool { return !done[d] }
 	svcs = map[string]*histSeries{}
+	since := map[string]int64{}
 	s.st.mu.Lock()
 	dev := s.checkDevByID(id)
 	if dev == nil {
@@ -464,6 +465,7 @@ func (s *Server) deviceHistory(id string, from, to int64) (ping histSeries, svcs
 	ping.RTT, _ = splitDays(dev.RTT, rttT, inMem)
 	for _, sv := range dev.Services {
 		h := &histSeries{}
+		since[sv.ID] = sv.ValsFrom
 		h.Hist, _ = splitDays(sv.Hist, histT, inMem)
 		h.Vals, _ = splitDays(sv.Vals, valT, inMem)
 		for k, xs := range sv.Series {
@@ -484,7 +486,11 @@ func (s *Server) deviceHistory(id string, from, to int64) (ping histSeries, svcs
 		for sid, x := range f.Services {
 			if h := svcs[sid]; h != nil && x != nil {
 				h.Hist = append(h.Hist, x.Hist...)
-				h.Vals = append(h.Vals, x.Vals...)
+				for _, v := range x.Vals {
+					if v.T >= since[sid] {
+						h.Vals = append(h.Vals, v)
+					}
+				}
 				for k, xs := range x.Series {
 					h.addSeries(k, xs...)
 				}

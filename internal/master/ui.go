@@ -75,6 +75,7 @@ type agentView struct {
 	Via          *devRef                    `json:"via,omitempty"`         // "Connected via"
 	ViaChain     []devRef                   `json:"via_chain,omitempty"`   // device page: every device above it, nearest first
 	Unreach      *devRef                    `json:"unreach,omitempty"`     // down, cut off behind this device (down or in maintenance)
+	OwnCPU       bool                       `json:"own_cpu,omitempty"`     // agent device page: a container, its CPU check is a percentage
 	Disks        []proto.DiskInfo           `json:"disks,omitempty"`       // agent device page: its filesystems, for a Disk space service
 	Found        *healthFound               `json:"found,omitempty"`       // agent device page: disks and pools that could be checked
 	SmartHint    bool                       `json:"smart_hint,omitempty"`  // agent device page: it has disks but no smartmontools
@@ -167,7 +168,7 @@ func (s *Server) view(a *Agent, full bool) agentView {
 		v.Checks = s.checksView(a.Checks, full, !v.Online)
 	}
 	if full {
-		v.Disks, v.Found, v.SmartHint = a.Disks, a.Found, a.smartHint()
+		v.OwnCPU, v.Disks, v.Found, v.SmartHint = a.OwnCPU, a.Disks, a.Found, a.smartHint()
 		if p := a.Facts.Platform; p != nil && p.ID == "pve" {
 			v.Guests = s.guestsViewOf(a)
 		}

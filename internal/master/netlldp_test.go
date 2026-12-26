@@ -73,7 +73,7 @@ func TestLLDPSetting(t *testing.T) {
 	got := make(chan *proto.PollResponse, 1)
 	go func() { got <- poll(true, 5*time.Second) }()
 	time.Sleep(100 * time.Millisecond)
-	if code, b := c.do("POST", "/api/ui/settings/lldp", `{"lldp":false}`); code != 200 {
+	if code, b := c.do("POST", "/api/ui/settings/lldp", `{"lldp":false,"snmp":true,"snmp_min":15}`); code != 200 {
 		t.Fatalf("switch off: %d %s", code, b)
 	}
 	if r := <-got; r == nil || r.LLDP {
@@ -89,7 +89,7 @@ func TestLLDPSetting(t *testing.T) {
 	if r := poll(false, 200*time.Millisecond); r != nil {
 		t.Errorf("told twice: %+v", r)
 	}
-	c.do("POST", "/api/ui/settings/lldp", `{"lldp":true}`)
+	c.do("POST", "/api/ui/settings/lldp", `{"lldp":true,"snmp":true,"snmp_min":15}`)
 	if r := poll(false, time.Second); r == nil || !r.LLDP {
 		t.Errorf("not on again: %+v", r)
 	}

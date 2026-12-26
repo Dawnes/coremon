@@ -5,12 +5,41 @@ package agent
 import (
 	"os"
 	"syscall"
+	"time"
 
 	"coremon/internal/proto"
 )
 
+const cpuStat = "/sys/fs/cgroup/cpu.stat"
+
+var cpuSeen ownCPU
+
+// readOwnCPU is nil outside containers. The first reading covers one second,
+// the ones after it the time since the last.
+func readOwnCPU(cpus int) *float64 {
+	if !isContainer(detectVirt()) {
+		return nil
+	}
+	for range 2 {
+		b, err := os.ReadFile(cpuStat)
+		if err != nil {
+			return nil
+		}
+		used, ok := parseCPUStat(string(b))
+		if !ok {
+			return nil
+		}
+		if pct, ok := cpuSeen.next(used, time.Now(), cpus); ok {
+			return &pct
+		}
+		time.Sleep(time.Second)
+	}
+	return nil
+}
+
 func readMetrics() ([]proto.DiskInfo, *proto.MetricSample) {
 	s := &proto.MetricSample{CPUs: cpuCount()}
+	s.CPUPct = readOwnCPU(s.CPUs)
 	ok := false
 	if b, err := os.ReadFile("/proc/loadavg"); err == nil {
 		if l1, l5, l15, good := parseLoadavg(string(b)); good {

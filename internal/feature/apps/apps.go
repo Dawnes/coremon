@@ -78,6 +78,7 @@ var familyDefs = map[string]map[string]rpmDef{famEL: rpmDefs, famSUSE: suseDefs,
 var enabledOnly = map[string]map[string]bool{famEL: {"NFS server": true}}
 
 var suseDefs = map[string]rpmDef{
+	"Anacron":                {regexp.MustCompile(`^cronie-anacron$`), 0, nil},
 	"Apache":                 {regexp.MustCompile(`^apache2$`), 0, nil},
 	"BIND9":                  {regexp.MustCompile(`^bind$`), 0, nil},
 	"Certbot":                {regexp.MustCompile(`^(?:certbot|python3\d*-certbot)$`), 0, nil},
@@ -146,6 +147,7 @@ var suseDefs = map[string]rpmDef{
 }
 
 var apkDefs = map[string]rpmDef{
+	"Anacron":                {},
 	"Apache":                 {regexp.MustCompile(`^apache2$`), 0, nil},
 	"BIND9":                  {regexp.MustCompile(`^bind$`), 0, nil},
 	"Certbot":                {regexp.MustCompile(`^certbot$`), 0, nil},
@@ -214,6 +216,7 @@ var apkDefs = map[string]rpmDef{
 }
 
 var rpmDefs = map[string]rpmDef{
+	"Anacron":                {regexp.MustCompile(`^cronie-anacron$`), 0, nil},
 	"Apache":                 {regexp.MustCompile(`^httpd$`), 0, []string{"httpd.service"}},
 	"BIND9":                  {regexp.MustCompile(`^bind$`), 0, nil},
 	"Certbot":                {regexp.MustCompile(`^certbot$`), 0, nil},
@@ -282,6 +285,8 @@ var rpmDefs = map[string]rpmDef{
 }
 
 var defs = []def{
+	// Not a service: a timer (Debian) or cron starts it.
+	{"Anacron", regexp.MustCompile(`^anacron$`), false, []string{"anacron.timer"}},
 	{"Apache", regexp.MustCompile(`^apache2$`), false, []string{"apache2.service"}},
 	{"BIND9", regexp.MustCompile(`^bind9$`), false, []string{"named.service", "bind9.service"}},
 	{"Certbot", regexp.MustCompile(`^certbot$`), false, nil},

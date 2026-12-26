@@ -63,6 +63,7 @@ func (s *Server) masterTasks(now time.Time) []upcomingTask {
 	up := s.st.st.Upstream
 	upNext := s.upstreamNext(now)
 	switches, swNext := s.snmpNext(now)
+	swMin := s.snmpMin()
 	s.st.mu.Unlock()
 	add("check_round", "Update check", plural(checked, "device")+" · every "+plural(set.CheckIntervalHours, "hour"), roundAt)
 	if !upNext.IsZero() {
@@ -78,7 +79,7 @@ func (s *Server) masterTasks(now time.Time) []upcomingTask {
 		if switches == 1 {
 			what = " switch"
 		}
-		add("snmp", "Switch ports (SNMP)", itoa(switches)+what+" · every 15 minutes", swNext)
+		add("snmp", "Switch ports (SNMP)", itoa(switches)+what+" · "+everyText(swMin), swNext)
 	}
 
 	if set.BackupSchedule != "off" {

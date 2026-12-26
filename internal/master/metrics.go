@@ -24,6 +24,8 @@ const (
 	diskUsed = "used" // disk limit: percent used
 	diskFree = "free" // disk limit: GB free
 
+	loadCPU = "cpu" // load of a container: its own CPU use, as its load average is that of the whole host
+
 	metricEverySec  = 60
 	maxReadings     = 30
 	maxMetricBatch  = 240
@@ -33,6 +35,7 @@ const (
 	defaultDiskFree = 10.0 // GB
 	defaultMemPct   = 90.0 // high memory use: 90% for 5 minutes
 	defaultLoadCore = 1.5  // 1-minute load per CPU above 1.5 for 5 minutes
+	defaultCPUPct   = 90.0 // containers: 90% of their cores for 5 minutes
 )
 
 var metricDefaults = map[string]struct {
@@ -52,6 +55,27 @@ func (sv *Service) byAgent() bool {
 	return sv.Method == metricDisk || sv.Method == metricMem || sv.Method == metricLoad
 }
 
+func (sv *Service) perCore() bool { return sv.Method == metricLoad && sv.LimitKind != loadCPU }
+
+// loadIn sets what a load check measures, and reports whether that changed.
+func (sv *Service) loadIn(ownCPU bool) bool {
+	if sv.Method != metricLoad || ownCPU != sv.perCore() {
+		return false
+	}
+	sv.LimitKind, sv.Limit = "", defaultLoadCore
+	if ownCPU {
+		sv.LimitKind, sv.Limit = loadCPU, defaultCPUPct
+	}
+	return true
+}
+
+// newVals leaves the kept history of another unit out of the graph.
+func (sv *Service) newVals(at time.Time) {
+	if sv.isMetric() {
+		sv.ValsFrom = at.Unix() - at.Unix()%rttSlotSec
+	}
+}
+
 func (c *Checks) outside() []*Service {
 	out := make([]*Service, 0, len(c.Services))
 	for _, sv := range c.Services {
@@ -64,7 +88,7 @@ func (c *Checks) outside() []*Service {
 
 func (sv *Service) metricUnit() string {
 	switch {
-	case sv.Method == metricLoad:
+	case sv.perCore():
 		return "per core"
 	case sv.Method == metricDisk && sv.LimitKind == diskFree:
 		return "GB free"
@@ -176,6 +200,17 @@ func (sv *Service) reading(m *proto.MetricSample) (val float64, has bool, text, 
 		return val, true, text, fail
 	case metricLoad:
 		cpus := max(m.CPUs, 1)
+		if !sv.perCore() {
+			if m.CPUPct == nil {
+				return 0, false, "", "the agent could not read the CPU use"
+			}
+			pct := min(max(*m.CPUPct, 0), 100)
+			val, text = round2(pct), fmt.Sprintf("%.0f%% used on %d core%s", pct, cpus, map[bool]string{true: "", false: "s"}[cpus == 1])
+			if pct > sv.Limit {
+				fail = fmt.Sprintf("%.0f%% of the CPU used, more than %s%%", pct, num(sv.Limit))
+			}
+			return val, true, text, fail
+		}
 		per := m.Load1 / float64(cpus)
 		val = round2(per)
 		text = fmt.Sprintf("%s per core · load %s / %s / %s on %d core%s", num(per), num(m.Load1), num(m.Load5), num(m.Load15), cpus, map[bool]string{true: "", false: "s"}[cpus == 1])
@@ -227,10 +262,16 @@ func (s *Server) metricIntake(a *Agent, m *proto.Metrics, now time.Time) {
 		}
 		a.Disks = disks
 	}
+	samples := m.Samples
+	if n := len(samples); n > 0 {
+		if own := samples[n-1].CPUPct != nil; own != a.OwnCPU {
+			a.OwnCPU = own
+			s.st.markDirty()
+		}
+	}
 	if !agentHasChecks(a) || a.Maint != nil {
 		return
 	}
-	samples := m.Samples
 	if len(samples) > maxMetricBatch {
 		samples = samples[len(samples)-maxMetricBatch:]
 	}
@@ -241,6 +282,11 @@ func (s *Server) metricIntake(a *Agent, m *proto.Metrics, now time.Time) {
 		for _, sv := range a.Checks.Services {
 			if !sv.byAgent() || sv.Paused || at.Unix() <= sv.LastCheck {
 				continue
+			}
+			if sv.loadIn(smp.CPUPct != nil) {
+				s.resetService(sv)
+				sv.newVals(at)
+				s.st.markDirty()
 			}
 			val, has, text, fail := sv.reading(smp)
 			s.storeMetric(sv, val, has, text, fail, at)
@@ -282,6 +328,7 @@ func (req *serviceReq) applyMetric(sv *Service) error {
 			}
 		}
 	}
+	sv.loadIn(req.ownCPU)
 	if req.Limit != nil {
 		sv.Limit = round2(*req.Limit)
 	}
@@ -291,11 +338,11 @@ func (req *serviceReq) applyMetric(sv *Service) error {
 	switch {
 	case sv.Method == metricDisk && (!strings.HasPrefix(sv.Mount, "/") || len(sv.Mount) > 256):
 		return errors.New("choose the filesystem (mount point) to watch")
-	case sv.Method == metricLoad && (sv.Limit <= 0 || sv.Limit > 100):
+	case sv.perCore() && (sv.Limit <= 0 || sv.Limit > 100):
 		return errors.New("the load limit per core must be more than 0 and at most 100")
 	case sv.Method == metricDisk && sv.LimitKind == diskFree && (sv.Limit <= 0 || sv.Limit > 1e6):
 		return errors.New("the free space limit must be more than 0 GB")
-	case sv.Method != metricLoad && sv.LimitKind != diskFree && (sv.Limit <= 0 || sv.Limit >= 100):
+	case !sv.perCore() && sv.LimitKind != diskFree && (sv.Limit <= 0 || sv.Limit >= 100):
 		return errors.New("the limit must be between 0 and 100%")
 	case sv.Readings < 1 || sv.Readings > maxReadings:
 		return fmt.Errorf("the readings in a row must be 1-%d", maxReadings)
@@ -308,11 +355,11 @@ func (sv *Service) describeMetric() string {
 	if sv.isBattery() {
 		return fmt.Sprintf("%s, down below %s%%", sv.Name, num(sv.Limit))
 	}
-	what := map[string]string{metricDisk: "disk " + sv.Mount, metricMem: "memory", metricLoad: "load"}[sv.Method]
+	what := map[string]string{metricDisk: "disk " + sv.Mount, metricMem: "memory", metricLoad: "CPU"}[sv.Method]
 	lim := fmt.Sprintf("more than %s%% used", num(sv.Limit))
 	switch {
-	case sv.Method == metricLoad:
-		lim = "load above " + num(sv.Limit) + " per core"
+	case sv.perCore():
+		what, lim = "load", "load above "+num(sv.Limit)+" per core"
 	case sv.LimitKind == diskFree:
 		lim = "less than " + num(sv.Limit) + " GB free"
 	}

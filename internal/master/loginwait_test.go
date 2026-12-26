@@ -63,7 +63,7 @@ func TestAccountWaitOverHTTP(t *testing.T) {
 	pwb, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
 	pw := strings.TrimSpace(string(pwb))
 	login := func(ip, pass string) (int, string) {
-		r := httptest.NewRequest("POST", "/api/ui/login", strings.NewReader(`{"username":"Admin","password":"`+pass+`"}`))
+		r := httptest.NewRequest("POST", "/api/ui/login", strings.NewReader(sealed(t, s, `{"username":"Admin","password":"`+pass+`"}`)))
 		r.Header.Set("X-Coremon", "1")
 		r.RemoteAddr = "[" + ip + "]:5000"
 		w := httptest.NewRecorder()
@@ -106,7 +106,7 @@ func TestAccountWaitTrusted(t *testing.T) {
 	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
 	s.sess.acct["admin"] = &acctWait{n: 9, last: time.Now().Add(-3 * time.Minute).Unix()}
 	try := func(ip string) int {
-		r := httptest.NewRequest("POST", "/api/ui/login", strings.NewReader(`{"username":"admin","password":"wrong-guess"}`))
+		r := httptest.NewRequest("POST", "/api/ui/login", strings.NewReader(sealed(t, s, `{"username":"admin","password":"wrong-guess"}`)))
 		r.Header.Set("X-Coremon", "1")
 		r.RemoteAddr = ip + ":5000"
 		w := httptest.NewRecorder()

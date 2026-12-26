@@ -19,6 +19,14 @@ type uiClient struct {
 }
 
 func (c *uiClient) do(method, path, body string) (int, string) {
+	if method == "POST" && passwordForm.MatchString(path) {
+		_, k := c.do("GET", "/api/ui/key", "")
+		body = sealWith(c.t, k, body)
+	}
+	return c.plain(method, path, body)
+}
+
+func (c *uiClient) plain(method, path, body string) (int, string) {
 	req, _ := http.NewRequest(method, c.url+path, strings.NewReader(body))
 	req.Header.Set("X-Coremon", "1")
 	req.Header.Set("Content-Type", "application/json")

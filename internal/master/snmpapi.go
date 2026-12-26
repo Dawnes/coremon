@@ -1,10 +1,11 @@
 package master
 
-// The SNMP settings of a switch, reading it every 15 minutes, the port list on
+// The SNMP settings of a switch, reading it at the chosen interval, the port list on
 // its page and what it means for the "Connected via" suggestions. What was read
 // is only kept in memory.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,18 +24,20 @@ import (
 )
 
 const (
-	snmpEvery     = 15 * time.Minute
-	snmpFresh     = time.Hour // older results give no suggestions
+	snmpDefault   = 15               // minutes
+	snmpRetry     = 15 * time.Minute // at most, after a failed reading
 	maxPortShown  = 64
 	maxPortSearch = 1000 // on Network → Topology
 	minSNMPPass   = 8    // from the SNMP standard
 	maxSNMPSecret = 64
 )
 
+var snmpChoices = []int{5, 15, 30, 60, 180, 720, 1440}
+
 type snmpState struct {
 	addr    string
 	reading bool
-	next    time.Time
+	tried   time.Time
 	okAt    time.Time
 	err     string
 	data    *swData
@@ -43,6 +46,30 @@ type snmpState struct {
 type snmpStates struct {
 	mu sync.Mutex
 	m  map[string]*snmpState
+}
+
+func (s *Server) snmpMin() int { return cmp.Or(s.st.st.Settings.SNMPMin, snmpDefault) }
+
+func (s *Server) snmpEvery() time.Duration { return time.Duration(s.snmpMin()) * time.Minute }
+
+// snmpFresh: older results give no suggestions. A few failed readings are no problem.
+func (s *Server) snmpFresh() time.Duration { return max(time.Hour, s.snmpEvery()+2*snmpRetry) }
+
+func (s *Server) snmpDue(x *snmpState) time.Time {
+	if x.err != "" {
+		return x.tried.Add(min(s.snmpEvery(), snmpRetry))
+	}
+	return x.tried.Add(s.snmpEvery())
+}
+
+func everyText(min int) string {
+	switch {
+	case min == 60:
+		return "every hour"
+	case min > 60:
+		return "every " + plural(min/60, "hour")
+	}
+	return "every " + plural(min, "minute")
 }
 
 // snmpDev: only agentless devices that the master checks itself. The address of
@@ -108,7 +135,7 @@ func (s *Server) snmpTick(now time.Time) {
 // snmpStart needs st.mu.
 func (s *Server) snmpStart(d *LocalDevice, now time.Time, force bool) bool {
 	cfg := s.st.st.SNMP[d.ID]
-	if cfg == nil {
+	if cfg == nil || s.st.st.Settings.SNMPOff {
 		return false
 	}
 	s.snmp.mu.Lock()
@@ -121,10 +148,10 @@ func (s *Server) snmpStart(d *LocalDevice, now time.Time, force bool) bool {
 		x = &snmpState{addr: d.Address}
 		s.snmp.m[d.ID] = x
 	}
-	if x.reading || (!force && now.Before(x.next)) {
+	if x.reading || (!force && !x.tried.IsZero() && now.Before(s.snmpDue(x))) {
 		return false
 	}
-	x.reading, x.next = true, now.Add(snmpEvery)
+	x.reading, x.tried = true, now
 	go func(c snmpCfg) {
 		ctx, cancel := context.WithTimeout(context.Background(), snmpReadTime)
 		defer cancel()
@@ -143,14 +170,17 @@ func (s *Server) snmpStart(d *LocalDevice, now time.Time, force bool) bool {
 
 // snmpNext: how many switches are read, and when the first one is due.
 func (s *Server) snmpNext(now time.Time) (n int, next time.Time) {
+	if s.st.st.Settings.SNMPOff {
+		return 0, next
+	}
 	for id := range s.st.st.SNMP {
 		d, err := s.snmpDev(id)
 		if err != nil || d.Maint != nil {
 			continue
 		}
 		at := now
-		if x := s.snmpData(id); !x.next.IsZero() {
-			at = x.next
+		if x := s.snmpData(id); !x.tried.IsZero() {
+			at = s.snmpDue(&x)
 		}
 		if n++; n == 1 || at.Before(next) {
 			next = at
@@ -319,7 +349,7 @@ func (s *Server) snmpFinds(p places, now time.Time) (out []portFind) {
 	var set []portFind // already connected via this switch
 	for _, id := range slices.Sorted(maps.Keys(s.st.st.SNMP)) {
 		st := s.snmpData(id)
-		if _, err := s.snmpDev(id); err != nil || st.data == nil || now.Sub(st.okAt) > snmpFresh {
+		if _, err := s.snmpDev(id); err != nil || st.data == nil || now.Sub(st.okAt) > s.snmpFresh() {
 			continue
 		}
 		up, _ := s.uplink(&p, st.data, o, id)
@@ -413,6 +443,9 @@ type snmpView struct {
 	Can       bool           `json:"can"`
 	Why       string         `json:"why,omitempty"`
 	Set       bool           `json:"set"`
+	Off       bool           `json:"off,omitempty"` // SNMP is turned off for all switches
+	Every     int            `json:"every_min,omitempty"`
+	NextAt    int64          `json:"next_at,omitempty"`
 	Version   string         `json:"version,omitempty"`
 	User      string         `json:"user,omitempty"`
 	Auth      string         `json:"auth,omitempty"`
@@ -428,7 +461,7 @@ type snmpView struct {
 }
 
 func (s *Server) snmpViewOf(id string, most int) snmpView {
-	v := snmpView{Can: true}
+	v := snmpView{Can: true, Off: s.st.st.Settings.SNMPOff, Every: s.snmpMin()}
 	if _, err := s.snmpDev(id); err != nil {
 		v.Can, v.Why = false, err.Error()
 	}
@@ -439,6 +472,9 @@ func (s *Server) snmpViewOf(id string, most int) snmpView {
 	v.Set, v.Version, v.User, v.Auth, v.Priv = true, cfg.Version, cfg.User, cfg.Auth, cfg.Priv
 	st := s.snmpData(id)
 	v.Reading, v.Error = st.reading, st.err
+	if v.Can && !v.Off && !st.tried.IsZero() && s.st.st.Locals[id].Maint == nil {
+		v.NextAt = s.snmpDue(&st).Unix()
+	}
 	if st.data == nil || !v.Can {
 		return v
 	}
@@ -551,12 +587,14 @@ type switchRow struct {
 type switchesView struct {
 	Switches []switchRow `json:"switches"`
 	Without  []devRef    `json:"without"` // switches without SNMP
+	Off      bool        `json:"off,omitempty"`
+	Every    int         `json:"every_min"`
 }
 
 func (s *Server) handleNetSwitches(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
-	v := switchesView{Switches: []switchRow{}, Without: []devRef{}}
+	v := switchesView{Switches: []switchRow{}, Without: []devRef{}, Off: s.st.st.Settings.SNMPOff, Every: s.snmpMin()}
 	for id, d := range s.st.st.Locals {
 		ref := devRef{ID: id, Name: d.Name}
 		if s.st.st.SNMP[id] != nil {
@@ -629,6 +667,9 @@ func (s *Server) handleSNMPSave(w http.ResponseWriter, r *http.Request) {
 	}
 	s.st.mu.Lock()
 	d, err := s.snmpDev(r.PathValue("id"))
+	if err == nil && s.st.st.Settings.SNMPOff {
+		err = errors.New("SNMP is turned off in the settings")
+	}
 	if err != nil {
 		s.st.mu.Unlock()
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -694,6 +735,9 @@ func (s *Server) handleSNMPRead(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
 	d, err := s.snmpDev(r.PathValue("id"))
+	if err == nil && s.st.st.Settings.SNMPOff {
+		err = errors.New("SNMP is turned off in the settings")
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return

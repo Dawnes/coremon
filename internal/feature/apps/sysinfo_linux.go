@@ -50,8 +50,8 @@ func collectSystem() *System {
 	if openrc {
 		parseRCStatus(run("rc-status", "--servicelist", "--nocolor"), sys.Active)
 	} else {
-		parseListUnits(run("systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager", "--type=service,socket"), sys.Active)
-		parseUnitFiles(run("systemctl", "list-unit-files", "--plain", "--no-legend", "--no-pager", "--type=service,socket"), sys.Active)
+		parseListUnits(run("systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager", "--type=service,socket,timer"), sys.Active)
+		parseUnitFiles(run("systemctl", "list-unit-files", "--plain", "--no-legend", "--no-pager", "--type=service,socket,timer"), sys.Active)
 	}
 
 	var units []string

@@ -1,4 +1,5 @@
 // Coremon website: plain JavaScript, no build step, no third-party code.
+import { sealForm } from '/formbox.js';
 class Raw { constructor(s) { this.s = s; } }
 const raw = (s) => new Raw(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -112,6 +113,8 @@ function dur(s) {
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
 }
 const jobDur = (s) => (s < 1 ? '<1s' : s < 60 ? `${Math.round(s)}s` : dur(s));
+const inTime = (ts) => { const m = Math.round((ts - now()) / 60); return m < 1 ? 'in less than a minute' : m < 60 ? `in ${m}m` : `in ${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`; };
+const everyText = (min) => (min === 60 ? 'every hour' : min > 60 ? `every ${min / 60} hours` : `every ${min} minutes`);
 const nOf = (n, w) => `${n} ${n === 1 ? w : w + 's'}`;
 function bytes(n) {
   if (!n) return '—';
@@ -139,6 +142,8 @@ async function api(method, path, body) {
 }
 const GET = (p) => api('GET', p);
 const POST = (p, b) => api('POST', p, b || {});
+// For the forms that can hold an account password.
+const POSTSEALED = async (p, b) => POST(p, await sealForm(b));
 
 const TOAST = { gap: 14, visible: 3, max: 10, ms: { '': 4000, ok: 4000, err: 8000 } };
 const TOAST_ICON = {
@@ -774,7 +779,7 @@ function showMustChange() {
         err.textContent = '';
         if (f.new.value !== f.new2.value) { err.textContent = 'The new passwords do not match'; return; }
         try {
-          await POST('password', { current: f.cur.value, new: f.new.value });
+          await POSTSEALED('password', { current: f.cur.value, new: f.new.value });
           toast('Password changed', 'ok');
           if (location.hash && location.hash !== '#/') history.replaceState(null, '', location.pathname + location.search + '#/');
           await boot();
@@ -852,6 +857,7 @@ const wireBody = (f) => ({ via: f.via.value, via_port: f.via_port.value.trim(), 
 document.addEventListener('change', (e) => {
   const x = e.target, f = x.form;
   if (!f) return;
+  if (x.name === 'snmp' && f.snmpmin) f.snmpmin.disabled = !x.checked;
   if (x.name === 'sw' && f.swports) f.swports.closest('.swports').hidden = f.swports.disabled = !x.checked;
   if (x.name === 'via' && f.via_port) {
     const box = f.via_port.closest('.viaport');
@@ -904,7 +910,7 @@ async function snmpModal(a, sn, done) {
   const body = (f) => (f.version.value === '3' ? { version: '3', user: f.user.value.trim(), auth: f.auth.value, auth_pass: f.auth_pass.value, priv: f.priv.value, priv_pass: f.priv_pass.value }
     : { version: '2c', community: f.community.value });
   const m = openModal(html`<h3>SNMP of ${a.name}</h3>
-    <div class="muted small" style="margin:8px 0 14px">Coremon reads the ports of the switch and which devices are on them, every 15 minutes. It changes nothing on the switch.</div>
+    <div class="muted small" style="margin:8px 0 14px">Coremon reads the ports of the switch and which devices are on them, ${everyText(sn.every_min)}. It changes nothing on the switch.</div>
     <form class="form" data-submit="save">
       <label class="field">Version<select name="version">${opt([['3', 'v3 (encrypted)'], ['2c', 'v2c']], v3 ? '3' : '2c')}</select></label>
       <div data-v="3" ${v3 ? '' : 'hidden'}>
@@ -950,7 +956,8 @@ async function snmpModal(a, sn, done) {
 }
 function switchPanel(a, sn, open) {
   if (!a.switch) return '';
-  const tools = sn?.can ? html`<span class="spacer"></span>${sn.read_at ? html`<span class="muted small">Read ${when(sn.read_at)}</span>` : ''}
+  const next = !sn?.set || sn.reading ? '' : a.maint ? 'paused during maintenance' : sn.next_at ? html`<span title="${fmtDate(sn.next_at, true)}">next ${inTime(sn.next_at)}</span>` : '';
+  const tools = sn?.can && sn.off ? html`<span class="spacer"></span><span class="muted small">SNMP is turned off in <a href="#/settings/general">Settings → General</a></span>`: sn?.can ? html`<span class="spacer"></span>${sn.read_at || next ? html`<span class="muted small">${sn.read_at ? html`Read ${when(sn.read_at)}` : ''}${sn.read_at && next ? ' · ' : ''}${next}</span>` : ''}
     ${sn.set ? html`<button class="btn sm" data-act="snmp-read" ${sn.reading ? 'disabled' : ''}>${sn.reading ? html`<span class="spin"></span>` : icon('refresh')} Read now</button>` : ''}
     <button class="btn sm" data-act="snmp-set" title="Read the ports from the switch itself">${sn.set ? 'SNMP' : 'Set up SNMP'}</button>` : '';
   const head = html`<div class="row" style="margin-bottom:12px"><h2 style="margin:0">Ports</h2>${tools}</div>
@@ -3249,9 +3256,11 @@ const STEP_LABEL = { lookup: 'Name lookup', connect: 'Connect', greeting: 'Greet
   query: 'Query', rcode: 'Server status', records: 'Records', expect: 'Expected value', time: 'Response time', ups: 'UPS', alarm: 'Battery and load', mains: 'Mains power' };
 const stepLabel = (k) => STEP_LABEL[k] || k;
 const svcProto = (s) => (isHealth(s) ? HEALTH[s.method].proto : s.method === 'os_support' ? 'OS SUPPORT' : s.method === 'push' ? 'PASSIVE PUSH' : s.method === 'pve_guest' ? `PROXMOX GUEST ${s.guest}` : s.metric ? { disk: `DISK ${s.mount}`, memory: 'MEMORY', load: 'CPU', ups_battery: 'UPS BATTERY' }[s.method] || '' : s.method === 'nut' ? `UPS ${s.ups}` : `${(s.method || 'tcp').toUpperCase()} ${s.port}`);
-const metricLimit = (s) => (s.method === 'ups_battery' ? `< ${s.limit}%` : s.method === 'disk' && s.limit_kind === 'free' ? `< ${s.limit} GB free` : s.method === 'load' ? `> ${s.limit} per core` : `> ${s.limit}% used`);
+// The load of a container is its own CPU use, in percent.
+const perCore = (s) => s.method === 'load' && s.limit_kind !== 'cpu';
+const metricLimit = (s) => (s.method === 'ups_battery' ? `< ${s.limit}%` : s.method === 'disk' && s.limit_kind === 'free' ? `< ${s.limit} GB free` : perCore(s) ? `> ${s.limit} per core` : `> ${s.limit}% used`);
 const metricTotal = (s) => (s.method === 'load' ? '' : (/ of (\S+ [KMGT]?B)$/.exec(s.banner || '') || [])[1] || '');
-const metricVal = (s, v) => (s.method === 'load' ? v.toFixed(2) : s.limit_kind === 'free' ? `${v.toFixed(1)} GB` : `${Math.round(v)}%`);
+const metricVal = (s, v) => (perCore(s) ? v.toFixed(2) : s.limit_kind === 'free' ? `${v.toFixed(1)} GB` : `${Math.round(v)}%`);
 const svcTarget = (s) => (s.method === 'https' ? ` · ${s.host}${s.path !== '/' ? s.path : ''}` : s.method === 'dns' ? ` · ${s.rtype} ${s.host}`
   : s.method === 'cert' ? ` · ${s.host}` : '');
 const certAddr = (s) => (s.port && s.port !== 443 ? `${s.host.includes(':') ? `[${s.host}]` : s.host}:${s.port}` : s.host || '');
@@ -3335,7 +3344,7 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
     const fixed = p && m.key === 'tcp' ? { greeting: p.greeting } : {};
     setHTML($('#svc-fields'), html`${methodFields(m, vals, fixed)}`);
   };
-  const metricDef = { disk: [90, 3], memory: [90, 5], load: [1.5, 5] };
+  const metricDef = { disk: [90, 3], memory: [90, 5], load: [dev.own_cpu ? 90 : 1.5, 5] };
   const drawMetric = (f, p) => {
     if (HEALTH[p.method]) return setHTML($('#svc-metric'), healthFields(dev, p.method, null, p.name));
     const keep = svc && svc.preset === p.key, m = p.method;
@@ -3350,8 +3359,9 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
         ${m === 'disk' ? html`<label class="field" style="flex:1">Limit on<select name="kind" data-change="mkind"><option value="used" ${kind === 'used' ? 'selected' : ''}>Percent used</option><option value="free" ${kind === 'free' ? 'selected' : ''}>GB free</option></select></label>` : ''}
         <label class="field" style="flex:1"><span id="m-lim-lbl"></span><input type="number" name="limit" step="any" min="0" value="${keep ? svc.limit : metricDef[m][0]}" required></label>
         <label class="field" style="flex:1">Readings in a row<input type="number" name="readings" min="1" max="30" value="${keep ? svc.readings : metricDef[m][1]}" required></label></div>
-      <div class="dim small">${m === 'load'
-        ? 'The 1-minute load average divided by the number of CPU cores.'
+      <div class="dim small">${m === 'load' && dev.own_cpu
+        ? 'The CPU time the container itself uses, over the past minute; 100% is all its cores busy.'
+        : m === 'load' ? 'The 1-minute load average divided by the number of CPU cores.'
         : m === 'memory' ? 'Used memory is the total minus what the system can still give out without swapping; swap is not looked at. Above 90% for 5 minutes is the usual alarm.'
           : 'As df: the space reserved for root counts as used. Percent used suits most disks; GB free suits large ones.'}
         Measured by the agent on the device every minute and sent with its regular contact: the service is down after this many readings in a row past the limit, and up again at the first reading within it.</div>`);
@@ -3359,7 +3369,7 @@ function serviceModal(dev, svc, presets0, lim, methods, done) {
   };
   const metricLabel = (f) => {
     const m = presets.find((x) => x.key === f.preset.value)?.method, free = f.kind?.value === 'free';
-    $('#m-lim-lbl').textContent = m === 'load' ? 'Down above (load per core)' : free ? 'Down below (GB free)' : 'Down above (% used)';
+    $('#m-lim-lbl').textContent = m === 'load' && !dev.own_cpu ? 'Down above (load per core)' : free ? 'Down below (GB free)' : 'Down above (% used)';
   };
   // UPS (NUT): the names come from the NUT server on the device's address.
   let upsAsk = 0, upsList = [];
@@ -4141,10 +4151,10 @@ function metricRow(st, s) {
   </tr>`;
 }
 function valGraph(s, vals = s.vals, w = lastDay(300), zoom = false) {
-  const pct = s.method !== 'load' && s.limit_kind !== 'free';
+  const pct = !perCore(s) && s.limit_kind !== 'free';
   const past = (v) => (s.limit_kind === 'free' || s.method === 'ups_battery' ? v < s.limit : v > s.limit);
   return lineGraph(w, vals, {
-    zoom, pct, pad: 1.05, limit: s.limit, unit: s.method === 'load' ? 'per core' : pct ? '%' : 'GB',
+    zoom, pct, pad: 1.05, limit: s.limit, unit: perCore(s) ? 'per core' : pct ? '%' : 'GB',
     empty: zoom ? 'No readings in this period.' : 'No readings yet: the graph fills with a reading every minute.',
     top: (r) => r.max, val: (r) => r.avg, bad: (r) => past(r.avg),
     tip: (r) => (!r ? 'no readings' : `average ${metricVal(s, r.avg)}, lowest ${metricVal(s, r.min)}, highest ${metricVal(s, r.max)} · ${r.n} reading${r.n === 1 ? '' : 's'}`),
@@ -4156,7 +4166,7 @@ function metricGraphs(a, h, tools) {
   const H = h?.data, w = H ? H.graph : lastDay(300);
   return html`${tools ? histTools(h) : ''}<div class="setgrid" style="margin-bottom:16px">${list.map((s) => html`<div class="panel panel-pad">
     <div class="row" style="margin-bottom:14px"><h2 style="margin:0">${s.name}</h2><span class="dim small mono">${svcProto(s)}</span><span class="spacer"></span>
-      ${svcState(s)}${s.last_check && !s.stale ? html` <span class="small"><b>${metricVal(s, s.value)}</b>${s.method === 'load' ? ' per core' : s.limit_kind === 'free' ? ' free' : ' used'}${metricTotal(s) ? html` <span class="dim">of ${metricTotal(s)}</span>` : ''}</span>` : ''}</div>
+      ${svcState(s)}${s.last_check && !s.stale ? html` <span class="small"><b>${metricVal(s, s.value)}</b>${perCore(s) ? ' per core' : s.limit_kind === 'free' ? ' free' : ' used'}${metricTotal(s) ? html` <span class="dim">of ${metricTotal(s)}</span>` : ''}</span>` : ''}</div>
     ${valGraph(s, H ? H.services?.[s.id]?.vals : s.vals, w, true)}
     <div class="dim small" style="margin-top:4px">${h.label()[0].toUpperCase() + h.label().slice(1)}, ${bwText(w.bw)} averages; the dashed line is the limit (down ${metricLimit(s)} for ${s.readings} reading${s.readings === 1 ? '' : 's'} in a row).</div></div>`)}</div>`;
 }
@@ -5580,7 +5590,10 @@ function SwitchPortsPage() {
   function render() {
     const d = st.d;
     if (!d) return;
-    $('#sp-tools').style.display = d.switches.length ? '' : 'none';
+    $('#sp-tools').style.display = d.switches.length && !d.off ? '' : 'none';
+    $('#sp-note').hidden = !!d.off;
+    $('#sp-note').textContent = `The switches report this information over SNMP at ${d.every_min < 60 ? `${d.every_min}-minute` : `${d.every_min / 60}-hour`} intervals.`;
+    if (d.off) return setHTML($('#sp-list'), html`<div class="panel empty">SNMP is switched off. <a href="#/settings/general">Settings → General</a></div>`);
     if (!d.switches.length) {
       return setHTML($('#sp-list'), html`<div class="panel empty"><b>No switch is read over SNMP yet.</b><div style="margin-top:6px">This page needs SNMP. Open a switch and choose <b>Set up SNMP</b>. If a device isn't marked as a switch yet, do that first with <b>More → Edit</b>.</div>
         ${d.without.length ? html`<div style="margin-top:10px">Your switches: ${names(d.without)}</div>` : ''}</div>`);
@@ -5602,7 +5615,7 @@ function SwitchPortsPage() {
     interval: 15000,
     mount(el) {
       el.innerHTML = r(html`${topoHead('ports', 'The ports of your switches and what is connected to them')}
-        <div class="notice blue small" style="margin-bottom:14px">The switches report this information over SNMP at 15-minute intervals.</div>
+        <div class="notice blue small" id="sp-note" style="margin-bottom:14px" hidden></div>
         <div class="toolbar" id="sp-tools" style="display:none"><input type="search" class="search" id="sp-q" placeholder="Search device, MAC, IP, port…">
           <div class="chips">${[['all', 'All'], ['up', 'Connected'], ['down', 'Not connected']].map(([k, l]) => html`<button class="chip ${k === 'all' ? 'on' : ''}" data-act="sp-f" data-v="${k}">${l}</button>`)}</div>
           <button class="btn sm" id="sp-fold" data-act="sw-fold-all">Open all</button></div>
@@ -6700,11 +6713,11 @@ function HealthReport() {
       : html`<div class="dim small">Add a disk check to a device to see it here.</div>`}</div>`;
   // One point per day: the average as a line, a band up to the day's highest.
   function useGraph(name, kind, u, d) {
-    const label = kind === 'load' ? 'Load' : 'Memory', f = (n) => (kind === 'load' ? n.toFixed(2) : `${Math.round(n)}%`);
+    const load = u?.unit === 'per core', label = kind === 'memory' ? 'Memory' : load ? 'Load' : 'CPU', f = (n) => (load ? n.toFixed(2) : `${Math.round(n)}%`);
     if (!u) return html`<div class="rp-use none"></div>`;
     if (!u.days.length) return html`<div class="rp-use"><div class="rp-uh"><span class="muted">${label}</span><span class="dim small">No data in this period</span></div></div>`;
     const W = 300, H = 60, span = Math.max(1, (Date.parse(d.to) - Date.parse(d.from)) / 864e5), w = W / (span + 1);
-    const top = kind === 'load' ? Math.max(u.limit, u.max) * 1.1 : 100;
+    const top = load ? Math.max(u.limit, u.max) * 1.1 : 100;
     const x = (k) => (((Date.parse(k) - Date.parse(d.from)) / 864e5 + 0.5) * w).toFixed(1), y = (n) => (H - (Math.min(n, top) / top) * H).toFixed(1);
     // A single day has no line to draw: give it the width of its day.
     const pts = (k, list) => (list.length === 1 ? [-w / 2, w / 2].map((o) => `${(+x(list[0].day) + o).toFixed(1)},${y(list[0][k])}`) : list.map((p) => `${x(p.day)},${y(p[k])}`));
@@ -6916,9 +6929,13 @@ function SettingsGeneral() {
             <label class="field">Down after this many unanswered pings in a row<input type="number" name="down" min="${PL.down_min}" max="${PL.down_max}" value="${ps.down_after}" required></label>
             <div class="dim small" id="lc-hint"></div>
             <div class="dim small">${pg.method ? `The master sends pings through a ${pg.method}.` : 'The master has sent no ping yet.'} A device known by a name is looked up first, with the checking system's own DNS setup.</div>`)}
-        ${block('lldp', 'Network layout', 'How agents find the switch they are connected to', html`
-            <label class="checkrow"><input type="checkbox" name="lldp" ${s.lldp_off ? '' : 'checked'}> Agents listen for switches (LLDP)</label>
-            <div class="dim small">Used by Network → Topology and for suggestions on the Map. Agents only listen, they send nothing on the network. When off, they stop listening and send nothing about it to the master.</div>`)}
+        ${block('lldp', 'Network layout', 'How Coremon finds out which device is connected where', html`
+            <label class="minisw swsel">Agents listen for switches (LLDP)<input type="checkbox" name="lldp" ${s.lldp_off ? '' : 'checked'}><span class="track"></span><span class="on">On</span><span class="off">Off</span></label>
+            <div class="dim small">Used by Network → Topology and for suggestions on the Map. Agents only listen, they send nothing on the network. When off, they stop listening and send nothing about it to the master.</div>
+            <label class="minisw swsel">Read switches (SNMP)<input type="checkbox" name="snmp" ${s.snmp_off ? '' : 'checked'}><span class="track"></span><span class="on">On</span><span class="off">Off</span></label>
+            <label class="field">Read every<select name="snmpmin" ${s.snmp_off ? 'disabled' : ''}>
+              ${[5, 15, 30, 60, 180, 720, 1440].map((n) => html`<option value="${n}" ${n === (s.snmp_min || 15) ? 'selected' : ''}>${NET_IV[n]}${n === 15 ? ' (default)' : ''}</option>`)}</select></label>
+            <div class="dim small">The ports of the switches you set up SNMP for, and what is connected to them. When off, no switch is read and the ports are not shown; the SNMP settings of the switches are kept.</div>`)}
         ${block('lookups', 'Online lookups', 'What the master fetches from the internet, and how often', html`
             <label class="field">Look up OS support dates<select name="osinfo">
               ${(d.os_info_choices || [3, 14, 30, 90]).map((n) => html`<option value="${n}" ${n === s.os_info_days ? 'selected' : ''}>every ${n} days${n === 14 ? ' (default)' : ''}</option>`)}</select></label>
@@ -7038,7 +7055,7 @@ function SettingsGeneral() {
         if (res.ui_port_error) toast(res.ui_port_error, 'err');
         else toast('Website & sign-in settings saved', 'ok');
       },
-      'save-lldp': async (f) => { await POST('settings/lldp', { lldp: f.lldp.checked }); toast('Network layout settings saved', 'ok'); },
+      'save-lldp': async (f) => { await POST('settings/lldp', { lldp: f.lldp.checked, snmp: f.snmp.checked, snmp_min: +f.snmpmin.value }); toast('Network layout settings saved', 'ok'); },
       'save-security': async (f) => {
         const hours = +f.hours.value, was = st.d.settings.session_hours;
         const since = was * 3600 - (signOut.at - Date.now()) / 1000;
@@ -7121,7 +7138,7 @@ function SettingsUsers() {
     interval: 15000,
     acts: {
       create: async (f) => {
-        await POST('users', { name: f.name.value, role: f.role.value, password: f.pw.value });
+        await POSTSEALED('users', { name: f.name.value, role: f.role.value, password: f.pw.value });
         toast(`User ${f.name.value.toLowerCase()} added`, 'ok');
         f.reset();
         view.refresh();
@@ -7129,7 +7146,7 @@ function SettingsUsers() {
       role: async (t) => {
         const u = userBy(t.dataset.id);
         try {
-          await POST('users/' + u.id, { role: t.value });
+          await POSTSEALED('users/' + u.id, { role: t.value });
           toast(`${u.name} is now ${roleLabel(t.value)} (signed out)`, 'ok');
         } catch (e) { t.value = u.role; throw e; }
         view.refresh();
@@ -7140,26 +7157,26 @@ function SettingsUsers() {
           <label class="field">New password (${pwRange()})<input type="password" name="pw" autocomplete="new-password" minlength="${pwMin()}" maxlength="${pwMax()}" autofocus required></label>
           <div class="dim small">${u.name} is signed out and signs in again with the new password.</div>
           <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">Set password</button></div></form>`, {
-          acts: { cancel: () => closeModal(), save: async (f) => { await POST('users/' + u.id, { password: f.pw.value }); closeModal(); toast(`Password of ${u.name} changed`, 'ok'); } },
+          acts: { cancel: () => closeModal(), save: async (f) => { await POSTSEALED('users/' + u.id, { password: f.pw.value }); closeModal(); toast(`Password of ${u.name} changed`, 'ok'); } },
         });
       },
       lock: async (t) => {
         const u = userBy(t.dataset.id);
         if (!(await confirmBox(`Lock ${u.name}?`, `${u.name} is signed out at once and cannot sign in until an administrator unlocks the account.`, { okText: 'Lock account', danger: true }))) return;
-        await POST('users/' + u.id, { locked: true });
+        await POSTSEALED('users/' + u.id, { locked: true });
         toast(`${u.name} locked (signed out)`, 'ok');
         view.refresh();
       },
       'tfa-off': async (t) => {
         const u = userBy(t.dataset.id);
         if (!(await confirmBox(`Turn off 2FA for ${u.name}?`, `${u.name} then signs in with the password only, and can turn 2FA on again in My Account. Use this when the authenticator app is lost.`, { okText: 'Turn off 2FA', danger: true }))) return;
-        await POST('users/' + u.id, { two_fa: false });
+        await POSTSEALED('users/' + u.id, { two_fa: false });
         toast(`2FA turned off for ${u.name}`, 'ok');
         view.refresh();
       },
       unlock: async (t) => {
         const u = userBy(t.dataset.id);
-        await POST('users/' + u.id, { locked: false });
+        await POSTSEALED('users/' + u.id, { locked: false });
         toast(`${u.name} unlocked`, 'ok');
         view.refresh();
       },
@@ -7445,7 +7462,7 @@ function SettingsAccount() {
       },
       pw: async (f) => {
         if (f.new.value !== f.new2.value) return toast('New passwords do not match', 'err');
-        await POST('password', { current: f.cur.value, new: f.new.value });
+        await POSTSEALED('password', { current: f.cur.value, new: f.new.value });
         session.initial_password = false;
         f.reset();
         toast('Password changed', 'ok');

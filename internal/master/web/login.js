@@ -1,5 +1,6 @@
 // Coremon sign-in page. The application code is loaded after signing in.
 import { backdrop, globe } from './radar.js';
+import { sealForm } from './formbox.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -49,7 +50,7 @@ function showForm(s) {
     err.textContent = '';
     form.password.classList.remove('bad');
     try {
-      const res = await call('login', { username: form.username.value, password: form.password.value });
+      const res = await call('login', await sealForm({ username: form.username.value, password: form.password.value }));
       if (res?.code_required) return codeStep(res.ticket);
       await signedIn();
     } catch (x) {

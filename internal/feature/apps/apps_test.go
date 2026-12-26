@@ -38,7 +38,7 @@ func TestScan(t *testing.T) {
 	if got["Nginx"].Installed || got["Docker"].Installed {
 		t.Fatalf("not installed shown as installed: %+v %+v", got["Nginx"], got["Docker"])
 	}
-	if strings.Join(order[:6], ",") != "Apache,BIND9,Caddy,Certbot,Chrony,ClamAV" {
+	if strings.Join(order[:6], ",") != "Anacron,Apache,BIND9,Caddy,Certbot,Chrony" {
 		t.Fatalf("order: %v", order)
 	}
 	i74, i82 := -1, -1
@@ -57,7 +57,7 @@ func TestScan(t *testing.T) {
 	for _, a := range rows {
 		names[strings.SplitN(a.Name, " ", 2)[0]] = true
 	}
-	if len(scan(strings.NewReader(""), nil, nil)) != 65 {
-		t.Fatalf("empty system: %d rows, want 65", len(scan(strings.NewReader(""), nil, nil)))
+	if len(scan(strings.NewReader(""), nil, nil)) != 66 {
+		t.Fatalf("empty system: %d rows, want 66", len(scan(strings.NewReader(""), nil, nil)))
 	}
 }

@@ -47,13 +47,18 @@ func metricKey(sv *Service) string {
 	if sv.Method == metricDisk {
 		return metricDisk + ":" + sv.Mount
 	}
+	if sv.Method == metricLoad && !sv.perCore() {
+		return loadCPU
+	}
 	return sv.Method
 }
 
 // noteMetric keeps a reading of an added check; st.mu is held.
 func (s *Server) noteMetric(id string, sv *Service, m *proto.MetricSample, at time.Time) {
 	x := *sv
-	x.LimitKind = "" // always percent, also for a limit on GB free
+	if x.LimitKind == diskFree {
+		x.LimitKind = diskUsed // always percent in the reports
+	}
 	v, has, _, _ := x.reading(m)
 	if !has {
 		return
@@ -530,6 +535,7 @@ type healthDisk struct {
 
 // healthUse is an added memory or load check over the period.
 type healthUse struct {
+	Unit  string        `json:"unit"`
 	Limit float64       `json:"limit"`
 	Avg   float64       `json:"avg"`
 	Max   float64       `json:"max"`
@@ -561,7 +567,7 @@ func (l healthLoad) near() float64 {
 }
 
 func (d *repDev) use(sv *Service, days []string) *healthUse {
-	u, sum, n := &healthUse{Limit: sv.Limit, Days: []healthUseAt{}}, 0.0, 0
+	u, sum, n := &healthUse{Unit: sv.metricUnit(), Limit: sv.Limit, Days: []healthUseAt{}}, 0.0, 0
 	key := metricKey(sv)
 	for _, k := range days {
 		c := d.Days[k]

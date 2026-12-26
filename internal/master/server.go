@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"coremon/internal/formbox"
 	"coremon/internal/proto"
 	"coremon/internal/sign"
 )
@@ -104,6 +105,7 @@ type Server struct {
 	snmp          snmpStates
 	ov            ovCache
 	health        healthCache
+	forms         *formbox.Box
 	ovBusy        map[string]int // open jobs per agent while the overview is built; guarded by st.mu
 	pinger        pingFunc
 	svcCheck      svcCheckFunc
@@ -232,7 +234,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, st: st, sess: newSessions(), keys: keyState{cert: &cert, tlsPin: pin}, exit: os.Exit,
 		audit: &auditLog{path: filepath.Join(cfg.DataDir, "audit.jsonl")}, wakes: map[string]chan struct{}{},
-		hashSem: make(chan struct{}, hashAtOnce), pinger: icmpPing, svcCheck: serviceCheck}
+		hashSem: make(chan struct{}, hashAtOnce), pinger: icmpPing, svcCheck: serviceCheck, forms: newForms()}
 	s.sess.setHours(st.st.Settings.SessionHours)
 	s.loc.next, s.loc.busy = map[string]time.Time{}, map[string]bool{}
 	s.up.kick = make(chan struct{}, 1)
@@ -391,6 +393,7 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/ui/session", s.handleSession)
+	mux.HandleFunc("GET /api/ui/key", s.handleFormKey)
 	mux.HandleFunc("POST /api/ui/login", s.handleLogin)
 	mux.HandleFunc("POST /api/ui/login/code", s.handleLoginCode)
 	mux.HandleFunc("POST /api/ui/logout", s.handleLogout)
@@ -537,7 +540,7 @@ func (s *Server) routes() http.Handler {
 	sub, _ := fs.Sub(webFS, "web")
 	files := http.FileServer(http.FS(sub))
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" || r.URL.Path == "/index.html" || r.URL.Path == "/login.js" || r.URL.Path == "/radar.js" {
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" || r.URL.Path == "/login.js" || r.URL.Path == "/radar.js" || r.URL.Path == "/formbox.js" {
 			w.Header().Set("Cache-Control", "no-cache")
 			files.ServeHTTP(w, r)
 			return

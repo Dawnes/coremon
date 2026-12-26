@@ -439,7 +439,7 @@ func TestSNMPSuggestions(t *testing.T) {
 		t.Errorf("uplink: %+v", v.Ports[4])
 	}
 	do("locals/"+sw, `{"via":""}`, 200)
-	if n, at := s.snmpNext(now); n != 1 || at.Before(now.Add(snmpEvery)) || at.After(now.Add(snmpEvery+time.Minute)) {
+	if n, at := s.snmpNext(now); n != 1 || at.Before(now.Add(15*time.Minute)) || at.After(now.Add(16*time.Minute)) {
 		t.Errorf("next reading: %d %v", n, at)
 	}
 	if _, b := c.do("GET", "/api/ui/upcoming", ""); !strings.Contains(b, "1 switch · every 15 minutes") {

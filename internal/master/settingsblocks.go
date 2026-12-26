@@ -10,10 +10,12 @@ package master
 //   - history: audit log, job history and check history retention, received probe results
 //   - time:    the time zone of the installation
 //   - remote:  remote commands (the console on agent device pages)
+//   - lldp:    network layout: LLDP, SNMP and how often switches are read
 
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -41,6 +43,8 @@ type settingsBlock struct {
 	RemoteCmds         bool   `json:"remote_commands"`
 	RemoteRO           bool   `json:"remote_readonly"`
 	LLDP               bool   `json:"lldp"`
+	SNMP               bool   `json:"snmp"`
+	SNMPMin            int    `json:"snmp_min"`
 }
 
 func devicesHome(v string) string {
@@ -145,7 +149,12 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 			bad("unknown time zone " + req.TimeZone)
 			return
 		}
-	case "remote", "lldp":
+	case "lldp":
+		if !slices.Contains(snmpChoices, req.SNMPMin) {
+			bad("switches can be read every 5, 15 or 30 minutes, or every 1, 3, 12 or 24 hours")
+			return
+		}
+	case "remote":
 	default:
 		http.Error(w, "unknown settings block", http.StatusNotFound)
 		return
@@ -191,7 +200,13 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 			s.cons = nil
 		}
 	case "lldp":
-		detail = "LLDP " + onOff(req.LLDP)
+		detail = "LLDP " + onOff(req.LLDP) + ", SNMP " + onOff(req.SNMP) + ", read switches " + everyText(req.SNMPMin)
+		set.SNMPOff, set.SNMPMin = !req.SNMP, req.SNMPMin
+		if set.SNMPOff {
+			s.snmp.mu.Lock()
+			s.snmp.m = nil
+			s.snmp.mu.Unlock()
+		}
 		if set.LLDPOff == req.LLDP {
 			set.LLDPOff = !req.LLDP
 			for _, a := range s.st.st.Agents {

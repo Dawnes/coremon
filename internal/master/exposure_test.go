@@ -32,7 +32,7 @@ func TestLoginLimitHoldsInParallel(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			req, _ := http.NewRequest("POST", srv.URL+"/api/ui/login", strings.NewReader(`{"username":"admin","password":"wrong-guess"}`))
+			req, _ := http.NewRequest("POST", srv.URL+"/api/ui/login", strings.NewReader(sealed(t, s, `{"username":"admin","password":"wrong-guess"}`)))
 			req.Header.Set("X-Coremon", "1")
 			resp, err := hc.Do(req)
 			if err != nil {

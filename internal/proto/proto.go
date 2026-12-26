@@ -314,8 +314,9 @@ type MetricSample struct {
 	Load5    float64   `json:"load5"`
 	Load15   float64   `json:"load15"`
 	CPUs     int       `json:"cpus"`
-	MemTotal uint64    `json:"mem_total"` // bytes
-	MemAvail uint64    `json:"mem_avail"` // bytes the system can still give out without swapping
+	CPUPct   *float64  `json:"cpu_pct,omitempty"` // containers only, where the load is that of the whole host: own CPU use since the last reading, 100 = all cores busy
+	MemTotal uint64    `json:"mem_total"`         // bytes
+	MemAvail uint64    `json:"mem_avail"`         // bytes the system can still give out without swapping
 	Disks    []DiskUse `json:"disks,omitempty"`
 }
 

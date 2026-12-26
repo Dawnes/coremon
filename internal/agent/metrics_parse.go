@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func parseLoadavg(s string) (l1, l5, l15 float64, ok bool) {
@@ -17,6 +18,42 @@ func parseLoadavg(s string) (l1, l5, l15 float64, ok bool) {
 	l5, err2 = strconv.ParseFloat(f[1], 64)
 	l15, err3 = strconv.ParseFloat(f[2], 64)
 	return l1, l5, l15, err1 == nil && err2 == nil && err3 == nil
+}
+
+// parseCPUStat reads the CPU time of a cgroup from its cpu.stat.
+func parseCPUStat(s string) (time.Duration, bool) {
+	for _, line := range strings.Split(s, "\n") {
+		if v, ok := strings.CutPrefix(line, "usage_usec "); ok {
+			us, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			return time.Duration(us) * time.Microsecond, err == nil
+		}
+	}
+	return 0, false
+}
+
+func isContainer(virt string) bool {
+	switch virt {
+	case "lxc", "lxc-libvirt", "systemd-nspawn", "docker", "podman", "container-other":
+		return true
+	}
+	return false
+}
+
+// ownCPU turns the CPU time a container has used so far into a percentage
+// of its cores.
+type ownCPU struct {
+	used time.Duration
+	at   time.Time
+}
+
+func (o *ownCPU) next(used time.Duration, at time.Time, cpus int) (float64, bool) {
+	was := *o
+	o.used, o.at = used, at
+	span := at.Sub(was.at)
+	if was.at.IsZero() || span <= 0 || used < was.used || cpus < 1 {
+		return 0, false
+	}
+	return min(float64(used-was.used)/float64(span)/float64(cpus)*100, 100), true
 }
 
 func parseMeminfo(s string) (total, avail uint64, ok bool) {

@@ -161,7 +161,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if !readJSON(w, r, &req, 4096) {
+	if !s.readForm(w, r, &req) {
 		return
 	}
 
@@ -259,7 +259,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		Current string `json:"current"`
 		New     string `json:"new"`
 	}
-	if !readJSON(w, r, &req, 4096) {
+	if !s.readForm(w, r, &req) {
 		return
 	}
 	if msg := passwordProblem(req.New); msg != "" {
@@ -420,7 +420,7 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 		Role     string `json:"role"`
 		Password string `json:"password"`
 	}
-	if !readJSON(w, r, &req, 4096) {
+	if !s.readForm(w, r, &req) {
 		return
 	}
 	name := strings.ToLower(strings.TrimSpace(req.Name))
@@ -456,7 +456,7 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request) {
 		Locked   *bool   `json:"locked"`
 		TwoFA    *bool   `json:"two_fa"`
 	}
-	if !readJSON(w, r, &req, 4096) {
+	if !s.readForm(w, r, &req) {
 		return
 	}
 	if req.Locked != nil && (req.Role != nil || req.Password != nil) {

@@ -47,6 +47,7 @@ type Service struct {
 	Limit     float64 `json:"limit,omitempty"`
 	LimitKind string  `json:"limit_kind,omitempty"`
 	Readings  int     `json:"readings,omitempty"`
+	ValsFrom  int64   `json:"vals_from,omitempty"` // measured: older readings are in another unit
 
 	Guest int `json:"guest,omitempty"`
 
@@ -532,6 +533,8 @@ type serviceReq struct {
 
 	UPS *string `json:"ups"`
 
+	ownCPU bool // the device measures its own CPU use
+
 	metricReq
 }
 
@@ -832,6 +835,7 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a virtual device is not checked: it can only have Passive Pushes", http.StatusBadRequest)
 		return
 	}
+	req.ownCPU = d.Agent != nil && d.Agent.OwnCPU
 	if err := req.apply(sv); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -899,6 +903,7 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := *sv
+	req.ownCPU = d.Agent != nil && d.Agent.OwnCPU
 	if err := req.apply(&n); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -942,6 +947,7 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if restart {
 		s.resetService(sv)
+		sv.newVals(time.Now())
 	} else {
 		s.loc.mu.Lock()
 		if next, ok := s.loc.next[sv.ID]; ok && sv.Fails == 0 && next.After(time.Now().Add(time.Duration(sv.Interval)*time.Second)) {

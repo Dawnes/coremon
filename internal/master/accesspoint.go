@@ -38,7 +38,7 @@ func (s *Server) apTips(p places, now time.Time) (out []viaTip) {
 	p.mac = s.macOwners(p).dev
 	for id := range s.st.st.SNMP {
 		st := s.snmpData(id)
-		if st.data == nil || now.Sub(st.okAt) > snmpFresh {
+		if st.data == nil || now.Sub(st.okAt) > s.snmpFresh() {
 			continue
 		}
 		for _, x := range st.data.Ports {
@@ -63,7 +63,7 @@ type apView struct {
 // clients are there too, but so is everything else on that cable. Of several
 // switches the nearest one counts: it sees the fewest others there.
 func (s *Server) behindAP(id string) apView {
-	v := apView{SNMP: len(s.st.st.SNMP) > 0, Devices: []snmpPortDev{}}
+	v := apView{SNMP: len(s.st.st.SNMP) > 0 && !s.st.st.Settings.SNMPOff, Devices: []snmpPortDev{}}
 	if w := s.wire(id); !v.SNMP || w == nil || !w.IsAP {
 		return v
 	}

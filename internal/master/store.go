@@ -41,6 +41,8 @@ type Settings struct {
 	RemoteRO           bool     `json:"remote_readonly,omitempty"`
 	OUIOff             bool     `json:"oui_off,omitempty"`
 	LLDPOff            bool     `json:"lldp_off,omitempty"`
+	SNMPOff            bool     `json:"snmp_off,omitempty"`
+	SNMPMin            int      `json:"snmp_min,omitempty"` // minutes between two readings of a switch; 0 is the default
 }
 
 var osInfoChoices = []int{3, 14, 30, 90}
@@ -156,7 +158,8 @@ type Agent struct {
 	wiring
 	IgnoredUnits []string         `json:"ignored_units,omitempty"`
 	NoSmartHint  bool             `json:"no_smart_hint,omitempty"`
-	Sev          map[string]int   `json:"sev,omitempty"` // notification severity per event; none: the group's
+	Sev          map[string]int   `json:"sev,omitempty"`     // notification severity per event; none: the group's
+	OwnCPU       bool             `json:"own_cpu,omitempty"` // a container: the agent measures its own CPU use
 	Disks        []proto.DiskInfo `json:"-"`
 	Found        *healthFound     `json:"-"` // disks and pools the agent could check
 	Neighbors    []proto.Neighbor `json:"-"` // switches it hears (LLDP)
