@@ -51,7 +51,7 @@ End-Date: 2026-11-03  14:12:01
 
 Start-Date: 2026-11-05  10:00:00
 Commandline: apt install htop
-Requested-By: peter (1000)
+Requested-By: somebody (1000)
 Install: htop:amd64 (3.2)
 End-Date: 2026-11-05  10:00:05
 `
@@ -63,8 +63,8 @@ End-Date: 2026-11-05  10:00:05
 	if u := lastUpgrade([]string{old}, time.UTC); u == nil || u.By != "automatic" || u.Packages != 2 {
 		t.Fatalf("unattended: %+v", u)
 	}
-	byUser := "Start-Date: 2026-11-06  09:00:00\nCommandline: apt upgrade\nRequested-By: peter (1000)\nUpgrade: vim:amd64 (1, 2)\nEnd-Date: 2026-11-06  09:00:30\n"
-	if u := lastUpgrade([]string{cur, byUser}, time.UTC); u.By != "user:peter" {
+	byUser := "Start-Date: 2026-11-06  09:00:00\nCommandline: apt upgrade\nRequested-By: somebody (1000)\nUpgrade: vim:amd64 (1, 2)\nEnd-Date: 2026-11-06  09:00:30\n"
+	if u := lastUpgrade([]string{cur, byUser}, time.UTC); u.By != "user:somebody" {
 		t.Fatalf("by user: %+v", u)
 	}
 	if u := lastUpgrade([]string{"", ""}, time.UTC); u != nil {
