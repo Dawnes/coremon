@@ -606,7 +606,7 @@ const SUBNAV = {
 const crumbs = (name) => html`<div class="crumbs"><a href="#/devices/${backSub()}">${icon('back')}${SUBNAV.devices().find(([k]) => k === backSub())[1]}</a><span class="sep">›</span><span class="cur">${name}</span></div>`;
 function currentRoute() {
   const p = location.hash.replace(/^#\/?/, '').split('/');
-  if (p[0] === 'reporting' && !reportingOn()) return ['devices', devicesHome()];
+  if (p[0] === 'reporting' && !canChange()) return ['devices', devicesHome()];
   if (SUBNAV[p[0]]) {
     const items = SUBNAV[p[0]]();
     if (items.some(([k]) => k === p[1])) return [p[0], p[1]];
@@ -633,7 +633,7 @@ const navOpen = {
 };
 function navItems() {
   const [active, sub] = currentRoute(), open = navOpen.get();
-  return html`${NAV.filter(([h]) => h !== 'reporting' || reportingOn()).map(([h, ic, lbl]) => html`<a href="#/${h}" class="${active === h ? 'active' : ''} ${open.has(h) ? '' : 'shut'}" data-act="nav-fold" data-sec="${h}" aria-expanded="${open.has(h)}">${icon(ic)}<span class="lbl">${lbl}</span>${h === 'devices' ? html`<span id="nav-pending-main"></span>` : ''}${SUBNAV[h] ? html`<span class="chev">${icon('down')}</span>` : ''}</a>
+  return html`${NAV.filter(([h]) => h !== 'reporting' || canChange()).map(([h, ic, lbl]) => html`<a href="#/${h}" class="${active === h ? 'active' : ''} ${open.has(h) ? '' : 'shut'}" data-act="nav-fold" data-sec="${h}" aria-expanded="${open.has(h)}">${icon(ic)}<span class="lbl">${lbl}</span>${h === 'devices' ? html`<span id="nav-pending-main"></span>` : ''}${SUBNAV[h] ? html`<span class="chev">${icon('down')}</span>` : ''}</a>
           ${SUBNAV[h] ? html`<div class="subnav ${open.has(h) ? '' : 'folded'}" data-sec="${h}">${SUBNAV[h]().map(([k, l]) => html`<a href="#/${h}/${k}" class="${active === h && sub === k ? 'active' : ''}">${l}${h === 'devices' && k === 'list' ? html`<span id="nav-pending"></span>` : ''}</a>`)}</div>` : ''}`)}
           <a href="#/account" class="mobonly ${active === 'account' ? 'active' : ''}" title="My Account">${icon('user')}</a>`;
 }
@@ -909,7 +909,6 @@ function stateReasons(st, max = 3) {
   const shown = st.reasons.slice(0, max), more = st.reasons.length - shown.length;
   return html`<div class="reasons">${shown.map((x) => html`<div class="${x.c}" title="${x.t}">${x.t}</div>`)}${more ? html`<div class="dim" title="${st.reasons.slice(max).map((x) => x.t).join('\n')}">+${more} more</div>` : ''}</div>`;
 }
-const stateMid = (st, badges = '') => html`<div class="mid st"><div class="strow"><div class="big ${STATE[st.s][1]}">${STATE[st.s][0]}</div><div class="badges">${badges}</div></div>${stateReasons(st)}</div>`;
 const stateBadge = (st) => (st ? html`<span class="badge ${{ ok: 'ok', att: 'upd', prob: 'sec', down: 'sec' }[st.s]} xs" title="${st.reasons.map((x) => x.t).join('\n')}">${STATE[st.s][0]}</span>` : html`<span class="dim">—</span>`);
 const checksDownText = (x) => `${x.n} of ${x.total} ${x.L.ping ? 'check' : 'service'}${x.total === 1 ? '' : 's'} down`;
 const checksDownShort = (x) => `${x.n} ${x.L.ping ? 'check' : 'service'}${x.n === 1 ? '' : 's'} down`;
@@ -1211,10 +1210,12 @@ function statTiles(d) {
   const allCurrent = !!oldest && fresh && !anyOffline && !anyUnchecked;
   const oc = !oldest || allCurrent ? 'c-green' : fresh || age <= Math.max(86400, interval * 2) ? 'c-amber' : 'c-red';
   if (allCurrent) oldest = null;
+  const counts = cntNote.length ? [...cntNote] : ['nothing needs attention'];
+  if (reportOnly) counts.push(html`<span title="Report-only devices only report; no checks, installs or reboots">${reportOnly} report only</span>`);
   const hours = d.settings?.check_interval_hours || 6;
   return html`
     <div class="panel stat ${svcClass}" title="Devices whose state is OK. Devices in maintenance, unreachable, unknown or not checked yet count, but not as OK. Virtual devices count only when they have Passive Pushes."><div class="label">Devices OK</div><div class="value">${cnt.ok}<small> / ${devTotal}</small></div>
-      <div class="statnote">${cntNote.length ? cntNote.map((x, i) => html`${i ? ' · ' : ''}${x}`) : 'nothing needs attention'}${reportOnly ? html` · <span title="Report-only devices only report; no checks, installs or reboots">${reportOnly} report only</span>` : ''}</div>
+      <div class="statnote counts">${counts.map((x, i) => html`<span>${x}${i < counts.length - 1 ? ' ·' : ''}</span>`)}</div>
       ${[...behind.values()].map((c) => html`<div class="statnote"><span class="c-unr" title="Unreachable devices are not counted as failures">${c.n} unreachable behind ${c.name}</span></div>`)}</div>
     <div class="panel stat c-amber"><div class="label">Pending updates</div><div class="value">${totUpd}</div>
       ${totSec ? html`<div class="statnote"><span class="c-red">${totSec} security</span></div>` : ''}</div>
@@ -1236,87 +1237,82 @@ function Dashboard() {
   const arranging = () => canChange() && st.arrange;
   const filtering = () => st.filter !== 'all' || st.type !== 'all' || st.q !== '';
   const matches = (a) => agentMatches(a, st.filter, st.q, st.data.groups, st.type);
+  // One layout for every device: name and state, what it is, what is wrong,
+  // address and version, times.
+  function tile(a, { accent = '', word = '', cls = '', sub, lines = '', badges = '', addr = '', right = '', up = '', checked = '', virt = false }) {
+    const pickable = !virt && !isLocal(a) && canPick(a);
+    const S = statLetters(a), stats = a.checks?.stats || [];
+    const worst = a.maint ? 'unk' : ['down', 'unk'].find((s) => stats.some((x) => x.s === s)) || 'ok';
+    return html`
+      <div class="card ${virt ? 'virt' : ''} ${accent} ${st.sel.has(a.id) ? 'sel' : ''}" data-act="open-agent" data-id="${a.id}" ${pickable ? raw('data-pick="1"') : ''} ${arranging() ? raw('data-drag="agent" draggable="true"') : ''}>
+        <div class="top">${arranging() ? html`<span class="grip" title="Drag to reorder or move to another group">${icon('grip')}</span>` : ''}${agentDot(a)}<div class="name" title="${a.name}">${a.name}</div>
+          ${S ? html`<span class="lframe ${worst}">${S}</span>` : ''}${word ? html`<span class="state ${cls}">${word}</span>` : ''}</div>
+        ${sub}${lines}
+        ${badges ? html`<div class="crow">${badges}</div>` : ''}
+        ${addr || right ? html`<div class="crow"><span class="addr">${addr}</span><span class="spacer"></span>${right}</div>` : ''}
+        ${up || checked ? html`<div class="crow times"><span class="uptime">${up}</span><span class="spacer"></span>${checked}</div>` : ''}
+      </div>`;
+  }
+  const subLine = (x, tip = '') => html`<div class="os" title="${tip}">${x}</div>`;
+  const noteLine = (x, cls = 'muted', tip = x) => html`<div class="reasons"><div class="${cls}" title="${tip}">${x}</div></div>`;
+  const ofState = (ds) => ({ accent: STATE[ds.s][2], word: STATE[ds.s][0], cls: STATE[ds.s][1], lines: stateReasons(ds) });
+  // "updates 3h · services now", with the full times as its title.
+  function checkedShort(updates, services) {
+    const parts = [['updates', 'Updates', updates], ['services', 'Services', services]].filter((x) => x[2]);
+    const short = (ts) => ago(ts).replace(' ago', '').replace('just now', 'now');
+    return parts.length ? html`<span title="${parts.map(([, l, ts]) => `${l} checked ${ago(ts)} (${fmtDate(ts, true)})`).join('\n')}">${parts.map(([s, , ts]) => `${s} ${short(ts)}`).join(' · ')}</span>` : '';
+  }
   function localCard(a) {
     const L = a.local, p = probeOut(a), ds = devState(a);
     const state = a.maint ? 'maint' : p ? 'unk' : !L.checked ? 'wait' : L.up ? 'up' : a.unreach ? 'unr' : 'down';
-    const accent = ds ? STATE[ds.s][2] : { maint: 'a-maint', unk: 'a-unk', wait: 'a-pend', up: 'a-ok', down: 'a-off', unr: 'a-unr' }[state];
-    const big = { maint: html`<div class="big maint">${icon('pause')}</div><div class="biglbl">in maintenance<br>${a.maint ? maintUntil(a.maint) : ''}</div>`,
-      unr: html`<div class="big unr">?</div><div class="biglbl">unreachable<br>behind ${a.unreach?.name || ''}</div>`,
-      unk: html`<div class="big dim">?</div><div class="biglbl">unknown<br>${p ? p.note.replace(/:.*/, '') : ''}</div>`,
-      wait: L.fails ? html`<div class="big some">?</div><div class="biglbl">no answer yet<br>${L.fails} of ${L.down_after} checks</div>`
-      : L.last_error ? html`<div class="big sec" title="${L.last_error}">!</div><div class="biglbl">the master cannot<br>check it</div>`
-      : html`<div class="big dim">—</div><div class="biglbl">waiting for<br>first check</div>` }[state];
+    const look = ds ? ofState(ds) : {
+      maint: () => ({ accent: 'a-maint', word: 'Maintenance', cls: 'maint', lines: noteLine(maintUntil(a.maint), 'muted', maintText(a.maint)) }),
+      unr: () => ({ accent: 'a-unr', word: 'Unreachable', cls: 'unr', lines: noteLine(`behind ${a.unreach?.name || ''}`) }),
+      unk: () => ({ accent: 'a-unk', word: 'Unknown', cls: 'dim', lines: noteLine(p.note.replace(/:.*/, ''), 'muted', p.note) }),
+      wait: () => (L.fails ? { accent: 'a-pend', word: 'Waiting', cls: 'some', lines: noteLine(`no answer yet: ${L.fails} of ${L.down_after} checks`) }
+        : L.last_error ? { accent: 'a-pend', word: 'Not checked', cls: 'sec', lines: noteLine('the master cannot check it', 'c-red', L.last_error) }
+        : { accent: 'a-pend', word: 'Waiting', cls: 'dim', lines: noteLine('waiting for the first check') }),
+    }[state]();
     const uptime = L.uptime >= 0 ? html`<span class="badge ${L.uptime >= 0.999 ? 'ok' : L.uptime >= 0.9 ? 'upd' : 'sec'} xs" title="Share of successful checks in the last 24 hours">${pctText(L.uptime)} 24 h</span>` : '';
-    return html`
-      <div class="card ${accent}" data-act="open-agent" data-id="${a.id}" ${arranging() ? raw('data-drag="agent" draggable="true"') : ''}>
-        <div class="top">${arranging() ? html`<span class="grip" title="Drag to reorder or move to another group">${icon('grip')}</span>` : ''}${agentDot(a)}
-          <div style="min-width:0"><div class="name">${a.name}</div><div class="os">Agentless${L.probe ? html` · via ${L.probe.name}` : ''}</div><div class="os"><span class="ip" title="${L.resolved ? `Last checked at ${L.resolved}` : ''}">${L.address}</span></div></div></div>
-        ${ds ? stateMid(ds, uptime) : html`<div class="mid">${big}<div class="badges">${uptime}</div></div>`}
-        <div class="inforow"><span class="uptime">${icon('clock')}${state === 'maint' ? 'no checks now' : state === 'unk' ? 'no results now' : state === 'wait' ? (L.fails ? 'not decided yet' : 'not checked yet') : `${L.up ? 'up' : state === 'unr' ? 'no answer' : 'down'} ${dur(now() - L.since)}`}</span><span class="spacer"></span>${state === 'up' && L.ping && L.rtt_us ? html`<span class="tag mono">${rttText(L.rtt_us)}</span>` : ''}</div>
-        <div class="foot"><span>${L.last_check ? html`${when(L.last_check, 'Services checked ')}.` : 'waiting'}</span></div>
-      </div>`;
-  }
-  function checkedLine(a) {
-    const parts = [];
-    if (a.updates?.checked_at) parts.push(when(a.updates.checked_at, 'Updates checked '));
-    const svc = Math.max(a.last_seen || 0, a.checks?.last_check || 0);
-    if (svc) parts.push(when(svc, 'Services checked '));
-    return parts.length ? html`${parts.map((p, i) => html`${i ? '. ' : ''}${p}`)}.` : 'online';
+    return tile(a, { ...look, sub: subLine(html`Agentless${L.probe ? html` · via ${L.probe.name}` : ''}`, L.probe ? `via ${L.probe.name}` : ''),
+      addr: html`<span class="ip" title="${L.address}${L.resolved ? `\nLast checked at ${L.resolved}` : ''}">${L.address}</span>`,
+      right: html`${state === 'up' && L.ping && L.rtt_us ? html`<span class="tag mono">${rttText(L.rtt_us)}</span>` : ''}${uptime}`,
+      up: html`${icon('clock')}${state === 'maint' ? 'no checks now' : state === 'unk' ? 'no results now' : state === 'wait' ? (L.fails ? 'not decided yet' : 'not checked yet') : `${L.up ? 'up' : state === 'unr' ? 'no answer' : 'down'} ${dur(now() - L.since)}`}`,
+      checked: checkedShort(0, L.last_check) });
   }
   function virtualCard(a) {
-    const ds = devState(a);
-    if (ds) {
-      return html`<div class="card virt ${STATE[ds.s][2]}" data-act="open-agent" data-id="${a.id}" ${arranging() ? raw('data-drag="agent" draggable="true"') : ''}>
-        <div class="top">${arranging() ? html`<span class="grip" title="Drag to reorder or move to another group">${icon('grip')}</span>` : ''}${agentDot(a)}
-          <div style="min-width:0"><div class="name">${a.name}</div><div class="os">Virtual · ${a.checks.svc_total} Passive Push${a.checks.svc_total === 1 ? '' : 'es'}</div><div class="os">${a.via ? `Connected via ${a.via.name}` : ''}</div></div></div>
-        ${stateMid(ds)}
-      </div>`;
-    }
-    return html`
-      <div class="card virt ${a.unreach ? 'a-unr' : ''}" data-act="open-agent" data-id="${a.id}" ${arranging() ? raw('data-drag="agent" draggable="true"') : ''}>
-        <div class="top">${arranging() ? html`<span class="grip" title="Drag to reorder or move to another group">${icon('grip')}</span>` : ''}${agentDot(a)}
-          <div style="min-width:0"><div class="name">${a.name}</div><div class="os">Virtual</div><div class="os">${a.via ? `Connected via ${a.via.name}` : ''}</div></div></div>
-        <div class="mid">${a.unreach ? html`<div class="big unr">?</div><div class="biglbl">unreachable<br>behind ${a.unreach.name}</div>` : html`<div class="big dim">—</div>`}</div>
-      </div>`;
+    const ds = devState(a), n = a.checks?.svc_total;
+    const look = ds ? ofState(ds) : a.unreach ? { accent: 'a-unr', word: 'Unreachable', cls: 'unr', lines: noteLine(`behind ${a.unreach.name}`) } : {};
+    return tile(a, { ...look, virt: true, sub: html`${subLine(ds ? `Virtual · ${n} Passive Push${n === 1 ? '' : 'es'}` : 'Virtual')}${a.via ? subLine(`Connected via ${a.via.name}`, a.via.name) : ''}` });
   }
   function card(a) {
     if (isVirtual(a)) return virtualCard(a);
     if (isLocal(a)) return localCard(a);
     const f = a.facts, ds = devState(a);
-    let accent = ds ? STATE[ds.s][2] : 'a-ok';
-    if (a.status === 'pending') accent = 'a-pend';
-    else if (a.maint) accent = 'a-maint';
-    else if (a.below_min) accent = 'a-upd';
-    else if (a.unreach) accent = 'a-unr';
     const ro = a.status === 'report_only' ? roBadge(a) : '';
-    const selectable = canPick(a);
-    let mid;
-    if (a.maint) {
-      mid = html`<div class="mid"><div class="big maint">${icon('pause')}</div><div class="biglbl">in maintenance<br>${maintUntil(a.maint)}</div><div class="badges">${updBadges(a)}</div></div>`;
-    } else if (a.status === 'pending') {
-      mid = html`<div class="mid"><div><div class="biglbl">Waiting for approval</div><div class="dim small">enrolled ${when(a.enrolled_at)}</div></div>
-        <div class="badges">${ifChange(html`<button class="btn primary sm" data-act="approve" data-id="${a.id}">${icon('check')} Approve</button>`)}</div></div>`;
+    let look;
+    if (a.status === 'pending') {
+      look = { accent: 'a-pend', word: 'Pending', cls: 'some', lines: html`<div class="reasons"><div class="muted">Waiting for approval · enrolled ${when(a.enrolled_at)}</div></div>`,
+        badges: ifChange(html`<button class="btn primary sm" data-act="approve" data-id="${a.id}">${icon('check')} Approve</button>`) };
+    } else if (a.maint) {
+      const b = updBadges(a);
+      look = { accent: 'a-maint', word: 'Maintenance', cls: 'maint', lines: noteLine(maintUntil(a.maint), 'muted', maintText(a.maint)), badges: b.length ? b : '' };
     } else if (a.below_min) {
-      mid = html`<div class="mid"><div class="big some">↑</div><div class="biglbl">agent update<br>required</div>
-        <div class="badges">${ifChange(html`<button class="btn primary sm" data-act="agent-update" data-id="${a.id}" ${a.online ? '' : 'disabled'} title="${a.online ? `Update to agent ${a.core_latest}` : 'The device is offline'}">${icon('up')} Update agent</button>`)}</div></div>`;
+      look = { accent: 'a-upd', word: 'Attention', cls: 'some', lines: noteLine('agent update required', 'c-amber'),
+        badges: ifChange(html`<button class="btn primary sm" data-act="agent-update" data-id="${a.id}" ${a.online ? '' : 'disabled'} title="${a.online ? `Update to agent ${a.core_latest}` : 'The device is offline'}">${icon('up')} Update agent</button>`) };
     } else if (ds) {
-      mid = stateMid(ds, ro);
+      look = { ...ofState(ds), badges: ro };
     } else {
-      mid = html`<div class="mid"><div class="big unr">?</div><div class="biglbl">unreachable<br>behind ${a.unreach?.name || ''}</div><div class="badges">${ro}</div></div>`;
+      look = { accent: 'a-unr', word: 'Unreachable', cls: 'unr', lines: noteLine(`behind ${a.unreach?.name || ''}`), badges: ro };
     }
-    return html`
-      <div class="card ${accent} ${st.sel.has(a.id) ? 'sel' : ''}" data-act="open-agent" data-id="${a.id}" ${selectable ? raw('data-pick="1"') : ''} ${arranging() ? raw('data-drag="agent" draggable="true"') : ''}>
-        <div class="top">${arranging() ? html`<span class="grip" title="Drag to reorder or move to another group">${icon('grip')}</span>` : ''}${agentDot(a)}
-          <div style="min-width:0"><div class="name">${a.name}</div>${a.below_min
-            ? html`<div class="os">agent ${a.core_version} · lowest allowed ${a.min_agent}</div><div class="os">upgrade only — no data shown</div>`
-            : html`<div class="os">${osLabel(f)} · ${f.arch || '?'} · ${f.virt || ''}</div><div class="os">${ipLabel(f)}</div>`}</div>
-          ${statLetters(a) ? html`<div class="tcorner">${statLetters(a)}</div>` : ''}</div>
-        ${mid}
-        ${a.status !== 'pending' ? html`<div class="inforow"><span class="uptime" title="${a.below_min ? '' : lastReboot(a)}">${icon('clock')}${!a.online ? (a.maint ? 'not connected' : a.unreach ? 'unreachable' : 'offline') :a.below_min ? 'online' : 'up ' + dur(f.uptime_sec)}</span>${a.maint ? '' : healthBadges(a)}<span class="spacer"></span>${verPill(a)}</div>` : ''}
-        <div class="foot">
-          ${a.busy ? html`<span class="spin"></span><span>${a.busy} job${a.busy > 1 ? 's' : ''}</span>` : html`<span>${a.online ? checkedLine(a) : a.status === 'pending' ? '' : when(a.last_seen, 'seen ')}</span>`}
-        </div>
-      </div>`;
+    const os = [osLabel(f), f.arch || '?', f.virt || ''].filter(Boolean).join(' · ');
+    const low = a.below_min, wait = a.status === 'pending';
+    const upText = !a.online ? (a.maint ? 'not connected' : a.unreach ? 'unreachable' : 'offline') : low ? 'online' : 'up ' + dur(f.uptime_sec);
+    return tile(a, { ...look,
+      sub: low ? html`${subLine(`agent ${a.core_version} · lowest allowed ${a.min_agent}`)}${subLine('upgrade only, no data shown')}` : subLine(os, os),
+      addr: low ? '' : ipLabel(f), right: wait ? '' : html`${a.maint ? '' : healthBadges(a)}${verPill(a)}`,
+      up: wait ? '' : html`<span title="${low ? '' : lastReboot(a)}">${icon('clock')}${upText}</span>`,
+      checked: a.busy ? html`<span class="spin"></span><span>${a.busy} job${a.busy > 1 ? 's' : ''}</span>` : wait ? '' : a.online ? checkedShort(a.updates?.checked_at, Math.max(a.last_seen || 0, a.checks?.last_check || 0)) : when(a.last_seen, 'seen ') });
   }
   function section(g, agents, showHead, dragOnly = false) {
     const list = agents.filter(matches);
@@ -6128,16 +6124,18 @@ function NotifyLog() {
   return v;
 }
 
-// ---- Reporting (in progress: hidden until five clicks on the version) ----
-const REPORT_KEY = 'coremon.reporting';
-let reportMem = false;
-const reportingOn = () => {
+// Work in progress goes here. Click the version number 5 times to show it
+// (admins only, gone again after signing in).
+// Wrap new stuff in: if (experimentsOn()) { ... }
+const EXP_KEY = 'coremon.experiments';
+let expMem = false;
+const experimentsOn = () => {
   if (!canChange()) return false;
-  try { return sessionStorage.getItem(REPORT_KEY) === '1'; } catch { return reportMem; }
+  try { return sessionStorage.getItem(EXP_KEY) === '1'; } catch { return expMem; }
 };
-function setReporting(on) {
-  reportMem = on;
-  try { if (on) sessionStorage.setItem(REPORT_KEY, '1'); else sessionStorage.removeItem(REPORT_KEY); } catch {}
+function setExperiments(on) {
+  expMem = on;
+  try { if (on) sessionStorage.setItem(EXP_KEY, '1'); else sessionStorage.removeItem(EXP_KEY); } catch {}
 }
 let verClicks = [];
 function versionClick() {
@@ -6146,11 +6144,13 @@ function versionClick() {
   verClicks = [...verClicks.filter((x) => t - x < 3000), t];
   if (verClicks.length < 5) return;
   verClicks = [];
-  const on = !reportingOn();
-  setReporting(on);
-  toast(on ? 'Reporting is shown in this tab' : 'Reporting is hidden', 'ok');
-  if (!on && location.hash.startsWith('#/reporting')) location.hash = '#/devices'; else renderNav();
+  const on = !experimentsOn();
+  setExperiments(on);
+  toast(`Experimental features are ${on ? 'on' : 'off'}`, 'ok');
+  if (pageDirty()) renderNav(); else route();
 }
+
+// ---- Reporting ----
 const dmy = (s) => (s ? s.split('-').reverse().join('-') : '');
 const upPct = (x) => (x.up + x.down > 0 ? (100 * x.up) / (x.up + x.down) : null);
 // Never rounds a device that was down up to 100%.
