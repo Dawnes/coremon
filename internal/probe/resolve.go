@@ -62,14 +62,14 @@ func lookupError(name string, err error, timeout time.Duration) error {
 		case de.IsNotFound:
 			return fmt.Errorf("%s is not found in DNS", name)
 		case de.IsTimeout:
-			return fmt.Errorf("no DNS answer for %s within %s", name, timeout)
+			return fmt.Errorf("no DNS reply for %s %s", name, waited(timeout))
 		}
 		if de.Err != "" {
 			return fmt.Errorf("looking up %s: %s", name, de.Err)
 		}
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("no DNS answer for %s within %s", name, timeout)
+		return fmt.Errorf("no DNS reply for %s %s", name, waited(timeout))
 	}
 	return fmt.Errorf("looking up %s: %v", name, UnwrapOp(err))
 }

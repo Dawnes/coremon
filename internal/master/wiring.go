@@ -93,6 +93,9 @@ func (s *Server) setWire(id string, w wiring) (changes []string) {
 			}
 		}
 		changes = append(changes, "no longer a switch"+map[bool]string{true: ", " + plural(n, "port") + " cleared"}[n > 0])
+		if s.dropSNMP(id) {
+			changes = append(changes, "SNMP settings removed")
+		}
 	case w.SwitchPorts != old.SwitchPorts:
 		changes = append(changes, fmt.Sprintf("number of ports %d → %d", old.SwitchPorts, w.SwitchPorts))
 	}
@@ -161,7 +164,7 @@ func lldpPort(n *proto.Neighbor) string {
 }
 
 func onPort(n *proto.Neighbor, p string) bool {
-	return p != "" && (strings.EqualFold(p, cleanPort(n.Port)) || strings.EqualFold(p, cleanPort(n.PortDesc)))
+	return samePort(p, cleanPort(n.Port)) || samePort(p, cleanPort(n.PortDesc))
 }
 
 // looksSwitch: not for devices with an agent, as hosts with virtual machines

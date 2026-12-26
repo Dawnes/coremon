@@ -19,7 +19,7 @@ jobs:
         with:
           go-version: stable # newest Go release; go.mod only sets the minimum
           check-latest: true
-          cache: false # standard library only, no go.sum
+          cache: false
       - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: go vet -tags fake ./...

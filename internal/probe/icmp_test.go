@@ -1,6 +1,17 @@
 package probe
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
+
+func TestWaited(t *testing.T) {
+	for d, want := range map[time.Duration]string{time.Second: "(waited 1 second)", 2 * time.Second: "(waited 2 seconds)", 1500 * time.Millisecond: "(waited 1.5 seconds)"} {
+		if got := waited(d); got != want {
+			t.Errorf("%s: %q", d, got)
+		}
+	}
+}
 
 func TestEchoMessages(t *testing.T) {
 	m := echoRequest(false, 0x1234, 7)

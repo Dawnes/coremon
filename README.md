@@ -16,7 +16,8 @@ When a switch goes down, you get one message with the number of devices behind
 it instead of one per device. Set **Connected via** on your devices for this.
 Coremon suggests these links under **Devices → Map**, from your Proxmox guests
 and from switches that announce themselves with LLDP. Mark a device as a
-switch with **Edit** to also note which port each device is on.
+switch with **Edit** to also note which port each device is on. Coremon can
+read the ports of such a switch over SNMP (v3 or v2c, read only).
 
 The agent can also watch for failing disks, degraded ZFS pools and RAID arrays,
 and Proxmox guests without a recent backup. Add these checks on the **Services**
@@ -171,8 +172,8 @@ Coremon is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE):
 free for personal, hobby, educational and non-profit use. Commercial use
 requires permission from Dawnes, the developer ([github.com/Dawnes](https://github.com/Dawnes)).
 
-Coremon includes the Go standard library and the fonts Poppins, Geist and
-Geist Mono; see [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES). The coastlines on
+Coremon includes the Go standard library, GoSNMP and the fonts Poppins, Geist
+and Geist Mono; see [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES). The coastlines on
 the sign-in page come from Natural Earth (public domain).
 
 © 2026 Dawnes

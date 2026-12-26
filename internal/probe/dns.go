@@ -163,7 +163,7 @@ func dnsDeadline(ctx context.Context, timeout time.Duration) time.Time {
 func dnsNetErr(err error, timeout time.Duration) error {
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
-		return fmt.Errorf("no answer within %s", timeout)
+		return fmt.Errorf("no reply %s", waited(timeout))
 	}
 	return dialError(err)
 }

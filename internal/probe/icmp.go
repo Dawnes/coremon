@@ -8,7 +8,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"net"
+	"strconv"
 	"sync/atomic"
 	"time"
 )
@@ -76,6 +78,15 @@ func isEchoReply(b []byte, v6 bool, id, seq uint16, checkID bool) bool {
 	return !checkID || binary.BigEndian.Uint16(b[4:]) == id
 }
 
+// waited: (waited 2 seconds)
+func waited(d time.Duration) string {
+	n := strconv.FormatFloat(math.Round(d.Seconds()*10)/10, 'f', -1, 64)
+	if n == "1" {
+		return "(waited 1 second)"
+	}
+	return "(waited " + n + " seconds)"
+}
+
 func exchange(c net.PacketConn, to net.Addr, ip net.IP, v6 bool, id uint16, checkID bool, timeout time.Duration) (time.Duration, error) {
 	seq := uint16(pingSeq.Add(1))
 	msg := echoRequest(v6, id, seq)
@@ -90,7 +101,7 @@ func exchange(c net.PacketConn, to net.Addr, ip net.IP, v6 bool, id uint16, chec
 		if err != nil {
 			var ne net.Error
 			if errors.As(err, &ne) && ne.Timeout() {
-				return 0, fmt.Errorf("no answer within %s", timeout)
+				return 0, fmt.Errorf("no reply %s", waited(timeout))
 			}
 			return 0, UnwrapOp(err)
 		}

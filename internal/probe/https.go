@@ -94,7 +94,7 @@ func handshake(c net.Conn, host string, timeout time.Duration) (*tls.Conn, error
 	if err := tc.Handshake(); err != nil {
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {
-			return nil, fmt.Errorf("no TLS handshake within %s", timeout)
+			return nil, fmt.Errorf("no TLS handshake %s", waited(timeout))
 		}
 		return nil, fmt.Errorf("TLS handshake failed: %v", UnwrapOp(err))
 	}
@@ -179,9 +179,9 @@ func ask(c *tls.Conn, method string, s Service, timeout time.Duration) (int, err
 	if err != nil {
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {
-			return 0, fmt.Errorf("no HTTP answer within %s", timeout)
+			return 0, fmt.Errorf("no HTTP reply %s", waited(timeout))
 		}
-		return 0, fmt.Errorf("no HTTP answer: %v", UnwrapOp(err))
+		return 0, fmt.Errorf("no HTTP reply: %v", UnwrapOp(err))
 	}
 	return resp.StatusCode, nil
 }

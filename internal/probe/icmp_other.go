@@ -33,7 +33,7 @@ func PingFrom(ctx context.Context, ip, src net.IP, timeout time.Duration) (time.
 	rtt := time.Since(start)
 	lastMethod.Store("ping command")
 	if err != nil || !strings.Contains(strings.ToLower(string(out)), "ttl=") {
-		return 0, fmt.Errorf("no answer within %s", timeout)
+		return 0, fmt.Errorf("no reply %s", waited(timeout))
 	}
 	return rtt, nil
 }

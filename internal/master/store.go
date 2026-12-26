@@ -328,6 +328,8 @@ type State struct {
 	LoginsFilled bool `json:"logins_filled,omitempty"`
 
 	IgnoredTips []string `json:"ignored_tips,omitempty"` // "Connected via" suggestions
+
+	SNMP map[string]*snmpCfg `json:"snmp,omitempty"` // per switch
 }
 
 const maxJobs = 3000

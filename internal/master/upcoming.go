@@ -62,6 +62,7 @@ func (s *Server) masterTasks(now time.Time) []upcomingTask {
 	roundAt := time.Unix(s.st.st.CheckRoundAt, 0).Add(time.Duration(set.CheckIntervalHours) * time.Hour)
 	up := s.st.st.Upstream
 	upNext := s.upstreamNext(now)
+	switches, swNext := s.snmpNext(now)
 	s.st.mu.Unlock()
 	add("check_round", "Update check", plural(checked, "device")+" · every "+plural(set.CheckIntervalHours, "hour"), roundAt)
 	if !upNext.IsZero() {
@@ -70,6 +71,14 @@ func (s *Server) masterTasks(now time.Time) []upcomingTask {
 			addrs = " address"
 		}
 		add("upstream", up.Name+" ping", itoa(n)+addrs+" · every "+itoa(up.IntervalSec)+" s", upNext)
+	}
+
+	if switches > 0 {
+		what := " switches"
+		if switches == 1 {
+			what = " switch"
+		}
+		add("snmp", "Switch ports (SNMP)", itoa(switches)+what+" · every 15 minutes", swNext)
 	}
 
 	if set.BackupSchedule != "off" {

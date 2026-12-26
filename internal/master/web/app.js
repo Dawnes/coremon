@@ -854,11 +854,87 @@ document.addEventListener('change', (e) => {
 });
 async function unmarkOK(ov, a, f) {
   if (!a?.switch || f.sw.checked) return true;
+  const snmp = isLocal(a) && (await GET(`locals/${a.id}/snmp`).catch(() => null))?.set;
+  if (snmp) return confirmBox('No longer a switch?', `The SNMP settings of ${a.name} are removed, and the ports of the devices connected via it are cleared. The connections stay.`, { okText: 'Continue', danger: true });
   const n = [...ov.agents, ...(ov.virtuals || [])].filter((x) => x.via?.id === a.id && x.via_port).length;
   return !n || confirmBox('No longer a switch?', `The port${n === 1 ? '' : 's'} of ${nOf(n, 'device')} connected via ${a.name} ${n === 1 ? 'is' : 'are'} cleared. The connections stay.`, { okText: 'Clear the ports', danger: true });
 }
-function switchPanel(a) {
+const speedText = (m) => (!m ? '' : m >= 1000 ? `${+(m / 1000).toFixed(1)} Gbit/s` : `${m} Mbit/s`);
+// The ports as the switch reports them (SNMP).
+function snmpPanel(a, sn, open) {
+  const dev = (d) => html`<div>${d.id ? html`<a href="#/device/${d.id}">${d.set ? html`<b>${d.name}</b>` : d.name}</a>${d.no_port ? html` <span class="dim small" title="Connected via this switch, but its port is not set. Set it with Edit, or accept it on the Map.">port not set</span>` : ''}` : d.name ? html`<span>${d.name}</span>` : ''}
+    ${d.on ? html`<span class="dim small">on ${d.on}</span>` : ''}${d.id && !d.set && !d.above ? html`<span class="dim small" title="The switch sees it here, but it is not set as connected via this port">seen</span>` : ''}
+    ${d.mac ? html`<span class="mono small">${d.mac}</span>` : ''} <span class="dim small">${[d.ip, d.vendor].filter(Boolean).join(' · ')}</span></div>`;
+  const row = (p) => {
+    const all = open.has(p.name), few = p.uplink ? 1 : 4, list = all ? p.devices : p.devices.slice(0, few), rest = p.devices.length + (p.more || 0) - list.length;
+    const set = p.devices.filter((d) => d.set).length;
+    if (p.uplink) p.devices[0].above = true;
+    return html`<tr><td class="w1 nowrap"><span class="mono">${p.name}</span>${p.alias ? html`<div class="dim small">${p.alias}</div>` : ''}</td>
+      <td class="w1 nowrap small">${p.off ? html`<span class="dim">switched off</span>` : p.up ? html`<span class="c-green">up</span> <span class="dim">${speedText(p.speed)}</span>` : html`<span class="dim">not connected</span>`}</td>
+      <td>${p.uplink ? html`<span class="badge info xs">Uplink</span>` : ''}${list.map(dev)}${set > 1 ? html`<span class="badge mute xs">shared port</span>` : ''}${rest > 0 && !all ? html`<a href="#" class="small" data-act="snmp-more" data-p="${p.name}">${rest} more</a>` : rest > 0 ? html`<span class="dim small">and ${rest} more</span>` : all && p.devices.length > few ? html`<a href="#" class="small" data-act="snmp-more" data-p="${p.name}">Show less</a>` : ''}</td></tr>`;
+  };
+  return html`<div class="tblwrap"><table class="tbl swtbl"><tbody>${sn.ports.map(row)}</tbody></table></div>
+    ${sn.elsewhere?.length ? html`<div class="small" style="margin-top:10px"><span class="dim">Connected via it, but not found on a port:</span> ${sn.elsewhere.map((x, i) => html`${i ? ', ' : ''}<a href="#/device/${x.id}">${x.name}</a>${x.port ? ` (${x.port})` : ''}`)}</div>` : ''}
+    ${sn.descr ? html`<div class="dim small" style="margin-top:10px">${sn.name ? `${sn.name} · ` : ''}${sn.descr}</div>` : ''}`;
+}
+async function snmpModal(a, sn, done) {
+  const v3 = sn.version !== '2c', kept = (on) => (sn.set && on ? 'Unchanged' : '');
+  const opt = (list, cur) => list.map(([v, l]) => html`<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`);
+  const body = (f) => (f.version.value === '3' ? { version: '3', user: f.user.value.trim(), auth: f.auth.value, auth_pass: f.auth_pass.value, priv: f.priv.value, priv_pass: f.priv_pass.value }
+    : { version: '2c', community: f.community.value });
+  const m = openModal(html`<h3>SNMP of ${a.name}</h3>
+    <div class="muted small" style="margin:8px 0 14px">Coremon reads the ports of the switch and which devices are on them, every 15 minutes. It changes nothing on the switch.</div>
+    <form class="form" data-submit="save">
+      <label class="field">Version<select name="version">${opt([['3', 'v3 (encrypted)'], ['2c', 'v2c']], v3 ? '3' : '2c')}</select></label>
+      <div data-v="3" ${v3 ? '' : 'hidden'}>
+        <label class="field">User name<input type="text" name="user" value="${sn.user || ''}" maxlength="64" autocomplete="off" spellcheck="false"></label>
+        <div class="snmprow"><label class="field">Authentication<select name="auth">${opt(['SHA', 'SHA-224', 'SHA-256', 'SHA-384', 'SHA-512'].map((x) => [x, x]), sn.auth || 'SHA')}</select></label>
+          <label class="field">Password<input type="password" name="auth_pass" maxlength="64" autocomplete="new-password" placeholder="${kept(v3)}"></label></div>
+        <div class="snmprow"><label class="field">Encryption<select name="priv">${opt([['AES-128', 'AES-128'], ['AES-192', 'AES-192'], ['AES-256', 'AES-256'], ['AES-192-C', 'AES-192 (Cisco)'], ['AES-256-C', 'AES-256 (Cisco)'], ['DES', 'DES (outdated)']], sn.priv || 'AES-128')}</select></label>
+          <label class="field">Password<input type="password" name="priv_pass" maxlength="64" autocomplete="new-password" placeholder="${kept(v3)}"></label></div>
+        <div class="dim small">Use the same types and passwords as on the switch. If it only says AES, choose AES-128. Use DES only if the switch has no AES.</div>
+      </div>
+      <div data-v="2c" ${v3 ? 'hidden' : ''}>
+        <label class="field">Community<input type="password" name="community" maxlength="64" autocomplete="new-password" placeholder="${kept(!v3)}"></label>
+        <div class="notice small" style="margin:12px 0 0">v2c sends the community unencrypted over the network. Use v3 if the switch supports it, and a community that can only read.</div>
+      </div>
+      <div class="small" id="snmp-res" aria-live="polite"></div>
+      <div class="actions" style="flex-wrap:wrap">${sn.set ? html`<button type="button" class="btn ghost danger" data-act="remove">Remove</button><span class="spacer"></span>` : ''}
+        <button type="button" class="btn ghost" data-act="cancel">Cancel</button><button type="button" class="btn" data-act="test">Test</button><button class="btn primary">Save</button></div>
+    </form>`, {
+    acts: {
+      cancel: () => closeModal(),
+      test: async (b) => {
+        const f = m.el.querySelector('form'), out = m.el.querySelector('#snmp-res');
+        b.disabled = true;
+        out.innerHTML = r(html`<span class="spin"></span> Asking the switch…`);
+        try {
+          const x = await POST(`locals/${a.id}/snmp`, { ...body(f), test: true });
+          out.innerHTML = r(x.error ? html`<span class="c-red">${x.error}</span>` : html`<span class="c-green">It works.</span> ${[x.name, nOf(x.ports, 'port'), `${x.up} up`].filter(Boolean).join(' · ')}<div class="dim">${x.descr}</div>`);
+        } catch (e) { out.innerHTML = r(html`<span class="c-red">${e.message}</span>`); }
+        b.disabled = false;
+      },
+      save: async (f) => { await POST(`locals/${a.id}/snmp`, body(f)); closeModal(); toast('Saved, reading the switch', 'ok'); setTimeout(done, 1500); done(); },
+      remove: async () => {
+        if (!(await confirmBox('Remove SNMP?', `Coremon no longer reads the ports of ${a.name}. Connections and ports you set stay.`, { okText: 'Remove', danger: true }))) return;
+        await POST(`locals/${a.id}/snmp/remove`);
+        closeAllModals();
+        toast('SNMP removed', 'ok');
+        done();
+      },
+    },
+  });
+  const sel = m.el.querySelector('[name=version]');
+  sel.addEventListener('change', () => { for (const d of m.el.querySelectorAll('[data-v]')) d.hidden = d.dataset.v !== sel.value; m.el.querySelector('#snmp-res').innerHTML = ''; });
+}
+function switchPanel(a, sn, open) {
   if (!a.switch) return '';
+  const tools = sn?.can ? html`<span class="spacer"></span>${sn.read_at ? html`<span class="muted small">Read ${when(sn.read_at)}</span>` : ''}
+    ${sn.set ? html`<button class="btn sm" data-act="snmp-read" ${sn.reading ? 'disabled' : ''}>${sn.reading ? html`<span class="spin"></span>` : icon('refresh')} Read now</button>` : ''}
+    <button class="btn sm" data-act="snmp-set" title="Read the ports from the switch itself">${sn.set ? 'SNMP' : 'Set up SNMP'}</button>` : '';
+  const head = html`<div class="row" style="margin-bottom:12px"><h2 style="margin:0">Ports</h2>${tools}</div>
+    ${sn?.error ? html`<div class="notice small" style="margin-bottom:12px"><b>The switch could not be read.</b> ${sn.error}${sn.read_at ? ' The ports are from the last time it worked.' : ''}</div>` : sn?.partial ? html`<div class="notice small" style="margin-bottom:12px">Not everything could be read: ${sn.partial} are missing.</div>` : ''}`;
+  if (sn?.ports) return html`<div class="panel panel-pad" style="margin-bottom:16px">${head}${snmpPanel(a, sn, open)}</div>`;
   const cmp = (x, y) => String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' });
   const list = [...(a.connected || [])].sort((x, y) => !x.port - !y.port || cmp(x.port || '', y.port || '') || cmp(x.name, y.name));
   const count = {};
@@ -871,7 +947,7 @@ function switchPanel(a) {
     const r = free.at(-1);
     if (r && r[1] === i - 1) r[1] = i; else free.push([i, i]);
   }
-  return html`<div class="panel panel-pad" style="margin-bottom:16px"><h2 style="margin:0 0 8px">Ports</h2>
+  return html`<div class="panel panel-pad" style="margin-bottom:16px">${head}
     ${list.length ? html`<div class="tblwrap"><table class="tbl"><tbody>${list.map((x) => html`<tr><td class="w1 nowrap mono">${x.port || html`<span class="dim" title="Port not set">—</span>`}</td>
       <td><a href="#/device/${x.id}"><b>${x.name}</b></a>${x.port && count[x.port.toLowerCase()] > 1 ? html` <span class="badge mute xs">shared port</span>` : ''}</td><td class="muted">${x.kind}</td></tr>`)}</tbody></table></div>`
       : html`<div class="dim small">No devices are connected via it.</div>`}
@@ -965,6 +1041,7 @@ function stateReasons(st, max = 3) {
   return html`<div class="reasons">${shown.map((x) => html`<div class="${x.c}" title="${x.t}">${x.t}</div>`)}${more ? html`<div class="dim" title="${st.reasons.slice(max).map((x) => x.t).join('\n')}">+${more} more</div>` : ''}</div>`;
 }
 const stateBadge = (st) => (st ? html`<span class="badge ${{ ok: 'ok', att: 'upd', prob: 'sec', down: 'sec' }[st.s]} xs" title="${st.reasons.map((x) => x.t).join('\n')}">${STATE[st.s][0]}</span>` : html`<span class="dim">—</span>`);
+const errText = (t) => (t || '').replace(/^(no|connected|connection|host|network|certificate|the)\b/, (w) => w[0].toUpperCase() + w.slice(1));
 const checksDownText = (x) => `${x.n} of ${x.total} ${x.L.ping ? 'check' : 'service'}${x.total === 1 ? '' : 's'} down`;
 const checksDownShort = (x) => `${x.n} ${x.L.ping ? 'check' : 'service'}${x.n === 1 ? '' : 's'} down`;
 const checksFailText = (x) => (x.L.svc_fail ? `${x.L.svc_fail.name}${x.L.svc_fail.step && x.L.svc_fail.step !== 'connect' ? `: ${stepLabel(x.L.svc_fail.step).toLowerCase()}` : ''}` : x.ping ? 'ping: no answer' : '');
@@ -3675,11 +3752,11 @@ function checkHistory(L, h, agentless, dev) {
 }
 
 function LocalPage([id, tab]) {
-  const st = { data: null, pinging: false, tab: tab === 'services' ? 'services' : 'system', checking: new Set() };
+  const st = { data: null, pinging: false, tab: tab === 'services' ? 'services' : 'system', checking: new Set(), snmp: null, openPorts: new Set() };
   st.hr = histState(id, () => render());
   const pingNote = (L) => (L.ping_mode === 'paused' ? 'Ping is paused for this device.' : 'This device is not pinged.');
   function systemTab(a, L) {
-    const P = L.ping_info, on = L.ping, out = probeOut(a);
+    const P = L.ping_info, on = L.ping, out = probeOut(a), fcls = L.checked && !L.up ? 'c-red' : 'c-amber';
     const status = a.maint ? html`<span class="badge info xs">maintenance</span>` : out ? html`<span class="badge mute xs" title="${out.note}">unknown</span>` : !L.checked ? html`<span class="badge mute xs">waiting</span>` : L.up ? html`<span class="badge ok xs">up</span>` : a.unreach ? html`<span class="badge unr xs" title="${unrText(a)}">unreachable</span>` : html`<span class="badge sec xs">down</span>`;
     const svcs = L.services || [];
     const kv = [
@@ -3689,8 +3766,8 @@ function LocalPage([id, tab]) {
       ['Round-trip time', on && L.up && L.rtt_us ? rttText(L.rtt_us) : '—'],
       ['Last ping', P?.last_check ? html`${fmtDate(P.last_check, true)}` : '—'],
       ['Last answer', !P ? '—' : P.last_up ? html`${fmtDate(P.last_up, true)}` : 'never'],
-      ['Unanswered in a row', !on ? '—' : L.fails ? html`<span class="c-red">${L.fails}</span>` : '0'],
-      ['Last error', on && L.last_error ? html`<span class="c-red">${L.last_error}</span>` : '—'],
+      ['Unanswered in a row', !on ? '—' : L.fails ? html`<span class="${fcls}">${L.checked && !L.up ? L.fails : `${L.fails} of ${L.down_after}`}</span>` : '0'],
+      ['Last error', on && L.last_error ? html`<span class="${fcls}">${errText(L.last_error)}</span>` : '—'],
       ['Services', svcs.length ? html`<a href="#" data-act="tab" data-t="services">${svcs.length} service${svcs.length === 1 ? '' : 's'}</a>${L.svc_down ? html` · <span class="c-red">${L.svc_down} down</span>` : ''}${L.svc_paused ? html` · <span class="dim">${L.svc_paused} paused</span>` : ''}` : html`<span class="dim">none</span>`],
       ['Monitoring', 'Agentless'],
       ['Checked by', L.probe ? html`<a href="#/device/${L.probe.id}">${L.probe.name}</a> <span class="dim small">(remote probe)</span>` : 'Master'],
@@ -3698,7 +3775,7 @@ function LocalPage([id, tab]) {
     return html`
       ${on ? '' : html`<div class="notice blue">${pingNote(L)} Its status comes from its running services: up while at least one is up.${canChange() ? html` ${L.ping_mode === 'paused' ? 'Resume' : 'Add'} the ping on the <a href="#" data-act="tab" data-t="services">Services</a> tab.` : ''}</div>`}
       <div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v}</div></div>`)}</div></div>
-      ${switchPanel(a)}${checkHistory(L, st.hr, true)}${upsGraphs(L, st.hr)}${portsPanel(a)}`;
+      ${switchPanel(a, st.snmp, st.openPorts)}${checkHistory(L, st.hr, true)}${upsGraphs(L, st.hr)}${portsPanel(a)}`;
   }
   function servicesTab(a, L) {
     const head = html`<div class="row" style="margin-bottom:12px"><span class="muted small">The ping and the services are checked ${L.probe ? html`by the agent <b>${L.probe.name}</b>, on its own schedule` : 'from the master'}.</span>
@@ -3750,12 +3827,16 @@ function LocalPage([id, tab]) {
     unmount() { st.hr.unbind(); },
     async refresh() {
       try { st.data = await GET('agents/' + id); } catch (e) { if (/not found/.test(e.message)) { location.hash = '#/'; return; } throw e; }
-      if (st.tab === 'system') await st.hr.load().catch(() => {});
+      const ask = st.tab === 'system' && st.data.agent.switch && canChange();
+      [st.snmp] = await Promise.all([ask ? GET(`locals/${id}/snmp`).catch(() => null) : null, st.tab === 'system' ? st.hr.load().catch(() => {}) : null]);
       render();
     },
     acts: {
       ...sacts,
       ...histActs(st.hr),
+      'snmp-set': () => snmpModal(st.data.agent, st.snmp, refresh),
+      'snmp-read': async () => { await POST(`locals/${id}/snmp/read`); st.snmp.reading = true; render(); setTimeout(refresh, 1500); },
+      'snmp-more': (t) => { const p = t.dataset.p; if (!st.openPorts.delete(p)) st.openPorts.add(p); render(); },
       ping: sacts['svc-ping'],
       tab: (t) => { st.tab = t.dataset.t; render(); },
       'ports-scan': () => portsScan(id, refresh),
@@ -3780,7 +3861,7 @@ function servicesTable(st, L) {
         <td class="nowrap"><b>Ping</b><div class="dim small mono">ICMP</div></td>
         <td class="small"><span class="dim">—</span></td>
         <td class="small nowrap">${P.up && P.rtt_us && P.mode !== 'paused' ? rttText(P.rtt_us) : html`<span class="dim">—</span>`}</td>
-        <td class="small nowrap">${P.last_check ? when(P.last_check) : html`<span class="dim">waiting</span>`}${P.last_error && P.mode !== 'paused' && !(P.up && !P.fails) ? html`<div class="c-red small" style="font-weight:400">${P.last_error}</div>` : ''}</td>
+        <td class="small nowrap">${P.last_check ? when(P.last_check) : html`<span class="dim">waiting</span>`}${P.last_error && P.mode !== 'paused' && !(P.up && !P.fails) ? html`<div class="c-red small" style="font-weight:400">${errText(P.last_error)}</div>` : ''}</td>
         <td style="min-width:150px">${uptimeBar(P.hist, { compact: true })}<div class="dim small">${P.uptime >= 0 ? `${pctText(P.uptime)} answered` : 'no pings yet'}</div></td>
         <td class="dim small nowrap" title="The same for every device: Settings → General → Ping">every ${P.interval} s<br>down after ${P.down_after} · ${P.timeout} s</td>
         <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
@@ -3793,7 +3874,7 @@ function servicesTable(st, L) {
         <td class="nowrap"><b>${s.name}</b> ${s.reverse ? html`<span class="badge info xs" title="Reverse mode: reachable counts as down">reverse</span>` : ''}<div class="dim small mono">${svcProto(s)}${svcTarget(s)}</div>${svcSteps(s)}</td>
         <td class="small ${s.method === 'nut' ? '' : 'mono banner'}">${s.banner && (s.method !== 'nut' || s.ups_now) ? html`<span title="${s.banner}">${s.banner}</span>` : html`<span class="dim">${s.greeting || s.method === 'nut' || s.method === 'https' || s.method === 'dns' ? '—' : 'not waited for'}</span>`}</td>
         <td class="small nowrap">${s.rtt_us && s.up && !s.reverse && !s.paused ? rttText(s.rtt_us) : html`<span class="dim">—</span>`}</td>
-        <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting</span>`}${s.last_error && !s.paused && !(s.up && !s.fails) ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}</td>
+        <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting</span>`}${s.last_error && !s.paused && !(s.up && !s.fails) ? html`<div class="c-red small" style="font-weight:400">${errText(s.last_error)}</div>` : ''}</td>
         <td style="min-width:150px">${uptimeBar(s.hist, { word: 'check', compact: true })}<div class="dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} up` : 'no checks yet'}</div></td>
         <td class="dim small nowrap">every ${s.interval} s<br>${s.method === 'nut' ? `on battery: ${s.readings} checks` : html`${s.retries} retr${s.retries === 1 ? 'y' : 'ies'} · ${s.timeout} s${s.greeting ? html`<br>greeting` : ''}${s.method === 'https' ? html`<br>status ${s.codes}${s.cert_days ? ` · cert ≥ ${s.cert_days} d` : ''}` : ''}${s.method === 'dns' && s.max_ms ? html`<br>answer ≤ ${s.max_ms} ms` : ''}`}</td>
         <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
@@ -3826,7 +3907,7 @@ function osSupportRow(st, s) {
     <td class="nowrap"><b>${s.name}</b><div class="dim small mono">OS SUPPORT</div></td>
     <td class="small banner">${s.banner ? html`<span title="${s.banner}">${s.banner}</span>` : html`<span class="dim">—</span>`}</td>
     <td class="small nowrap"><span class="dim">—</span></td>
-    <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting</span>`}${s.last_error && !s.paused && !s.up ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}</td>
+    <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting</span>`}${s.last_error && !s.paused && !s.up ? html`<div class="c-red small" style="font-weight:400">${errText(s.last_error)}</div>` : ''}</td>
     <td style="min-width:150px">${supportLine(a?.os_support, s, a?.enrolled_at)}</td>
     <td class="dim small nowrap" title="Decided by the master from the OS support dates (Settings → Updates)">every 24 h<br>${s.days ? `down ${s.days} days before the end` : 'down once support ended'}</td>
     <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
@@ -3853,7 +3934,7 @@ function guestRow(st, s) {
     <td class="nowrap"><b>${s.name}</b><div class="dim small mono">${svcProto(s)}</div></td>
     <td class="small banner">${s.banner && !s.stale ? html`<span title="${s.banner}">${s.banner}</span>` : html`<span class="dim">${s.stale ? 'no list now' : '—'}</span>`}</td>
     <td class="small nowrap"><span class="dim">—</span></td>
-    <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting for the agent</span>`}${s.last_error && !s.paused && !s.stale && !(s.up && !s.fails) ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}</td>
+    <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting for the agent</span>`}${s.last_error && !s.paused && !s.stale && !(s.up && !s.fails) ? html`<div class="c-red small" style="font-weight:400">${errText(s.last_error)}</div>` : ''}</td>
     <td style="min-width:150px">${uptimeBar(s.hist, { word: 'reading', compact: true })}<div class="dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} running` : 'no readings yet'}</div></td>
     <td class="dim small nowrap" title="From the guest list the agent sends: on every change, and at least every 15 minutes">on change<br>down after ${s.readings} reading${s.readings === 1 ? '' : 's'}</td>
     <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
@@ -3958,7 +4039,7 @@ function healthRow(st, s) {
     <td class="nowrap"><b>${s.name}</b><div class="dim small mono">${svcProto(s)}</div></td>
     <td class="small">${s.banner && !s.stale ? s.banner : html`<span class="dim">${s.stale ? 'no readings now' : '—'}</span>`}</td>
     <td class="small nowrap"><span class="dim">—</span></td>
-    <td class="small">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting for the agent</span>`}${said && s.last_error ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}${said && s.warn ? html`<div class="c-amber small" style="font-weight:400">${s.warn}</div>` : ''}</td>
+    <td class="small">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting for the agent</span>`}${said && s.last_error ? html`<div class="c-red small" style="font-weight:400">${errText(s.last_error)}</div>` : ''}${said && s.warn ? html`<div class="c-amber small" style="font-weight:400">${s.warn}</div>` : ''}</td>
     <td style="min-width:150px">${uptimeBar(s.hist, { word: 'reading', compact: true })}<div class="dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} ok` : 'no readings yet'}</div></td>
     <td class="dim small nowrap">${HEALTH[s.method].every}${s.method === 'guest_backup' ? html`<br>down after ${dayCount(s.days)}` : ''}</td>
     <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
@@ -3997,7 +4078,7 @@ function pushRow(st, s, devId, redraw) {
     <td class="small">${canChange() ? html`<div class="pushaddrs">${copyRow('Push', url)}${copyRow('Fail', url && `${url}/fail`)}</div>` : html`<span class="dim">—</span>`}
       ${P.refused && P.only_ip ? html`<div class="c-amber small" title="Only calls from the device's own addresses count">refused: ${P.refused}, ${when(P.refused_at)}</div>` : ''}</td>
     <td class="small nowrap"><span class="dim">—</span></td>
-    <td class="small nowrap">${s.last_ok ? html`<span title="The last push">${when(s.last_ok)}</span>` : html`<span class="dim">waiting for the first push</span>`}${s.last_error && !s.paused && !s.up ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}</td>
+    <td class="small nowrap">${s.last_ok ? html`<span title="The last push">${when(s.last_ok)}</span>` : html`<span class="dim">waiting for the first push</span>`}${s.last_error && !s.paused && !s.up ? html`<div class="c-red small" style="font-weight:400">${errText(s.last_error)}</div>` : ''}</td>
     <td style="min-width:150px">${uptimeBar(s.hist, { word: 'push', compact: true })}<div class="dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} pushes on time` : 'no pushes yet'}</div></td>
     <td class="dim small nowrap" title="Down when no push comes within the interval plus the grace">every ${durWords(s.interval)}<br>grace ${durWords(P.grace || 60)}${P.only_ip ? html`<br>only from its address` : ''}</td>
     <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">
@@ -4051,7 +4132,7 @@ function pushModal(dev, s, done) {
       ${!isNew && canChange() ? html`<div class="field">Addresses<div id="hb-addrs" class="pushaddrs"><span class="dim small">loading…</span></div></div>
         <div class="dim small">GET or POST, without sign-in or data, for example <code>curl -fsS --retry 3 &lt;address&gt;</code>. The secret in it is the only key: keep it out of shared scripts and screenshots.
           <button type="button" class="btn ghost sm" data-act="hb-new">New address…</button></div>
-        ${P.refused ? html`<div class="notice amber small" style="margin:0">Last refused call: from <b>${P.refused}</b>, ${fmtDate(P.refused_at, true)}.</div>` : ''}` : ''}
+        ${P.refused ? html`<div class="notice small" style="margin:0">Last refused call: from <b>${P.refused}</b>, ${fmtDate(P.refused_at, true)}.</div>` : ''}` : ''}
       <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Cancel</button><button class="btn primary">${isNew ? html`${icon('plus')} Add Passive Push` : 'Save'}</button></div>
     </form>`, {
     wide: true,
@@ -4090,7 +4171,7 @@ function metricRow(st, s) {
     <td class="nowrap"><b>${s.name}</b><div class="dim small mono">${svcProto(s)}</div></td>
     <td class="small banner">${s.banner && !s.stale ? html`<span title="${s.banner}">${s.banner}</span>` : html`<span class="dim">${s.stale ? 'no readings now' : '—'}</span>`}</td>
     <td class="small nowrap"><span class="dim">—</span></td>
-    <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting for the ${bat ? 'UPS' : 'agent'}</span>`}${s.last_error && !s.paused && !s.stale && !(s.up && !s.fails) ? html`<div class="c-red small" style="font-weight:400">${s.last_error}</div>` : ''}</td>
+    <td class="small nowrap">${s.last_check ? when(s.last_check) : html`<span class="dim">waiting for the ${bat ? 'UPS' : 'agent'}</span>`}${s.last_error && !s.paused && !s.stale && !(s.up && !s.fails) ? html`<div class="c-red small" style="font-weight:400">${errText(s.last_error)}</div>` : ''}</td>
     <td style="min-width:150px">${uptimeBar(s.hist, { word: 'reading', compact: true })}<div class="dim small">${s.uptime >= 0 ? `${pctText(s.uptime)} within the limit` : 'no readings yet'}</div></td>
     <td class="dim small nowrap" title="${bat ? 'Read together with the UPS service' : 'Measured by the agent on the device'}">every 60 s<br>down: ${metricLimit(s)}${bat ? '' : html`<br>${s.readings} reading${s.readings === 1 ? '' : 's'} in a row`}</td>
     <td class="w1"><div class="row" style="flex-wrap:nowrap;gap:6px">

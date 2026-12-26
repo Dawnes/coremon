@@ -135,9 +135,9 @@ func (s *Server) notifyConds(now time.Time, full bool) map[string]*ntfCond {
 			if l.Checks.Checked && !l.Checks.Up {
 				pingDown = true
 				c.Down, c.Since = true, l.Checks.Since
-				c.Why = fmt.Sprintf("No answer to %d pings in a row.", l.Checks.Fails)
-				if e := strings.TrimSuffix(strings.TrimSpace(l.Checks.LastError), "."); e != "" {
-					c.Why = fmt.Sprintf("No answer to %d pings in a row: %s.", l.Checks.Fails, e)
+				c.Why = fmt.Sprintf("No reply to %d pings in a row.", l.Checks.Fails)
+				if e := strings.TrimSuffix(strings.TrimSpace(l.Checks.LastError), "."); e != "" && !strings.HasPrefix(e, "no reply") {
+					c.Why = fmt.Sprintf("No reply to %d pings in a row: %s.", l.Checks.Fails, e)
 				}
 			}
 		}

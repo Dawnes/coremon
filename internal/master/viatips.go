@@ -1,7 +1,7 @@
 package master
 
-// Suggestions for "Connected via", from the guests of Proxmox hosts and from
-// the switches that agents hear (LLDP). An admin accepts or ignores each one:
+// Suggestions for "Connected via", from the guests of Proxmox hosts, from
+// the switches that agents hear (LLDP) and from switches read over SNMP. An admin accepts or ignores each one:
 // a wrong link would hold back alerts. When in doubt, nothing is suggested.
 
 import (
@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"coremon/internal/proto"
 )
@@ -38,6 +39,7 @@ type viaTip struct {
 	Marks   bool     `json:"marks,omitempty"` // accepting marks To as a switch
 
 	heard *proto.Neighbor
+	seen  *swPort // on To, read over SNMP
 }
 
 // places finds devices by address, network card and name. Something that fits
@@ -181,6 +183,16 @@ func (s *Server) viaTips() []viaTip {
 		link(a.ID, to, fmt.Sprintf("Its network card %s is on port %s.", n.Iface, port), &n.Neighbor)
 	}
 
+	for _, f := range s.snmpFinds(p, time.Now()) {
+		if guest[f.dev] {
+			continue
+		}
+		link(f.dev, f.sw, f.why, nil)
+		if t := links[f.dev]; t != nil {
+			t.seen = f.port
+		}
+	}
+
 	marked := map[string]bool{}
 	for id, t := range links {
 		if t == nil || t.Device == nil || t.To == nil {
@@ -193,9 +205,12 @@ func (s *Server) viaTips() []viaTip {
 				t.Port = lldpPort(t.heard)
 			}
 		}
+		if t.seen != nil {
+			t.Port = t.seen.Name
+		}
 		if s.linked(id, t.To.ID, guest[id]) {
 			now := s.wire(id).ViaPort
-			if via != t.To.ID || t.Port == "" || t.Marks || onPort(t.heard, now) {
+			if via != t.To.ID || t.Port == "" || t.Marks || (t.heard != nil && onPort(t.heard, now)) || (t.seen != nil && t.seen.is(now)) {
 				continue
 			}
 			t.Key += "|" + t.Port

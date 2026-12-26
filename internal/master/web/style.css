@@ -1104,3 +1104,7 @@ tr.clickable { cursor: pointer; }
   .rp-use.none { display: none; }
 }
 input[type=date] { color-scheme: dark; }
+.snmprow { display: flex; gap: 12px; margin-top: 12px; } .snmprow > .field { flex: 1 1 0; min-width: 0; } .snmprow select, .snmprow input { width: 100%; min-width: 0; }
+.swtbl td { vertical-align: top; }
+.snmprow + .dim { margin-top: 10px; }
+@media (max-width: 640px) { .swtbl tr { display: grid; grid-template-columns: auto 1fr; } .swtbl td { width: auto; } .swtbl td:nth-child(-n+2) { border-bottom: 0; } .swtbl td:nth-child(3) { grid-column: 1 / -1; padding-top: 0; } }

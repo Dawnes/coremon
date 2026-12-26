@@ -20,7 +20,7 @@ func TCP(ctx context.Context, addr string, port int, greeting bool, timeout time
 	if err != nil {
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {
-			return 0, "", fmt.Errorf("no connection within %s", timeout)
+			return 0, "", fmt.Errorf("no connection %s", waited(timeout))
 		}
 		return 0, "", dialError(err)
 	}
@@ -34,7 +34,7 @@ func TCP(ctx context.Context, addr string, port int, greeting bool, timeout time
 	if len(line) == 0 && err != nil {
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {
-			return rtt, "", greetingError{fmt.Errorf("connected, but no greeting within %s", timeout)}
+			return rtt, "", greetingError{fmt.Errorf("connected, but no greeting %s", waited(timeout))}
 		}
 		return rtt, "", greetingError{fmt.Errorf("connected, but no greeting: %v", UnwrapOp(err))}
 	}
@@ -51,7 +51,7 @@ func dial(ctx context.Context, addr string, port int, timeout time.Duration) (ne
 	if err != nil {
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {
-			return nil, fmt.Errorf("no connection within %s", timeout)
+			return nil, fmt.Errorf("no connection %s", waited(timeout))
 		}
 		return nil, dialError(err)
 	}

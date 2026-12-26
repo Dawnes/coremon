@@ -1,0 +1,680 @@
+package master
+
+// The SNMP settings of a switch, reading it every 15 minutes, the port list on
+// its page and what it means for the "Connected via" suggestions. What was read
+// is only kept in memory.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"coremon/internal/proto"
+)
+
+const (
+	snmpEvery     = 15 * time.Minute
+	snmpFresh     = time.Hour // older results give no suggestions
+	maxPortShown  = 64
+	minSNMPPass   = 8 // from the SNMP standard
+	maxSNMPSecret = 64
+)
+
+type snmpState struct {
+	addr    string
+	reading bool
+	next    time.Time
+	okAt    time.Time
+	err     string
+	data    *swData
+}
+
+type snmpStates struct {
+	mu sync.Mutex
+	m  map[string]*snmpState
+}
+
+// snmpDev: only agentless devices that the master checks itself. The address of
+// another one can be a different device on the master's own network.
+func (s *Server) snmpDev(id string) (*LocalDevice, error) {
+	d := s.st.st.Locals[id]
+	switch {
+	case d == nil:
+		return nil, errors.New("SNMP needs an agentless device")
+	case !d.IsSwitch:
+		return nil, errors.New("this device is not marked as a switch")
+	case d.Probe != "":
+		return nil, errors.New("this switch is checked by an agent; SNMP is only read by the master itself")
+	}
+	return d, nil
+}
+
+func (s *Server) dropSNMP(id string) bool {
+	s.snmp.mu.Lock()
+	delete(s.snmp.m, id)
+	s.snmp.mu.Unlock()
+	if s.st.st.SNMP[id] == nil {
+		return false
+	}
+	delete(s.st.st.SNMP, id)
+	return true
+}
+
+func (s *Server) snmpLoop(stop <-chan struct{}) {
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			s.snmpTick(time.Now())
+		}
+	}
+}
+
+func (s *Server) snmpTick(now time.Time) {
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	busy := 0
+	s.snmp.mu.Lock()
+	for _, x := range s.snmp.m {
+		if x.reading {
+			busy++
+		}
+	}
+	s.snmp.mu.Unlock()
+	for id := range s.st.st.SNMP {
+		if busy >= 4 {
+			return
+		}
+		if d, err := s.snmpDev(id); err == nil && d.Maint == nil && s.snmpStart(d, now, false) {
+			busy++
+		}
+	}
+}
+
+// snmpStart needs st.mu.
+func (s *Server) snmpStart(d *LocalDevice, now time.Time, force bool) bool {
+	cfg := s.st.st.SNMP[d.ID]
+	if cfg == nil {
+		return false
+	}
+	s.snmp.mu.Lock()
+	defer s.snmp.mu.Unlock()
+	if s.snmp.m == nil {
+		s.snmp.m = map[string]*snmpState{}
+	}
+	x := s.snmp.m[d.ID]
+	if x == nil || x.addr != d.Address {
+		x = &snmpState{addr: d.Address}
+		s.snmp.m[d.ID] = x
+	}
+	if x.reading || (!force && now.Before(x.next)) {
+		return false
+	}
+	x.reading, x.next = true, now.Add(snmpEvery)
+	go func(c snmpCfg) {
+		ctx, cancel := context.WithTimeout(context.Background(), snmpReadTime)
+		defer cancel()
+		data, err := c.read(ctx, x.addr)
+		s.snmp.mu.Lock()
+		defer s.snmp.mu.Unlock()
+		x.reading = false
+		if err != nil {
+			x.err = snmpErrText(err, &c)
+			return
+		}
+		x.err, x.data, x.okAt = "", data, time.Now()
+	}(*cfg)
+	return true
+}
+
+// snmpNext: how many switches are read, and when the first one is due.
+func (s *Server) snmpNext(now time.Time) (n int, next time.Time) {
+	for id := range s.st.st.SNMP {
+		d, err := s.snmpDev(id)
+		if err != nil || d.Maint != nil {
+			continue
+		}
+		at := now
+		if x := s.snmpData(id); !x.next.IsZero() {
+			at = x.next
+		}
+		if n++; n == 1 || at.Before(next) {
+			next = at
+		}
+	}
+	return n, next
+}
+
+func (s *Server) snmpData(id string) (st snmpState) {
+	s.snmp.mu.Lock()
+	defer s.snmp.mu.Unlock()
+	if x := s.snmp.m[id]; x != nil && s.st.st.Locals[id] != nil && x.addr == s.st.st.Locals[id].Address {
+		st = *x
+	}
+	return st
+}
+
+// ---- which port is which ----
+
+var plainPort = regexp.MustCompile(`(?i)^(?:p|port|ge|gi|g|fa|e|eth|(?:bridge/)?ether|lan|(?:fast|gigabit|tengigabit)?ethernet)?[\d/.:]*?(\d+)$`)
+
+// portNum: gi0/7 is port 7; SFP1 and te1/0/1 are not port 1.
+func portNum(p string) int {
+	m := plainPort.FindStringSubmatch(strings.ReplaceAll(p, " ", ""))
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
+
+func samePort(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	_, errA := strconv.Atoi(a)
+	_, errB := strconv.Atoi(b)
+	return (errA == nil) != (errB == nil) && portNum(a) == portNum(b) && portNum(a) > 0
+}
+
+func (p *swPort) is(name string) bool {
+	return samePort(p.Name, name) || slices.ContainsFunc(p.Names, func(n string) bool { return strings.EqualFold(n, name) })
+}
+
+// ---- whose MAC address is it ----
+
+type macOwner struct {
+	dev   map[string]string // MAC address to device
+	host  map[string]string // of a guest: its host
+	guest map[string]string // of a guest: its name
+	ip    map[string]string
+	name  map[string]string // named on Network → MAC Addresses
+}
+
+func (s *Server) macOwners(p places) macOwner {
+	o := macOwner{map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}}
+	add := func(m map[string]string, mac, id string) {
+		if old, ok := m[mac]; ok && old != id {
+			id = ""
+		}
+		m[mac] = id
+	}
+	for m, id := range p.mac {
+		o.dev[m] = id
+	}
+	s.net.mu.Lock()
+	for ip, h := range s.net.f.Hosts {
+		if h.MAC == "" || !h.Up {
+			continue
+		}
+		o.ip[h.MAC] = ip
+		if id := p.ip[ip]; id != "" {
+			add(o.dev, h.MAC, id)
+		}
+	}
+	for mac, x := range s.net.f.MACs {
+		if x.Name != "" {
+			o.name[mac] = x.Name
+		}
+	}
+	s.net.mu.Unlock()
+	for id := range s.st.st.SNMP {
+		if d := s.snmpData(id).data; d != nil {
+			for m := range d.Own {
+				add(o.dev, m, id)
+			}
+		}
+	}
+	for _, h := range s.st.st.Agents {
+		if h.Status == StatusPending || h.Guests == nil || h.Guests.Error != "" {
+			continue
+		}
+		for i := range h.Guests.Guests {
+			g := &h.Guests.Guests[i]
+			for _, m := range g.MACs {
+				if !g.Template && o.dev[m] != h.ID {
+					add(o.host, m, h.ID)
+					o.guest[m] = g.Name
+				}
+			}
+		}
+	}
+	return o
+}
+
+func masterMACs() map[string]bool {
+	out := map[string]bool{}
+	cards, _ := net.Interfaces()
+	for _, c := range cards {
+		if len(c.HardwareAddr) == 6 {
+			out[c.HardwareAddr.String()] = true
+		}
+	}
+	return out
+}
+
+var ownMACs = masterMACs
+
+type portFind struct {
+	dev, sw string
+	port    *swPort
+	why     string
+}
+
+// seenOn: the only port where the switch sees or hears this device.
+func (p *places) seenOn(d *swData, o macOwner, id string) *swPort {
+	var at *swPort
+	for _, x := range d.Ports {
+		if slices.ContainsFunc(x.MACs, func(m string) bool { return o.dev[m] == id || o.host[m] == id }) ||
+			slices.ContainsFunc(x.Neighbors, func(n proto.Neighbor) bool { return p.neighbor(&n) == id }) {
+			if at != nil {
+				return nil
+			}
+			at = x
+		}
+	}
+	return at
+}
+
+// uplink: the port to the device the switch itself is connected via.
+func (s *Server) uplink(p *places, d *swData, o macOwner, id string) (*swPort, string) {
+	for _, r := range s.viaChain(id) {
+		if s.st.st.Virtuals[r.ID] == nil {
+			return p.seenOn(d, o, r.ID), r.ID
+		}
+	}
+	return nil, ""
+}
+
+// snmpFinds: which device is on which port. A port with several devices has
+// something in between, so nothing is said about it. A switch or a router is
+// only said to be behind this one when the master is on another port.
+func (s *Server) snmpFinds(p places, now time.Time) (out []portFind) {
+	if len(s.st.st.SNMP) == 0 {
+		return nil
+	}
+	o, me := s.macOwners(p), ownMACs()
+	p.mac = o.dev
+	gw := ""
+	if g := s.gateway(); g != nil {
+		gw = g.ID
+	}
+	var set []portFind // already connected via this switch
+	for _, id := range slices.Sorted(maps.Keys(s.st.st.SNMP)) {
+		st := s.snmpData(id)
+		if _, err := s.snmpDev(id); err != nil || st.data == nil || now.Sub(st.okAt) > snmpFresh {
+			continue
+		}
+		up, _ := s.uplink(&p, st.data, o, id)
+		for _, c := range s.connected(id) {
+			x := p.seenOn(st.data, o, c.ID)
+			if x == nil || x == up || slices.ContainsFunc(x.MACs, func(m string) bool { return o.dev[m] != c.ID && s.isSwitch(o.dev[m]) }) ||
+				slices.ContainsFunc(x.Neighbors, func(n proto.Neighbor) bool { return !n.Other && p.neighbor(&n) != c.ID }) {
+				continue // it can be behind that other switch
+			}
+			set = append(set, portFind{c.ID, id, x, fmt.Sprintf("The switch sees it on port %s.", x.Name)})
+		}
+		var master *swPort
+		for _, x := range st.data.Ports {
+			if slices.ContainsFunc(x.MACs, func(m string) bool { return me[m] }) {
+				master = x
+			}
+		}
+		for _, x := range st.data.Ports {
+			below := master != nil && master != x
+			heard := map[string]*proto.Neighbor{}
+			for i := range x.Neighbors {
+				heard[x.Neighbors[i].Chassis] = &x.Neighbors[i]
+			}
+			if len(heard) > 1 {
+				continue
+			}
+			if len(heard) == 1 {
+				n := &x.Neighbors[0]
+				if dev := p.neighbor(n); dev != "" && dev != id && dev != gw && (below || (!s.isSwitch(dev) && (n.Other || s.st.st.Agents[dev] != nil))) {
+					out = append(out, portFind{dev, id, x, fmt.Sprintf("The switch hears it on port %s (LLDP).", x.Name)})
+				}
+				continue
+			}
+			found := map[string]bool{}
+			for _, m := range x.MACs {
+				switch {
+				case o.host[m] != "":
+					found[o.host[m]] = true
+				case o.dev[m] != "":
+					found[o.dev[m]] = true
+				default:
+					found["?"+m] = true
+				}
+			}
+			if len(found) != 1 {
+				continue
+			}
+			for dev := range found {
+				if dev[0] != '?' && dev != id && dev != gw && (below || !s.isSwitch(dev)) {
+					out = append(out, portFind{dev, id, x, fmt.Sprintf("The switch sees its MAC address on port %s.", x.Name)})
+				}
+			}
+		}
+	}
+	for _, f := range set {
+		if !slices.ContainsFunc(out, func(x portFind) bool { return x.dev == f.dev }) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// ---- the page of the switch ----
+
+type snmpPortDev struct {
+	ID     string `json:"id,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+	On     string `json:"on,omitempty"` // a guest: its host
+	MAC    string `json:"mac,omitempty"`
+	IP     string `json:"ip,omitempty"`
+	Vendor string `json:"vendor,omitempty"`
+	Set    bool   `json:"set,omitempty"`     // connected via this port in Coremon
+	NoPort bool   `json:"no_port,omitempty"` // connected via this switch, but the port is not set
+	LLDP   bool   `json:"lldp,omitempty"`    // it announces itself
+}
+
+type snmpPortView struct {
+	Name    string        `json:"name"`
+	Alias   string        `json:"alias,omitempty"`
+	Off     bool          `json:"off,omitempty"`
+	Up      bool          `json:"up,omitempty"`
+	Uplink  bool          `json:"uplink,omitempty"` // its first device is the one above the switch
+	Speed   int           `json:"speed,omitempty"`
+	Devices []snmpPortDev `json:"devices"`
+	More    int           `json:"more,omitempty"`
+}
+
+type snmpView struct {
+	Can       bool           `json:"can"`
+	Why       string         `json:"why,omitempty"`
+	Set       bool           `json:"set"`
+	Version   string         `json:"version,omitempty"`
+	User      string         `json:"user,omitempty"`
+	Auth      string         `json:"auth,omitempty"`
+	Priv      string         `json:"priv,omitempty"`
+	Reading   bool           `json:"reading,omitempty"`
+	ReadAt    int64          `json:"read_at,omitempty"`
+	Error     string         `json:"error,omitempty"`
+	Partial   string         `json:"partial,omitempty"`
+	Name      string         `json:"name,omitempty"`
+	Descr     string         `json:"descr,omitempty"`
+	Ports     []snmpPortView `json:"ports,omitempty"`
+	Elsewhere []connRef      `json:"elsewhere,omitempty"` // connected via it, but not on one of these ports
+}
+
+func (s *Server) snmpViewOf(id string) snmpView {
+	v := snmpView{Can: true}
+	if _, err := s.snmpDev(id); err != nil {
+		v.Can, v.Why = false, err.Error()
+	}
+	cfg := s.st.st.SNMP[id]
+	if cfg == nil {
+		return v
+	}
+	v.Set, v.Version, v.User, v.Auth, v.Priv = true, cfg.Version, cfg.User, cfg.Auth, cfg.Priv
+	st := s.snmpData(id)
+	v.Reading, v.Error = st.reading, st.err
+	if st.data == nil || !v.Can {
+		return v
+	}
+	v.ReadAt, v.Name, v.Descr, v.Partial = st.okAt.Unix(), st.data.Name, st.data.Descr, st.data.Part
+	p := s.viaPlaces()
+	o := s.macOwners(p)
+	p.mac = o.dev
+	conn := s.connected(id)
+	up, above := s.uplink(&p, st.data, o, id)
+	at := make([]int, len(conn))
+	for i, c := range conn {
+		at[i] = slices.IndexFunc(st.data.Ports, func(x *swPort) bool { return strings.EqualFold(x.Name, c.Port) })
+		if at[i] < 0 && c.Port != "" {
+			at[i] = slices.IndexFunc(st.data.Ports, func(x *swPort) bool { return x.is(c.Port) })
+		}
+		if x := p.seenOn(st.data, o, c.ID); at[i] < 0 && c.Port == "" && x != nil && x != up {
+			at[i] = slices.Index(st.data.Ports, x)
+		}
+		if at[i] < 0 {
+			v.Elsewhere = append(v.Elsewhere, c)
+		}
+	}
+	for i, x := range st.data.Ports {
+		pv := snmpPortView{Name: x.Name, Off: x.Off, Up: x.Up, Devices: []snmpPortDev{}}
+		if x.Alias != x.Name {
+			pv.Alias = x.Alias
+		}
+		if x.Up {
+			pv.Speed = x.Speed
+		}
+		seen := map[string]bool{}
+		if ref := s.devRefOf(above); x == up && ref != nil {
+			seen[ref.ID], pv.Uplink = true, true
+			pv.Devices = append(pv.Devices, snmpPortDev{ID: ref.ID, Name: ref.Name})
+		}
+		for j, c := range conn {
+			if at[j] == i {
+				seen[c.ID] = true
+				pv.Devices = append(pv.Devices, snmpPortDev{ID: c.ID, Name: c.Name, Kind: c.Kind, Set: true, NoPort: c.Port == ""})
+			}
+		}
+		heard := map[string]bool{}
+		for _, n := range x.Neighbors {
+			heard[n.Chassis] = true
+			dev := snmpPortDev{LLDP: true, Name: neighbor{n}.label()}
+			if ref := s.devRefOf(p.neighbor(&n)); ref != nil {
+				if seen[ref.ID] {
+					continue
+				}
+				seen[ref.ID] = true
+				dev.ID, dev.Name = ref.ID, ref.Name
+			} else if len(n.IPs) > 0 {
+				dev.IP = n.IPs[0]
+			}
+			pv.Devices = append(pv.Devices, dev)
+		}
+		var rest []snmpPortDev
+		for _, m := range x.MACs {
+			if ref := s.devRefOf(o.dev[m]); ref != nil {
+				if !seen[ref.ID] {
+					seen[ref.ID] = true
+					pv.Devices = append(pv.Devices, snmpPortDev{ID: ref.ID, Name: ref.Name})
+				}
+				continue
+			}
+			if heard[m] {
+				continue
+			}
+			dev := snmpPortDev{MAC: m, IP: o.ip[m], Name: o.name[m]}
+			if h := s.devRefOf(o.host[m]); h != nil {
+				dev.Name, dev.On = o.guest[m], h.Name
+			}
+			rest = append(rest, dev)
+		}
+		room := max(maxPortShown-len(pv.Devices), 0)
+		if len(rest) > room {
+			pv.More, rest = len(rest)-room, rest[:room]
+		}
+		for k := range rest {
+			rest[k].Vendor = s.ouiVendor(rest[k].MAC)
+		}
+		pv.Devices = append(pv.Devices, rest...)
+		v.Ports = append(v.Ports, pv)
+	}
+	return v
+}
+
+func (s *Server) handleSNMPGet(w http.ResponseWriter, r *http.Request) {
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	writeJSON(w, s.snmpViewOf(r.PathValue("id")))
+}
+
+func checkSNMPSecret(what, v string, min int) error {
+	if !utf8.ValidString(v) || strings.ContainsFunc(v, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return fmt.Errorf("%s contains characters that are not allowed", what)
+	}
+	if n := utf8.RuneCountInString(v); n < min || n > maxSNMPSecret {
+		return fmt.Errorf("%s needs %d to %d characters", what, min, maxSNMPSecret)
+	}
+	return nil
+}
+
+// newSNMP: an empty password or community keeps the stored one.
+func newSNMP(old *snmpCfg, c snmpCfg) (snmpCfg, error) {
+	if old == nil || old.Version != c.Version {
+		old = &snmpCfg{}
+	}
+	keep := func(v *string, stored string) {
+		if *v == "" {
+			*v = stored
+		}
+	}
+	switch c.Version {
+	case "2c":
+		keep(&c.Community, old.Community)
+		return snmpCfg{Version: "2c", Community: c.Community}, checkSNMPSecret("the community", c.Community, 1)
+	case "3":
+		c.Community = ""
+		if c.User == old.User {
+			keep(&c.AuthPass, old.AuthPass)
+			keep(&c.PrivPass, old.PrivPass)
+		}
+		if _, ok := snmpAuth[c.Auth]; !ok {
+			return c, errors.New("choose a SHA type")
+		}
+		if _, ok := snmpPriv[c.Priv]; !ok {
+			return c, errors.New("choose the encryption")
+		}
+		return c, errors.Join(checkSNMPSecret("the user name", c.User, 1), checkSNMPSecret("the first password", c.AuthPass, minSNMPPass),
+			checkSNMPSecret("the second password", c.PrivPass, minSNMPPass))
+	}
+	return c, errors.New("choose SNMP v3 or v2c")
+}
+
+func (c *snmpCfg) detail() string {
+	if c.Version == "3" {
+		return "SNMP v3, user " + c.User + ", " + c.Auth + " and " + c.Priv
+	}
+	return "SNMP v2c"
+}
+
+func (s *Server) handleSNMPSave(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		snmpCfg
+		Test bool `json:"test"`
+	}
+	if !readJSON(w, r, &req, 4096) {
+		return
+	}
+	s.st.mu.Lock()
+	d, err := s.snmpDev(r.PathValue("id"))
+	if err != nil {
+		s.st.mu.Unlock()
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	cfg, err := newSNMP(s.st.st.SNMP[d.ID], req.snmpCfg)
+	if err != nil {
+		s.st.mu.Unlock()
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Test {
+		addr := d.Address
+		s.st.mu.Unlock()
+		s.snmpTest(w, r, cfg, addr)
+		return
+	}
+	defer s.st.mu.Unlock()
+	if s.st.st.SNMP == nil {
+		s.st.st.SNMP = map[string]*snmpCfg{}
+	}
+	s.dropSNMP(d.ID)
+	s.st.st.SNMP[d.ID] = &cfg
+	s.writeLocalAudit(r, "device.snmp_set", d, cfg.detail())
+	s.st.markDirty()
+	s.snmpStart(d, time.Now(), true)
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) snmpTest(w http.ResponseWriter, r *http.Request, cfg snmpCfg, addr string) {
+	ctx, cancel := context.WithTimeout(r.Context(), snmpTestTime)
+	defer cancel()
+	fail := func(err error) { writeJSON(w, map[string]string{"error": snmpErrText(err, &cfg)}) }
+	cl, err := cfg.dial(ctx, addr, "")
+	if err != nil {
+		fail(err)
+		return
+	}
+	defer cl.close()
+	sys, err := cl.get(oidSysDescr, oidSysName)
+	if err != nil {
+		fail(err)
+		return
+	}
+	ports, err := cl.ports(&swData{Own: map[string]bool{}})
+	if err != nil {
+		fail(err)
+		return
+	}
+	n, up := 0, 0
+	for _, p := range ports {
+		if p.physical() {
+			n++
+			if p.Up {
+				up++
+			}
+		}
+	}
+	writeJSON(w, map[string]any{"name": pduText(sys[oidSysName], 128), "descr": pduText(sys[oidSysDescr], 256), "ports": n, "up": up})
+}
+
+func (s *Server) handleSNMPRead(w http.ResponseWriter, r *http.Request) {
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	d, err := s.snmpDev(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if s.st.st.SNMP[d.ID] == nil {
+		http.Error(w, "SNMP is not set up for this switch", http.StatusConflict)
+		return
+	}
+	writeJSON(w, map[string]bool{"started": s.snmpStart(d, time.Now(), true)})
+}
+
+func (s *Server) handleSNMPRemove(w http.ResponseWriter, r *http.Request) {
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	d := s.localOr404(w, r)
+	if d == nil {
+		return
+	}
+	if s.dropSNMP(d.ID) {
+		s.writeLocalAudit(r, "device.snmp_removed", d, "")
+		s.st.markDirty()
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}

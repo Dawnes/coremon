@@ -101,7 +101,7 @@ func TestProberRun(t *testing.T) {
 		if ip.String() == "10.0.0.5" {
 			return 3 * time.Millisecond, nil
 		}
-		return 0, errors.New("no answer within 2s")
+		return 0, errors.New("no reply (waited 2 seconds)")
 	}
 	p.fn.svc = func(ctx context.Context, addr string, s probe.Service, timeout time.Duration) probe.Outcome {
 		if s.Method == probe.MethodHTTPS {

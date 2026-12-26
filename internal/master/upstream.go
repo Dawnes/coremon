@@ -89,6 +89,7 @@ func (s *Server) viaChain(id string) []devRef {
 
 func (s *Server) dropVia(id string) {
 	s.dropTips(id)
+	s.dropSNMP(id)
 	for _, d := range s.st.st.Locals {
 		if d.Via == id {
 			d.Via, d.ViaPort = "", ""

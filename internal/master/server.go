@@ -101,6 +101,7 @@ type Server struct {
 	sysm          sysmonState
 	net           netScanState
 	ports         portState
+	snmp          snmpStates
 	ov            ovCache
 	ovBusy        map[string]int // open jobs per agent while the overview is built; guarded by st.mu
 	pinger        pingFunc
@@ -441,6 +442,10 @@ func (s *Server) routes() http.Handler {
 	change("POST /api/ui/network/scan/now", s.handleNetScanNow)
 	change("POST /api/ui/devices/{id}/ports/scan", s.handlePortScanNow)
 	change("POST /api/ui/network/ports/now", s.handlePortScanAll)
+	change("GET /api/ui/locals/{id}/snmp", s.handleSNMPGet)
+	change("POST /api/ui/locals/{id}/snmp", s.handleSNMPSave)
+	change("POST /api/ui/locals/{id}/snmp/read", s.handleSNMPRead)
+	change("POST /api/ui/locals/{id}/snmp/remove", s.handleSNMPRemove)
 	change("POST /api/ui/network/forget", s.handleNetForget)
 	change("POST /api/ui/network/subnets/remove", s.handleNetSubnetRemove)
 	change("POST /api/ui/network/vendors/refresh", s.handleOUIRefresh)
@@ -608,6 +613,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.sysmonLoop(stop)
 	go s.netScanLoop(stop)
 	go s.portScanLoop(stop)
+	go s.snmpLoop(stop)
 	go s.ouiLoop(stop)
 	go s.unblockLoop(stop)
 	go s.reportsLoop(stop)

@@ -23,7 +23,7 @@ func TestLocalDevices(t *testing.T) {
 		if answer[ip.String()] {
 			return 3 * time.Millisecond, nil
 		}
-		return 0, errors.New("no answer within 2s")
+		return 0, errors.New("no reply (waited 2 seconds)")
 	}
 	srv := httptest.NewTLSServer(s.routes())
 	defer srv.Close()
@@ -91,6 +91,26 @@ func TestLocalDevices(t *testing.T) {
 			t.Errorf("after %d failed ping(s): up=%v", i, d.Up)
 		}
 	}
+	why := func() string {
+		s.st.mu.Lock()
+		defer s.st.mu.Unlock()
+		for _, c := range s.notifyConds(time.Now(), true) {
+			if c.Event == "ping" && c.Dev == id {
+				return c.Why
+			}
+		}
+		return ""
+	}
+	if got := why(); got != "No reply to 3 pings in a row." {
+		t.Errorf("why: %q", got)
+	}
+	d := s.st.st.Locals[id]
+	old := d.LastError
+	d.LastError = "network unreachable"
+	if got := why(); got != "No reply to 3 pings in a row: network unreachable." {
+		t.Errorf("why: %q", got)
+	}
+	d.LastError = old
 	if d := s.st.st.Locals[id]; len(d.Hist) != 1 || d.Hist[0].N != 4 || d.Hist[0].OK != 1 {
 		t.Errorf("history: %+v", d.Hist)
 	}
