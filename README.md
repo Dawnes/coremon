@@ -1,35 +1,84 @@
 # Coremon
 
-Self-hosted monitoring for Linux machines: VMs, LXC containers and bare metal.
-It is intended to be used in homelabs, media centers, local dev environments, and similar.
-One master runs the website. Each machine gets a small agent that connects out
-to it, so you don't need to open any ports. You see at a glance which machines
-need updates or a reboot, which services are down, and which installed
-applications have known vulnerabilities. Routers, switches and printers can be
-added without an agent: the master pings them and checks their ports.
+[![ci](https://github.com/Dawnes/coremon/actions/workflows/ci.yml/badge.svg)](https://github.com/Dawnes/coremon/actions/workflows/ci.yml)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue.svg)](LICENSE)
 
-It can also scan your network for new or vanished devices and list the
-well-known ports they answer on, route notifications by event, severity
-and time of day to ntfy or Pushover, back itself up, and more.
+> See how your servers and network are doing, and hear about it once when something breaks.
 
-When a switch goes down, you get one message with the number of devices behind
-it instead of one per device. Set **Connected via** on your devices for this.
-Coremon suggests these links under **Devices → Map**, from your Proxmox guests
-and from switches that announce themselves with LLDP. Mark a device as a
-switch with **Edit** to also note which port each device is on, or as an access
-point. Coremon can read the ports of such a switch over SNMP (v3 or v2c, read
-only); **Network → Topology → Switchports** shows all of them, with a
-search, and **Activity → Connectivity** logs when a port goes down, comes back or
-changes speed.
+Self-hosted monitoring for homelabs, media centers, local dev environments and
+similar. One master runs the website. Each Linux machine gets a small agent that
+connects out to it, so you don't need to open any ports. Routers, switches,
+printers and other devices are added without an agent.
 
-The agent can also watch for failing disks, degraded ZFS pools and RAID arrays,
-and Proxmox guests without a recent backup. Add these checks on the **Services**
-tab of a device; the disk check needs the package `smartmontools` on it.
+There is no database to install: all data is kept in files, and 1 core with
+512 MB of memory is plenty.
 
-## Install the master
+[Install](#install) · [Add your first device](#add-your-first-device) · [Releases](https://github.com/Dawnes/coremon/releases)
 
-Create a Debian or Ubuntu LXC (1 core, 512 MB RAM, 2 GB disk is plenty) with
-the **nesting** feature enabled. As root:
+## What it does
+
+**Your devices**
+
+| | |
+|---|---|
+| **At a glance** | Every VM, container, server and network device as a card or in a list, with its state, and filters for what needs attention. |
+| **Updates** | Which machines have updates or need a reboot. Install them from the website, on one machine or many at once. |
+| **Vulnerabilities** | Which installed applications and packages have known vulnerabilities, and which of those are being exploited. |
+| **Support dates** | When the operating system of each machine runs out of support. |
+| **Applications** | What is installed where, with version and ports, for example Docker, PostgreSQL or Jellyfin. |
+
+**Checks**
+
+| | |
+|---|---|
+| **Services** | Ping, ports, websites, certificates and DNS, checked by the master or by another agent. |
+| **Passive Push** | Let a backup job or script call Coremon. You get a message when the call stays away. |
+| **Resources** | Disk space, memory and CPU, with graphs. |
+| **Disks and storage** | Failing disks (SMART), degraded ZFS pools and RAID arrays. |
+| **Proxmox** | Guests that are not running, and guests without a recent backup. |
+| **UPS** | State and battery charge, through NUT. |
+
+**Your network**
+
+| | |
+|---|---|
+| **Map** | What is connected to what. Coremon suggests the connections itself, from your Proxmox guests and your switches. |
+| **Switch ports** | Every port of your switches, its speed and what is plugged into it, read over SNMP. |
+| **Connectivity log** | When a port goes down, comes back or changes speed, and how long it was down. |
+| **Network scan** | New and vanished devices on your network, and the well-known ports they answer on. |
+
+**Messages**
+
+| | |
+|---|---|
+| **One outage, one message** | When a switch goes down, you get one message with the number of devices affected, not one for each of them. |
+| **To where you want them** | ntfy, Pushover, webhooks, or the Coremon Receiver, a small app for the Windows system tray. |
+| **Your rules** | Choose per event, severity, device and time of day who gets what. |
+
+**Safe to use**
+
+| | |
+|---|---|
+| **Sign-in** | Administrators and read-only users, with two-factor authentication. |
+| **Encrypted** | Settings, keys and backups are encrypted on disk. |
+| **Signed releases** | The master only installs an update when its signature is valid. |
+| **You stay in control** | An audit log of who did what. On the machine itself you can block changes, the console or reboots, and the master can't undo that. |
+| **Backups** | Coremon backs itself up. A downloaded backup can be restored on another machine. |
+
+## What it works with
+
+| | |
+|---|---|
+| **Master** | Debian and Ubuntu, for example in an LXC container on Proxmox |
+| **Agent** | Debian, Ubuntu, Rocky Linux, AlmaLinux, RHEL, SLES, openSUSE and Alpine |
+| **Processor** | amd64 and arm64 |
+| **Switches** | Any switch with SNMP v3 or v2c. Tested with MikroTik, UniFi and TP-Link. Coremon only reads, it changes nothing on the switch. |
+| **Receiver** | Windows |
+
+## Install
+
+Create a Debian or Ubuntu LXC (1 core, 512 MB RAM, 2 GB disk) with the
+**nesting** feature enabled. As root:
 
 ```bash
 apt-get install -y curl
@@ -37,130 +86,89 @@ curl -fsSL https://github.com/Dawnes/coremon/releases/latest/download/install-ma
 ```
 
 The script prints the website address and an initial password. Open
-`https://<master>:8443`, accept the self-signed certificate warning, sign in as
-`admin` and choose a new password. Running the same command again upgrades
-the master and keeps its data.
+`https://<master>:8443`, accept the warning about the self-signed certificate,
+sign in as `admin` and choose a new password.
 
-The master needs outbound HTTPS to:
+<details>
+<summary>What the master connects to on the internet</summary>
 
 * GitHub (releases)
 * Debian and endoflife.date (support dates)
 * OSV.dev, NVD, CISA and FIRST (vulnerability data)
-* your ntfy server or api.pushover.net, when you use them
+* your ntfy server, api.pushover.net or your webhooks, when you use them
 
-The master runs on Debian or Ubuntu. Agents also run on Rocky Linux, AlmaLinux,
-RHEL, SLES, openSUSE and Alpine (OpenRC).
-
-To keep the system requirements low: there is no need for a database installation. All 
-data is kept in files.
+</details>
 
 ## Add your first device
 
-1. **Devices → List → Add device → Agent → Generate install command.**
+1. Choose **Devices → List → Add device → Agent → Generate install command.**
 2. Run the command as root on the device (it needs `curl`).
-3. **Approve** the new device and pick its group: Devices → Cards shows a bar with
-   **Review** while a device is waiting, and Devices → List lists them at the top.
+3. **Approve** the new device and pick its group. Devices → Cards shows a bar
+   with **Review** while a device is waiting.
 
-Groups are made, renamed and ordered on Devices → Grouping. A
-device's name, group and Connected via are changed with **More → Edit** on its
-own page, where **More** also has Maintenance and Remove.
+For a device without an agent, choose **Agentless** and enter its IP address or
+DNS name.
 
-For a device without an agent choose **Agentless** and enter its IP address or
-DNS name; Settings → General → Ping sets how often it is pinged. An agent with
-**Act as remote probe** switched on can check devices the master can't reach.
+**Then try this:**
 
-Any device can have services (its **Services** tab). They are checked from
-outside, by the master or by another agent. Services is where you will find many 
-useful things.
-
-### The agent on the device
-
-On the device itself (as root, except `status`, `version` and `-h`):
-
-```sh
-coremon-agent -h                # all commands and options
-coremon-agent status            # running?, version, master, agent ID, report only / lock
-coremon-agent restart           # restart and read the config again ("reload" does the same)
-coremon-agent stop              # stop it; it starts again at the next boot
-coremon-agent version
-```
-
-Restart and stop go through the service (systemd or OpenRC). Only one agent 
-runs at a time per device.
-
-### Report only, locked on the device
-
-An admin can set a device to **report only** with **More → Report only**: it
-keeps reporting, but runs no update checks, installs, reboots or remote
-commands until an admin allows changes again.
-
-On critical systems you can lock this on the device itself, so the master can
-never switch it off. As root:
-
-```sh
-coremon-agent report-lock on      # lock
-coremon-agent report-lock off     # remove the lock
-coremon-agent report-lock status  # show the current state
-```
-
-Or set `"report_only_locked": true` in `/etc/coremon/agent.json` and restart
-the agent.
-
-A locked device shows **report locked** in the website. Agent updates still
-work and a reinstall keeps the lock. The master can't remove the lock. After
-you unlock it on the device, it stays report only until an admin clicks
-**More → Allow changes**.
-
-### Console off on the device
-
-To refuse the master's console on a device, as root:
-
-```sh
-coremon-agent console off      # refuse console commands
-coremon-agent console on       # allow them again (the default)
-coremon-agent console status
-```
-
-Or set `"console_disabled": true` in `/etc/coremon/agent.json` and restart the
-agent. The Console button is then greyed out for that device, and a reinstall
-keeps the setting. For security, this setting can only be changed on the agent device.
-
-### Reboot off on the device
-
-To stop Coremon from ever rebooting a device, as root:
-
-```sh
-coremon-agent reboot off       # refuse reboots from the master
-coremon-agent reboot on        # allow them again (the default)
-coremon-agent reboot status
-```
-
-Or set `"reboot_disabled": true` in `/etc/coremon/agent.json` and restart the
-agent. The Reboot button is then greyed out for that device and the agent
-refuses any reboot the master sends; installing updates keeps working, and the
-device shows "Reboot required" until someone reboots it by hand. A reinstall
-keeps the setting, and only the device itself can change it.
+* **Services** tab of a device: add checks. The disk check needs the package
+  `smartmontools` on the device.
+* **Devices → Map**: accept the suggested connections. Coremon needs them to send
+  one message per outage.
+* **More → Edit** on a switch: mark it as a switch, then choose **Set up SNMP** to
+  see its ports.
+* **Settings → Notifications**: choose where messages go.
+* **Act as remote probe** on an agent: let it check devices the master can't reach.
 
 ## Updating
 
-**Settings → Updates** shows the available versions. Updating the master runs
-three steps you can follow on screen once you click Start: download from
-GitHub, verify the release signature, and install (the master restarts, you can sign
-in again afterwards).
+**Settings → Updates** shows the available versions and installs them. The master
+downloads the update from GitHub, checks its signature, installs it and restarts.
 
-## Encryption of the data
+Running the install command again also updates the master and keeps its data.
 
-The master encrypts its settings, its keys and the backups it keeps with a key
-that lies outside the data directory: `/etc/coremon-master/data.key`. A new
-install makes that key itself.
+## On the device itself
 
-Never delete or replace the key: without it the master does not start, and its
-data cannot be read. A downloaded backup does not need the key, only the
-password you chose for it, so it can be restored on another machine.
+```sh
+coremon-agent status       # is it running, version, master, locks
+coremon-agent restart      # restart and read the config again
+coremon-agent stop         # stop it until the next boot
+coremon-agent -h           # all commands and options
+```
 
-## Forgot your password for the website?
+You can limit what the master may do on a device. Run these as root; add `off` or
+`on` as shown, or `status` to see the current state. A reinstall keeps the setting.
 
-As root on the master:
+| Command | What it does |
+|---|---|
+| `coremon-agent report-lock on` | The device only reports: no update checks, installs, reboots or remote commands. |
+| `coremon-agent console off` | Refuses console commands from the master. |
+| `coremon-agent reboot off` | Refuses reboots from the master. Installing updates keeps working. |
+
+These can only be changed back on the device, not from the website. Agent updates
+always keep working.
+
+<details>
+<summary>More about these settings</summary>
+
+* The same settings in `/etc/coremon/agent.json` are `"report_only_locked"`,
+  `"console_disabled"` and `"reboot_disabled"`, each `true` or `false`. Restart the
+  agent after a change.
+* An administrator can also set **More → Report only** in the website. That can be
+  undone there, the lock on the device can't.
+* After you remove the lock on the device, it stays report only until an
+  administrator clicks **More → Allow changes**.
+
+</details>
+
+## Good to know
+
+**Keep the key.** The master encrypts its data with
+`/etc/coremon-master/data.key`. Never delete or replace that file: without it the
+master does not start and its data cannot be read. A downloaded backup only needs
+the password you chose for it.
+
+**Forgot your password?** As root on the master:
 
 ```bash
 coremon-reset                 # new password for admin
@@ -171,12 +179,12 @@ The new password is shown once and must be changed at the next sign-in.
 
 ## License
 
-Coremon is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE):
-free for personal, hobby, educational and non-profit use. Commercial use
-requires permission from Dawnes, the developer ([github.com/Dawnes](https://github.com/Dawnes)).
+[PolyForm Noncommercial License 1.0.0](LICENSE): free for personal, hobby,
+educational and non-profit use. Commercial use requires permission from Dawnes,
+the developer ([github.com/Dawnes](https://github.com/Dawnes)).
 
-Coremon includes the Go standard library, GoSNMP and the fonts Poppins, Geist
-and Geist Mono; see [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES). The coastlines on
-the sign-in page come from Natural Earth (public domain).
+Coremon includes the Go standard library, GoSNMP and the fonts Poppins, Geist and
+Geist Mono; see [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES). The coastlines on the
+sign-in page come from Natural Earth (public domain).
 
 © 2026 Dawnes
