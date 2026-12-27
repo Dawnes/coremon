@@ -56,6 +56,7 @@ var backupFiles = []struct {
 	{caCertFile, false},
 	{caKeyFile, false},
 	{"audit.jsonl", false},
+	{connFile, false},
 	{"checks.dat", false},
 	{"agents.dat", false},
 	{"jobs.dat", false},

@@ -41,6 +41,12 @@ type snmpState struct {
 	okAt    time.Time
 	err     string
 	data    *swData
+
+	// The small check of the ports in between (connectivity.go).
+	checking, noBulk bool
+	silent           bool // no answer the last time
+	asked            time.Time
+	ports            *portCheck
 }
 
 type snmpStates struct {
@@ -148,7 +154,7 @@ func (s *Server) snmpStart(d *LocalDevice, now time.Time, force bool) bool {
 		x = &snmpState{addr: d.Address}
 		s.snmp.m[d.ID] = x
 	}
-	if x.reading || (!force && !x.tried.IsZero() && now.Before(s.snmpDue(x))) {
+	if x.reading || (!force && (x.checking || (!x.tried.IsZero() && now.Before(s.snmpDue(x))))) {
 		return false
 	}
 	x.reading, x.tried = true, now
@@ -498,12 +504,18 @@ func (s *Server) snmpViewOf(id string, most int) snmpView {
 		}
 	}
 	for i, x := range st.data.Ports {
-		pv := snmpPortView{Name: x.Name, Full: x.Full, Off: x.Off, Up: x.Up, Devices: []snmpPortDev{}}
+		now := portNow{Up: x.Up, Off: x.Off, Speed: x.Speed}
+		if st.ports != nil && st.ports.at.After(st.okAt) {
+			if n, ok := st.ports.ports[x.Index]; ok {
+				now = n
+			}
+		}
+		pv := snmpPortView{Name: x.Name, Full: x.Full, Off: now.Off, Up: now.Up, Devices: []snmpPortDev{}}
 		if x.Alias != x.Name {
 			pv.Alias = x.Alias
 		}
-		if x.Up {
-			pv.Speed = x.Speed
+		if now.Up {
+			pv.Speed = now.Speed
 		}
 		seen := map[string]bool{}
 		if ref := s.devRefOf(above); x == up && ref != nil {

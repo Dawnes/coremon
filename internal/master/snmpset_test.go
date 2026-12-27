@@ -52,10 +52,10 @@ func TestSNMPSettings(t *testing.T) {
 	if v := read(); v.Off || v.Every != 15 || nextIn(v) != 15*time.Minute {
 		t.Errorf("default: %+v", v)
 	}
-	for _, body := range []string{`{"lldp":true,"snmp":true}`, `{"lldp":true,"snmp":true,"snmp_min":1}`, `{"lldp":true,"snmp":true,"snmp_min":120}`} {
+	for _, body := range []string{`{"lldp":true,"snmp":true}`, `{"lldp":true,"snmp":true,"snmp_min":1,"snmp_port_sec":60}`, `{"lldp":true,"snmp":true,"snmp_min":120,"snmp_port_sec":60}`} {
 		do("settings/lldp", body, 400)
 	}
-	do("settings/lldp", `{"lldp":true,"snmp":true,"snmp_min":180}`, 200)
+	do("settings/lldp", `{"lldp":true,"snmp":true,"snmp_min":180,"snmp_port_sec":60}`, 200)
 	if v := view(); v.Every != 180 || nextIn(v) != 3*time.Hour || due(3*time.Hour-time.Second) || !due(3*time.Hour) {
 		t.Errorf("every 3 hours: %+v", v)
 	}
@@ -72,7 +72,7 @@ func TestSNMPSettings(t *testing.T) {
 	if v := view(); nextIn(v) != 15*time.Minute {
 		t.Errorf("after an error: next in %v", nextIn(v))
 	}
-	do("settings/lldp", `{"lldp":true,"snmp":true,"snmp_min":5}`, 200)
+	do("settings/lldp", `{"lldp":true,"snmp":true,"snmp_min":5,"snmp_port_sec":60}`, 200)
 	if v := view(); nextIn(v) != 5*time.Minute {
 		t.Errorf("after an error, every 5 minutes: next in %v", nextIn(v))
 	}
@@ -82,7 +82,7 @@ func TestSNMPSettings(t *testing.T) {
 	}
 	d.Maint = nil
 
-	do("settings/lldp", `{"lldp":true,"snmp":false,"snmp_min":5}`, 200)
+	do("settings/lldp", `{"lldp":true,"snmp":false,"snmp_min":5,"snmp_port_sec":60}`, 200)
 	if v := view(); !v.Off || !v.Set || len(v.Ports) != 0 || v.ReadAt != 0 || v.NextAt != 0 {
 		t.Errorf("off: %+v", v)
 	}
@@ -101,7 +101,7 @@ func TestSNMPSettings(t *testing.T) {
 	if s.st.st.SNMP[id] == nil || s.st.st.SNMP[id].Community != "demo" {
 		t.Error("the settings of the switch are gone")
 	}
-	do("settings/lldp", `{"lldp":true,"snmp":true,"snmp_min":1440}`, 200)
+	do("settings/lldp", `{"lldp":true,"snmp":true,"snmp_min":1440,"snmp_port_sec":60}`, 200)
 	s.snmpTick(time.Now())
 	if v := read(); len(v.Ports) == 0 || nextIn(v) != 24*time.Hour {
 		t.Errorf("on again: %+v", v)

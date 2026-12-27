@@ -259,10 +259,16 @@ input[type=checkbox] { accent-color: var(--cyan); width: 16px; height: 16px; cur
 .pager .btn.on { background: var(--accent); border-color: rgba(255, 255, 255, 0.2); }
 .tbl.logtbl td.full { overflow-wrap: anywhere; }
 .logtbl .tag { white-space: nowrap; }
+.cdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 9px; background: var(--muted); }
+.cdot.red { background: #f87171; }
+.cdot.green { background: #4ade80; }
+.cdot.amber { background: #fbbf24; }
+.plbl { display: none; }
 @media (max-width: 860px) {
   .logbar select.grpsel { flex: 1 1 140px; max-width: none; }
   .logtbl, .logtbl tbody { display: block; }
   .logtbl thead { display: none; }
+  .plbl { display: inline; }
   .logtbl tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
   .logtbl tr:last-child { border-bottom: 0; }
   .tbl.logtbl td { padding: 0; border: 0; }

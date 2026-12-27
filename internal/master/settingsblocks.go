@@ -45,6 +45,7 @@ type settingsBlock struct {
 	LLDP               bool   `json:"lldp"`
 	SNMP               bool   `json:"snmp"`
 	SNMPMin            int    `json:"snmp_min"`
+	SNMPPortSec        int    `json:"snmp_port_sec"`
 }
 
 func devicesHome(v string) string {
@@ -154,6 +155,10 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 			bad("switches can be read every 5, 15 or 30 minutes, or every 1, 3, 12 or 24 hours")
 			return
 		}
+		if !slices.Contains(portCheckChoices, req.SNMPPortSec) {
+			bad("ports can be checked every 30 seconds, or every 1, 5 or 10 minutes")
+			return
+		}
 	case "remote":
 	default:
 		http.Error(w, "unknown settings block", http.StatusNotFound)
@@ -200,8 +205,8 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 			s.cons = nil
 		}
 	case "lldp":
-		detail = "LLDP " + onOff(req.LLDP) + ", SNMP " + onOff(req.SNMP) + ", read switches " + everyText(req.SNMPMin)
-		set.SNMPOff, set.SNMPMin = !req.SNMP, req.SNMPMin
+		detail = "LLDP " + onOff(req.LLDP) + ", SNMP " + onOff(req.SNMP) + ", read switches " + everyText(req.SNMPMin) + ", check ports " + everySecText(req.SNMPPortSec)
+		set.SNMPOff, set.SNMPMin, set.SNMPPortSec = !req.SNMP, req.SNMPMin, req.SNMPPortSec
 		if set.SNMPOff {
 			s.snmp.mu.Lock()
 			s.snmp.m = nil

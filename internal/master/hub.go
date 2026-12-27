@@ -757,7 +757,7 @@ func retentionCutoff(t time.Time, days int) int64 {
 	return t.Add(-time.Duration(days) * 24 * time.Hour).Unix()
 }
 
-func (s *Server) purgePreview(days int, at time.Time) (cutoff int64, audit, jobs int) {
+func (s *Server) purgePreview(days int, at time.Time) (cutoff int64, audit, conn, jobs int) {
 	cutoff = retentionCutoff(at, days)
 	s.st.mu.Lock()
 	for _, j := range s.st.st.Jobs {
@@ -770,7 +770,7 @@ func (s *Server) purgePreview(days int, at time.Time) (cutoff int64, audit, jobs
 		}
 	}
 	s.st.mu.Unlock()
-	return cutoff, s.audit.countOlder(cutoff), jobs
+	return cutoff, s.audit.countOlder(cutoff), s.conn.countOlder(cutoff), jobs
 }
 
 func (s *Server) purge() {
@@ -786,6 +786,9 @@ func (s *Server) purge() {
 	entries, err := s.audit.purge(cutoff)
 	if err != nil {
 		log.Printf("audit purge: %v", err)
+	}
+	if _, err := s.conn.purge(cutoff); err != nil {
+		log.Printf("connectivity purge: %v", err)
 	}
 	if jobs > 0 || entries > 0 {
 		log.Printf("retention (%d days): removed %d job(s) and %d audit entries", days, jobs, entries)

@@ -59,6 +59,7 @@ type Server struct {
 	repo          *repo
 	sess          *sessions
 	audit         *auditLog
+	conn          *auditLog // Activity: Connectivity
 	keyMu         sync.Mutex
 	keys          keyState
 	certMu        sync.Mutex
@@ -233,7 +234,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("tls: %w", err)
 	}
 	s := &Server{cfg: cfg, st: st, sess: newSessions(), keys: keyState{cert: &cert, tlsPin: pin}, exit: os.Exit,
-		audit: &auditLog{path: filepath.Join(cfg.DataDir, "audit.jsonl")}, wakes: map[string]chan struct{}{},
+		audit: &auditLog{path: filepath.Join(cfg.DataDir, "audit.jsonl")}, conn: &auditLog{path: filepath.Join(cfg.DataDir, connFile)}, wakes: map[string]chan struct{}{},
 		hashSem: make(chan struct{}, hashAtOnce), pinger: icmpPing, svcCheck: serviceCheck, forms: newForms()}
 	s.sess.setHours(st.st.Settings.SessionHours)
 	s.loc.next, s.loc.busy = map[string]time.Time{}, map[string]bool{}
@@ -514,6 +515,8 @@ func (s *Server) routes() http.Handler {
 	change("POST /api/ui/identity/{action}", s.handleIdentityAction)
 	change("POST /api/ui/settings/{block}", s.handleSettingsBlock)
 	view("GET /api/ui/audit", s.handleAudit)
+	view("GET /api/ui/connectivity", s.handleConnectivity)
+	change("POST /api/ui/connectivity/check", s.handleConnCheck)
 	view("GET /api/ui/releases", s.handleReleases)
 	view("GET /api/ui/apps", s.handleAppInventory)
 	view("GET /api/ui/vulns/queue", s.handleVulnQueue)
@@ -620,6 +623,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.netScanLoop(stop)
 	go s.portScanLoop(stop)
 	go s.snmpLoop(stop)
+	go s.portCheckLoop(stop)
 	go s.ouiLoop(stop)
 	go s.unblockLoop(stop)
 	go s.reportsLoop(stop)

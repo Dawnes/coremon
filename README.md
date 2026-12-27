@@ -19,7 +19,8 @@ and from switches that announce themselves with LLDP. Mark a device as a
 switch with **Edit** to also note which port each device is on, or as an access
 point. Coremon can read the ports of such a switch over SNMP (v3 or v2c, read
 only); **Network → Topology → Switchports** shows all of them, with a
-search.
+search, and **Activity → Connectivity** logs when a port goes down, comes back or
+changes speed.
 
 The agent can also watch for failing disks, degraded ZFS pools and RAID arrays,
 and Proxmox guests without a recent backup. Add these checks on the **Services**

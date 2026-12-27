@@ -42,7 +42,8 @@ type Settings struct {
 	OUIOff             bool     `json:"oui_off,omitempty"`
 	LLDPOff            bool     `json:"lldp_off,omitempty"`
 	SNMPOff            bool     `json:"snmp_off,omitempty"`
-	SNMPMin            int      `json:"snmp_min,omitempty"` // minutes between two readings of a switch; 0 is the default
+	SNMPPortSec        int      `json:"snmp_port_sec,omitempty"` // seconds between two checks of the ports; 0 is the default
+	SNMPMin            int      `json:"snmp_min,omitempty"`      // minutes between two readings of a switch; 0 is the default
 }
 
 var osInfoChoices = []int{3, 14, 30, 90}

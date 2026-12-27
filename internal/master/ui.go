@@ -873,8 +873,8 @@ func (s *Server) handleRetentionPreview(w http.ResponseWriter, r *http.Request) 
 	if days != cur {
 		at = purgeAfterChange(time.Now())
 	}
-	cutoff, audit, jobs := s.purgePreview(days, at)
-	writeJSON(w, map[string]any{"days": days, "at": at.Unix(), "cutoff": cutoff, "audit": audit, "jobs": jobs})
+	cutoff, audit, conn, jobs := s.purgePreview(days, at)
+	writeJSON(w, map[string]any{"days": days, "at": at.Unix(), "cutoff": cutoff, "audit": audit, "conn": conn, "jobs": jobs})
 }
 
 var masterURLRe = regexp.MustCompile(`^https://[A-Za-z0-9.\-\[\]:]+$`)

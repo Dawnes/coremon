@@ -606,7 +606,7 @@ const SUBNAV = {
   devices: () => [['cards', 'Cards'], ['list', 'List'], ['grouping', 'Grouping'], ['apps', 'Applications'], ['map', 'Map']],
   network: () => [['list', 'List'], ['matrix', 'Matrix'], ['macs', 'MAC Addresses'], ...(canChange() ? [['topology', 'Topology'], ['reach', 'Reachabilitizer']] : [])],
   about: () => [['about', 'About'], ['license', 'License']],
-  activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
+  activity: () => [['jobs', 'Jobs'], ['probes', 'Remote Probes'], ['connectivity', 'Connectivity'], ['notifications', 'Notifications'], ['audit', 'Audit log']],
   reporting: () => [['top', 'Top lists'], ['health', 'Health']],
   settings: () => [['general', 'General'], ['upstream', 'Upstream'], ...(canChange() ? [['network', 'Network scan'], ['notifications', 'Notifications']] : []), ...(canChange() ? [['users', 'Users']] : []), ['identity', 'Identity'], ...(canChange() ? [['backups', 'Backups'], ['system', 'System']] : []), ['updates', 'Updates']],
 };
@@ -690,7 +690,7 @@ function route() {
   const [section, sub] = currentRoute();
   const subViews = {
     settings: { general: SettingsGeneral, upstream: SettingsUpstream, network: NetScanPage, notifications: SettingsNotify, updates: SettingsUpdates, users: SettingsUsers, backups: SettingsBackups, system: SettingsSystem, identity: SettingsIdentity },
-    activity: { jobs: Jobs, probes: RemoteProbes, notifications: NotifyLog, audit: Audit },
+    activity: { jobs: Jobs, probes: RemoteProbes, connectivity: Connectivity, notifications: NotifyLog, audit: Audit },
     reporting: { top: TopLists, health: HealthReport },
     devices: { cards: Dashboard, list: DeviceList, grouping: GroupingPage, apps: AppList, map: MapPage },
     network: { list: NetListPage, matrix: NetMapPage, macs: NetMacPage, topology: (p) => (p[1] === 'ports' ? SwitchPortsPage() : NetLLDPPage()), reach: ReachPage },
@@ -857,7 +857,7 @@ const wireBody = (f) => ({ via: f.via.value, via_port: f.via_port.value.trim(), 
 document.addEventListener('change', (e) => {
   const x = e.target, f = x.form;
   if (!f) return;
-  if (x.name === 'snmp' && f.snmpmin) f.snmpmin.disabled = !x.checked;
+  if (x.name === 'snmp' && f.snmpmin) f.snmpmin.disabled = f.portsec.disabled = !x.checked;
   if (x.name === 'sw' && f.swports) f.swports.closest('.swports').hidden = f.swports.disabled = !x.checked;
   if (x.name === 'via' && f.via_port) {
     const box = f.via_port.closest('.viaport');
@@ -3746,7 +3746,7 @@ function LocalPage([id, tab]) {
     return html`
       ${on ? '' : html`<div class="notice blue">${pingNote(L)} Its status comes from its running services: up while at least one is up.${canChange() ? html` ${L.ping_mode === 'paused' ? 'Resume' : 'Add'} the ping on the <a href="#" data-act="tab" data-t="services">Services</a> tab.` : ''}</div>`}
       <div class="panel panel-pad" style="margin-bottom:16px"><div class="facts">${kv.map(([k, v]) => html`<div><div class="k">${k}</div><div class="v">${v}</div></div>`)}</div></div>
-      ${switchPanel(a, st.snmp, st.openPorts)}${apPanel(a, st.ap)}${checkHistory(L, st.hr, true)}${upsGraphs(L, st.hr)}${portsPanel(a)}`;
+      ${switchPanel(a, st.snmp, st.openPorts)}${connPanel(a, st.conn)}${apPanel(a, st.ap)}${checkHistory(L, st.hr, true)}${upsGraphs(L, st.hr)}${portsPanel(a)}`;
   }
   function servicesTab(a, L) {
     const head = html`<div class="row" style="margin-bottom:12px"><span class="muted small">The ping and the services are checked ${L.probe ? html`by the agent <b>${L.probe.name}</b>, on its own schedule` : 'from the master'}.</span>
@@ -3800,11 +3800,13 @@ function LocalPage([id, tab]) {
       try { st.data = await GET('agents/' + id); } catch (e) { if (/not found/.test(e.message)) { location.hash = '#/'; return; } throw e; }
       const ask = st.tab === 'system' && st.data.agent.switch && canChange();
       [st.snmp, st.ap] = await Promise.all([ask ? GET(`locals/${id}/snmp`).catch(() => null) : null, st.tab === 'system' ? apLoad(st.data.agent) : null, st.tab === 'system' ? st.hr.load().catch(() => {}) : null]);
+      st.conn = st.tab === 'system' && st.data.agent.switch ? await GET(`connectivity?switch=${id}`).catch(() => null) : null;
       render();
     },
     acts: {
       ...sacts,
       ...histActs(st.hr),
+      'conn-all': () => { saveFilters('coremon.log.connectivity', { switch: id }); location.hash = '#/activity/connectivity'; },
       'snmp-set': () => snmpModal(st.data.agent, st.snmp, refresh),
       'snmp-read': async () => { await POST(`locals/${id}/snmp/read`); st.snmp.reading = true; render(); setTimeout(refresh, 1500); },
       'snmp-more': (t) => { const p = t.dataset.p; if (!st.openPorts.delete(p)) st.openPorts.add(p); render(); },
@@ -4996,7 +4998,7 @@ function saveFilters(key, f) {
   try { sessionStorage.setItem(key, JSON.stringify(f)); } catch {}
 }
 // selects: [[key, 'All …', (data) => [[value, name], …]], …]
-function logView({ tab, title, sub, ph, path, selects, table, note = () => '', acts = {} }) {
+function logView({ tab, title, sub, ph, path, selects, table, note = () => '', head = () => '', acts = {} }) {
   const key = `coremon.log.${tab}`;
   const st = { f: savedFilters(key), page: 1, until: 0, d: null, seq: 0, timer: 0 };
   const active = () => Object.values(st.f).some(Boolean);
@@ -5032,6 +5034,7 @@ function logView({ tab, title, sub, ph, path, selects, table, note = () => '', a
       $(`#lg-${k}`).classList.toggle('on', !!cur);
     }
     $('#lg-clear').hidden = !active();
+    setHTML($('#lg-head'), head(d));
     setHTML($('#lg'), html`${note(d)}${d.page > 1 && d.fresh ? html`<div class="newbar"><button class="btn sm primary" data-act="lg-go" data-p="1">${icon('up')} ${d.fresh} new — to the first page</button></div>` : ''}
       ${d.entries.length ? html`<div class="panel">${table(d)}</div>${pager(d)}` : html`<div class="panel empty">${d.any && active() ? 'Nothing matches these filters.' : 'Nothing here yet.'}</div>`}`);
   }
@@ -5040,7 +5043,7 @@ function logView({ tab, title, sub, ph, path, selects, table, note = () => '', a
     st,
     interval: 10000,
     mount(el) {
-      el.innerHTML = r(html`${subTabs('activity', tab)}<div class="page-head"><div><h1>${title}</h1><div class="sub">${sub}</div></div></div>
+      el.innerHTML = r(html`${subTabs('activity', tab)}<div class="page-head"><div><h1>${title}</h1><div class="sub">${sub}</div></div><span class="spacer"></span><div id="lg-head"></div></div>
         <div class="toolbar logbar"><input type="search" class="search" id="lg-q" placeholder="${ph}" maxlength="100">
           ${selects.map(([k, all]) => html`<select class="grpsel" id="lg-${k}" aria-label="${all}"><option value="">${all}</option></select>`)}
           <button class="btn ghost sm" id="lg-clear" data-act="lg-clear" hidden>Clear filters</button></div><div id="lg"></div>`);
@@ -5083,6 +5086,50 @@ function Audit() {
         ${d.page === d.pages ? html`<div class="endline" style="padding:12px">Older entries are removed after ${d.retention_days} day${d.retention_days === 1 ? '' : 's'}&nbsp;(<a href="#/settings/general">Settings → General</a>).</div>` : ''}`;
     },
   });
+}
+
+const CONN_KINDS = [['down', 'Down'], ['up', 'Up'], ['brief', 'Short interruptions'], ['speed', 'Speed changed'], ['off', 'Turned off or on'], ['restart', 'Switch restarted']];
+const CONN_COLOR = { down: 'red', up: 'green', brief: 'amber', brief_up: 'amber', speed: 'amber' };
+const connRows = (d, one) => d.entries.map((e) => {
+  const link = (id, name) => (d.names[id] ? html`<a href="#/device/${id}">${d.names[id]}</a>` : name);
+  return html`<tr><td class="muted mono small nowrap">${fmtDate(e.time, true)}</td>${one ? '' : html`<td class="nowrap">${link(e.switch, e.name)}</td>`}
+    <td class="nowrap">${e.port ? html`<span class="plbl">port </span><span class="mono">${e.port}</span>${e.alias ? html` <span class="dim small">${e.alias}</span>` : ''}` : ''}</td>
+    <td class="full"><span class="cdot ${CONN_COLOR[e.kind] || ''}"></span>${e.text}</td><td>${e.dev || e.dev_name ? link(e.dev, e.dev_name) : ''}</td></tr>`;
+});
+const connHead = (one) => html`<thead><tr><th>Time</th>${one ? '' : html`<th>Switch</th>`}<th>Port</th><th>Change</th><th>Device</th></tr></thead>`;
+function Connectivity() {
+  const v = logView({
+    tab: 'connectivity', title: 'Connectivity', sub: 'Changes on the ports of your switches', ph: 'Search port, device, switch…', path: 'connectivity',
+    selects: [
+      ['switch', 'All switches', (d) => namesSorted(d.switches)],
+      ['kind', 'All changes', () => [...CONN_KINDS]],
+      ['days', 'All dates', () => [...LOG_PERIODS]],
+    ],
+    note: (d) => html`<div class="notice blue small" style="margin-bottom:14px">${d.off ? html`SNMP is switched off, so no changes are logged. <a href="#/settings/general">Settings → General</a>`
+      : d.read ? `Check interval is ${d.interval}.`
+        : html`This page needs SNMP. Open a switch and choose <b>Set up SNMP</b>.`}</div>`,
+    head: (d) => (d.off || !d.read ? '' : ifChange(html`<button class="btn" data-act="conn-check">${icon('refresh')} Check now</button>`)),
+    acts: {
+      'conn-check': async (t) => {
+        t.disabled = true;
+        try {
+          const x = await POST('connectivity/check');
+          await v.refresh();
+          if (x.failed.length) toast(`No answer from ${x.failed.join(', ')}`, 'err');
+          else toast(x.checked ? 'Ports checked' : 'All switches are in maintenance', x.checked ? 'ok' : '');
+        } finally { t.disabled = false; }
+      },
+    },
+    table: (d) => html`<table class="tbl logtbl">${connHead()}<tbody>${connRows(d)}</tbody></table>
+      ${d.page === d.pages ? html`<div class="endline" style="padding:12px">Older entries are removed after ${d.retention_days} day${d.retention_days === 1 ? '' : 's'}&nbsp;(<a href="#/settings/general">Settings → General</a>).</div>` : ''}`,
+  });
+  return v;
+}
+function connPanel(a, d) {
+  if (!a.switch || !d || !(d.entries.length || (d.switches[a.id] && !d.off))) return '';
+  return html`<div class="panel panel-pad" style="margin-bottom:16px"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Latest port changes</h2><span class="spacer"></span>
+      ${d.entries.length ? html`<button class="btn sm" data-act="conn-all">Show all</button>` : ''}</div>
+    ${d.entries.length ? html`<table class="tbl logtbl">${connHead(true)}<tbody>${connRows({ ...d, entries: d.entries.slice(0, 10) }, true)}</tbody></table>` : html`<div class="dim small">No changes yet. The ports are checked ${d.every}.</div>`}</div>`;
 }
 
 function settingsHead(sub, title, desc) {
@@ -6784,8 +6831,8 @@ function SettingsGeneral() {
     const p = await GET('retention?days=' + days).catch(() => null);
     if (!p || +f.ret.value !== days) return;
     const changed = days !== st.saved;
-    const what = p.audit || p.jobs
-      ? html`<b>${p.audit}</b> audit entr${p.audit === 1 ? 'y' : 'ies'} and <b>${p.jobs}</b> job${p.jobs === 1 ? '' : 's'} (with their output) from before ${fmtDate(p.cutoff)}`
+    const what = p.audit || p.jobs || p.conn
+      ? html`<b>${p.audit}</b> audit entr${p.audit === 1 ? 'y' : 'ies'}, <b>${p.conn}</b> port change${p.conn === 1 ? '' : 's'} and <b>${p.jobs}</b> job${p.jobs === 1 ? '' : 's'} (with their output) from before ${fmtDate(p.cutoff)}`
       : html`nothing (no entries from before ${fmtDate(p.cutoff)})`;
     setHTML(info, changed
       ? html`<div class="notice" style="margin:0">After saving, the first cleanup with ${days} day${days === 1 ? '' : 's'} runs at <b>${fmtDate(p.at)}</b> and removes ${what}.</div>`
@@ -6935,7 +6982,10 @@ function SettingsGeneral() {
             <label class="minisw swsel">Read switches (SNMP)<input type="checkbox" name="snmp" ${s.snmp_off ? '' : 'checked'}><span class="track"></span><span class="on">On</span><span class="off">Off</span></label>
             <label class="field">Read every<select name="snmpmin" ${s.snmp_off ? 'disabled' : ''}>
               ${[5, 15, 30, 60, 180, 720, 1440].map((n) => html`<option value="${n}" ${n === (s.snmp_min || 15) ? 'selected' : ''}>${NET_IV[n]}${n === 15 ? ' (default)' : ''}</option>`)}</select></label>
-            <div class="dim small">The ports of the switches you set up SNMP for, and what is connected to them. When off, no switch is read and the ports are not shown; the SNMP settings of the switches are kept.</div>`)}
+            <div class="dim small">The ports of the switches you set up SNMP for, and what is connected to them. When off, no switch is read and the ports are not shown; the SNMP settings of the switches are kept.</div>
+            <label class="field">Check ports every<select name="portsec" ${s.snmp_off ? 'disabled' : ''}>
+              ${[[30, '30 seconds'], [60, '1 minute (default)'], [300, '5 minutes'], [600, '10 minutes']].map(([n, t]) => html`<option value="${n}" ${n === (s.snmp_port_sec || 60) ? 'selected' : ''}>${t}</option>`)}</select></label>
+            <div class="dim small">A small check of only the state of the ports, for Activity → Connectivity.</div>`)}
         ${block('lookups', 'Online lookups', 'What the master fetches from the internet, and how often', html`
             <label class="field">Look up OS support dates<select name="osinfo">
               ${(d.os_info_choices || [3, 14, 30, 90]).map((n) => html`<option value="${n}" ${n === s.os_info_days ? 'selected' : ''}>every ${n} days${n === 14 ? ' (default)' : ''}</option>`)}</select></label>
@@ -6948,7 +6998,7 @@ function SettingsGeneral() {
             <label class="checkrow"><input type="checkbox" name="oui" ${s.oui_off ? '' : 'checked'}> Download the list of network card vendors (IEEE), weekly</label>
             <div id="oui-box"></div>`)}
         ${block('history', 'History & display', 'What is kept, and what is shown in addition', html`
-            <label class="field">Keep audit log and job history<span class="range"><input type="range" name="ret" min="${L.retention_min}" max="${L.retention_max}" step="1" value="${s.retention_days}"><b id="ret-val"></b></span></label>
+            <label class="field">Keep audit log, connectivity and job history<span class="range"><input type="range" name="ret" min="${L.retention_min}" max="${L.retention_max}" step="1" value="${s.retention_days}"><b id="ret-val"></b></span></label>
             <div class="dim small" id="ret-info"></div>
             <label class="field">Keep services history<span class="range"><input type="range" name="chist" min="${L.check_history_min}" max="${L.check_history_max}" step="1" value="${s.check_history_days}"><b id="chist-val"></b></span></label>
             <div class="dim small">The up/down history, round-trip times and disk, memory and load readings shown on the device pages, in full detail. ${L.check_history_min}–${L.check_history_max} days, default 7. Not part of backups.</div>
@@ -7055,7 +7105,7 @@ function SettingsGeneral() {
         if (res.ui_port_error) toast(res.ui_port_error, 'err');
         else toast('Website & sign-in settings saved', 'ok');
       },
-      'save-lldp': async (f) => { await POST('settings/lldp', { lldp: f.lldp.checked, snmp: f.snmp.checked, snmp_min: +f.snmpmin.value }); toast('Network layout settings saved', 'ok'); },
+      'save-lldp': async (f) => { await POST('settings/lldp', { lldp: f.lldp.checked, snmp: f.snmp.checked, snmp_min: +f.snmpmin.value, snmp_port_sec: +f.portsec.value }); toast('Network layout settings saved', 'ok'); },
       'save-security': async (f) => {
         const hours = +f.hours.value, was = st.d.settings.session_hours;
         const since = was * 3600 - (signOut.at - Date.now()) / 1000;

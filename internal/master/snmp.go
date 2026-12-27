@@ -56,6 +56,7 @@ const (
 	oidSysDescr  = ".1.3.6.1.2.1.1.1.0"
 	oidSysObject = ".1.3.6.1.2.1.1.2.0"
 	oidSysName   = ".1.3.6.1.2.1.1.5.0"
+	oidSysUpTime = ".1.3.6.1.2.1.1.3.0"
 
 	oidIfDescr  = ".1.3.6.1.2.1.2.2.1.2"
 	oidIfType   = ".1.3.6.1.2.1.2.2.1.3"
@@ -63,6 +64,7 @@ const (
 	oidIfMAC    = ".1.3.6.1.2.1.2.2.1.6"
 	oidIfAdmin  = ".1.3.6.1.2.1.2.2.1.7"
 	oidIfOper   = ".1.3.6.1.2.1.2.2.1.8"
+	oidIfChange = ".1.3.6.1.2.1.2.2.1.9"
 	oidIfName   = ".1.3.6.1.2.1.31.1.1.1.1"
 	oidIfHigh   = ".1.3.6.1.2.1.31.1.1.1.15"
 	oidIfAlias  = ".1.3.6.1.2.1.31.1.1.1.18"
@@ -359,6 +361,55 @@ func (cl *snmpClient) ports(d *swData) (map[int]*swPort, error) {
 	}
 	numberPorts(ports)
 	return ports, nil
+}
+
+// checkPorts only asks for the state of the ports.
+func (c *snmpCfg) checkPorts(ctx context.Context, addr string, noBulk bool) (*portCheck, bool, error) {
+	cl, err := c.dial(ctx, addr, "")
+	if err != nil {
+		return nil, noBulk, err
+	}
+	defer cl.close()
+	cl.noBulk = noBulk
+	sys, err := cl.get(oidSysUpTime)
+	if err != nil {
+		return nil, noBulk, err
+	}
+	p := &portCheck{at: time.Now(), uptime: uint32(pduInt(sys[oidSysUpTime])), ports: map[int]portNow{}}
+	column := func(root string, f func(n *portNow, v gosnmp.SnmpPDU)) error {
+		return cl.walk(root, func(idx string, v gosnmp.SnmpPDU) {
+			i, err := strconv.Atoi(idx)
+			n, ok := p.ports[i]
+			if err != nil || (!ok && root != oidIfOper) || len(p.ports) >= maxSNMPPorts && !ok {
+				return
+			}
+			f(&n, v)
+			p.ports[i] = n
+		})
+	}
+	speeds := false
+	for _, x := range []struct {
+		oid string
+		f   func(n *portNow, v gosnmp.SnmpPDU)
+	}{
+		{oidIfOper, func(n *portNow, v gosnmp.SnmpPDU) { n.Up = pduInt(v) == 1 }},
+		{oidIfAdmin, func(n *portNow, v gosnmp.SnmpPDU) { n.Off = pduInt(v) == 2 }},
+		{oidIfChange, func(n *portNow, v gosnmp.SnmpPDU) { n.Changed = uint32(pduInt(v)) }},
+		{oidIfHigh, func(n *portNow, v gosnmp.SnmpPDU) {
+			n.Speed = pduInt(v)
+			speeds = speeds || n.Speed > 0
+		}},
+	} {
+		if err := column(x.oid, x.f); err != nil {
+			return nil, cl.noBulk, err
+		}
+	}
+	if !speeds {
+		if err := column(oidIfSpeed, func(n *portNow, v gosnmp.SnmpPDU) { n.Speed = pduInt(v) / 1000000 }); err != nil {
+			return nil, cl.noBulk, err
+		}
+	}
+	return p, cl.noBulk, nil
 }
 
 var (

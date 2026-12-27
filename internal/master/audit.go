@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
+// auditLog is a file with one entry per line, also used for Activity > Connectivity.
 type auditLog struct {
 	mu   sync.Mutex
 	path string
@@ -47,7 +49,11 @@ func (a *auditLog) writeJob(actor, ip, action string, ag *Agent, detail string, 
 
 func (a *auditLog) add(e auditEntry) {
 	e.Time = time.Now().Unix()
-	b, _ := json.Marshal(e)
+	a.append(e)
+}
+
+func (a *auditLog) append(v any) {
+	b, _ := json.Marshal(v)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	f, err := os.OpenFile(a.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -69,13 +75,13 @@ func (a *auditLog) list(agentID, actor string, limit int) []auditEntry {
 	return all[:min(limit, len(all))]
 }
 
-func (a *auditLog) read(agentID, actor string) []auditEntry {
+// newest returns the lines, the last one first.
+func (a *auditLog) newest() [][]byte {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	out := []auditEntry{}
 	f, err := os.Open(a.path)
 	if err != nil {
-		return out
+		return nil
 	}
 	defer f.Close()
 	st, _ := f.Stat()
@@ -89,9 +95,15 @@ func (a *auditLog) read(agentID, actor string) []auditEntry {
 	if off > 0 && len(lines) > 0 {
 		lines = lines[1:]
 	}
-	for i := len(lines) - 1; i >= 0; i-- {
+	slices.Reverse(lines)
+	return lines
+}
+
+func (a *auditLog) read(agentID, actor string) []auditEntry {
+	out := []auditEntry{}
+	for _, l := range a.newest() {
 		var e auditEntry
-		if json.Unmarshal(lines[i], &e) != nil {
+		if json.Unmarshal(l, &e) != nil {
 			continue
 		}
 		if agentID != "" && !e.about(agentID) {

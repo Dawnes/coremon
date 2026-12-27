@@ -365,6 +365,7 @@ func (s *Server) restore(p *preparedRestore, who, ip string) error {
 		return fmt.Errorf("before-restore backup: %w", err)
 	}
 	merged := mergeAudit(p.files["audit.jsonl"], files["audit.jsonl"])
+	conn := mergeAudit(p.files[connFile], files[connFile])
 	// From here on the in-memory state must not overwrite the restored file.
 	s.st.mu.Lock()
 	s.st.frozen = true
@@ -381,7 +382,7 @@ func (s *Server) restore(p *preparedRestore, who, ip string) error {
 		path := filepath.Join(s.cfg.DataDir, f.name)
 		b, ok := p.files[f.name]
 		switch {
-		case f.name == "audit.jsonl":
+		case f.name == "audit.jsonl" || f.name == connFile:
 			continue
 		case ok:
 			if isAtRest(f.name) {
@@ -398,6 +399,11 @@ func (s *Server) restore(p *preparedRestore, who, ip string) error {
 	s.audit.mu.Lock()
 	err = writeAtomic(s.audit.path, merged)
 	s.audit.mu.Unlock()
+	if err == nil {
+		s.conn.mu.Lock()
+		err = writeAtomic(s.conn.path, conn)
+		s.conn.mu.Unlock()
+	}
 	if err != nil {
 		return err
 	}
