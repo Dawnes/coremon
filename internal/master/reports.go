@@ -35,6 +35,7 @@ type repDay struct {
 	Boots int   `json:"boots,omitempty"`
 	Up    int64 `json:"up,omitempty"`   // seconds
 	Down  int64 `json:"down,omitempty"` // seconds
+	Off   int64 `json:"off,omitempty"`  // seconds, for a device that can be switched off
 
 	Outs    int   `json:"outs,omitempty"`    // outages that began this day
 	Long    int64 `json:"long,omitempty"`    // longest outage so far, seconds
@@ -232,6 +233,7 @@ type topRow struct {
 	Group   string `json:"group"`
 	Agent   bool   `json:"agent"`
 	HasData bool   `json:"has_data"`
+	CanOff  bool   `json:"can_be_off,omitempty"`
 	topSums
 	SecDays int `json:"sec_days"` // days with security updates open
 }
@@ -243,6 +245,8 @@ type topSums struct {
 	Boots   int    `json:"boots"`
 	Up      int64  `json:"up"`
 	Down    int64  `json:"down"`
+	On      int64  `json:"on"`  // instead of up and down, for a
+	Off     int64  `json:"off"` // device that can be switched off
 	Outs    int    `json:"outs"`
 	Long    int64  `json:"long"`
 	SvcUp   int64  `json:"svc_up"`
@@ -251,10 +255,20 @@ type topSums struct {
 	Jobs    int    `json:"jobs"`
 }
 
-func (t *topSums) add(c *repDay) {
+// usage: the day of a device that can be switched off. Time on is no uptime,
+// and time off no outage, also from before it was marked.
+func (c *repDay) usage() (on, off int64) { return c.Up, c.Off + c.Down }
+
+func (t *topSums) add(c *repDay, canBeOff bool) {
 	t.Recv += c.Recv
 	t.Inst += c.Inst
 	t.Boots += c.Boots
+	t.Jobs += c.Jobs
+	if canBeOff {
+		on, off := c.usage()
+		t.On, t.Off = t.On+on, t.Off+off
+		return
+	}
 	t.Up += c.Up
 	t.Down += c.Down
 	t.Outs += c.Outs
@@ -262,7 +276,6 @@ func (t *topSums) add(c *repDay) {
 	t.SvcUp += c.SvcUp
 	t.SvcDown += c.SvcDown
 	t.SvcOuts += c.SvcOuts
-	t.Jobs += c.Jobs
 }
 
 // reportPeriod turns a named period into first and last day; today is in the
@@ -318,11 +331,11 @@ func (s *Server) handleTopLists(w http.ResponseWriter, r *http.Request) {
 	rows := []topRow{}
 	for _, a := range s.st.st.Agents {
 		if a.Status != StatusPending {
-			rows = append(rows, topRow{ID: a.ID, Name: a.Name, Group: gname[a.GroupID], Agent: true})
+			rows = append(rows, topRow{ID: a.ID, Name: a.Name, Group: gname[a.GroupID], Agent: true, CanOff: a.CanBeOff})
 		}
 	}
 	for _, l := range s.st.st.Locals {
-		rows = append(rows, topRow{ID: l.ID, Name: l.Name, Group: gname[l.GroupID]})
+		rows = append(rows, topRow{ID: l.ID, Name: l.Name, Group: gname[l.GroupID], CanOff: l.CanBeOff})
 	}
 	s.st.mu.Unlock()
 	days := []*topSums{}
@@ -342,9 +355,9 @@ func (s *Server) handleTopLists(w http.ResponseWriter, r *http.Request) {
 			if x == nil {
 				continue
 			}
-			x.add(c)
+			x.add(c, rows[i].CanOff)
 			rows[i].HasData = true
-			rows[i].add(c)
+			rows[i].add(c, rows[i].CanOff)
 			if c.Sec > 0 {
 				rows[i].SecDays++
 			}

@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"slices"
 	"strconv"
@@ -20,9 +21,13 @@ const (
 	portCheckDefault = 60 // seconds
 	portCheckTime    = 25 * time.Second
 	portChecksAtOnce = 8
+	firstCheckWait   = 30 * time.Second // after the first full scan of a switch
 )
 
-var portCheckChoices = []int{30, 60, 300, 600}
+// A device that just came up is not in the lists of the switch at once.
+var connNameWaits = []time.Duration{30 * time.Second, time.Minute}
+
+var portCheckChoices = []int{30, 60, 120, 180, 300, 600, 900}
 
 const (
 	connDown    = "down"
@@ -62,6 +67,7 @@ type connEntry struct {
 	About   bool   `json:"about,omitempty"`
 	Dev     string `json:"dev,omitempty"` // the only device on the port
 	DevName string `json:"dev_name,omitempty"`
+	MAC     string `json:"mac,omitempty"` // when the device has no name
 }
 
 func (s *Server) portCheckSec() int { return cmp.Or(s.st.st.Settings.SNMPPortSec, portCheckDefault) }
@@ -260,12 +266,12 @@ func (s *Server) portCheckTick(now time.Time) {
 		return
 	}
 	every := time.Duration(s.portCheckSec()) * time.Second
-	s.startPortChecks(now, now.Add(time.Second-every))
+	s.startPortChecks(now, now.Add(time.Second-every), false)
 }
 
 // startPortChecks checks the switches not asked since then, and returns the
-// ones still to be done. Needs st.mu.
-func (s *Server) startPortChecks(now, since time.Time) (left []string) {
+// ones still to be done. By hand there is no wait for the first one. Needs st.mu.
+func (s *Server) startPortChecks(now, since time.Time, byHand bool) (left []string) {
 	s.snmp.mu.Lock()
 	defer s.snmp.mu.Unlock()
 	busy := 0
@@ -278,6 +284,9 @@ func (s *Server) startPortChecks(now, since time.Time) (left []string) {
 		x := s.snmp.m[id]
 		d, err := s.snmpDev(id)
 		if err != nil || d.Maint != nil || x == nil || x.data == nil || x.addr != d.Address || (!x.checking && x.asked.After(since)) {
+			continue
+		}
+		if !byHand && x.asked.IsZero() && now.Before(x.okAt.Add(firstCheckWait)) {
 			continue
 		}
 		left = append(left, id)
@@ -303,7 +312,7 @@ func (s *Server) handleConnCheck(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "SNMP is turned off in the settings", http.StatusConflict)
 			return
 		}
-		left := s.startPortChecks(time.Now(), start.Add(-time.Nanosecond))
+		left := s.startPortChecks(time.Now(), start.Add(-time.Nanosecond), true)
 		if len(left) == 0 || ctx.Err() != nil {
 			break // still locked
 		}
@@ -333,11 +342,12 @@ func (s *Server) handleConnCheck(w http.ResponseWriter, r *http.Request) {
 func (s *Server) checkPorts(id string, x *snmpState, cfg snmpCfg, noBulk bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), portCheckTime)
 	defer cancel()
+	from := time.Now()
 	c, noBulk, err := cfg.checkPorts(ctx, x.addr, noBulk)
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
 	s.snmp.mu.Lock()
-	x.checking, x.silent = false, err != nil
+	x.checking, x.silent, x.quick = false, err != nil, newScanTime(from, err)
 	if err == nil {
 		x.noBulk = noBulk
 	}
@@ -361,8 +371,12 @@ func (s *Server) portNext(now time.Time) (next time.Time) {
 		if err != nil || d.Maint != nil {
 			continue
 		}
-		at := now
-		if x := s.snmpData(id); !x.asked.IsZero() {
+		x := s.snmpData(id)
+		at := x.okAt.Add(firstCheckWait)
+		if x.okAt.IsZero() {
+			at = now.Add(firstCheckWait)
+		}
+		if !x.asked.IsZero() {
 			at = x.asked.Add(time.Duration(s.portCheckSec()) * time.Second)
 		}
 		if next.IsZero() || at.Before(next) {
@@ -374,18 +388,133 @@ func (s *Server) portNext(now time.Time) (next time.Time) {
 
 // noteConn needs st.mu.
 func (s *Server) noteConn(d *LocalDevice, found []connEntry) {
-	alone := map[string]snmpPortDev{}
-	for _, p := range s.snmpViewOf(d.ID, maxPortShown).Ports {
-		if x := p.onlyDevice(); x != nil {
-			alone[p.Name] = *x
-		}
+	ports := map[string]*snmpPortView{}
+	view := s.snmpViewOf(d.ID, maxPortShown).Ports
+	for i := range view {
+		ports[view[i].Name] = &view[i]
 	}
+	var ups []connEntry
 	for _, e := range found {
 		e.Switch, e.Name = d.ID, d.Name
-		if e.Port != "" {
-			e.Dev, e.DevName = alone[e.Port].ID, alone[e.Port].Name
+		if p := ports[e.Port]; p != nil {
+			e.setDevice(p.onlyDevice())
 		}
 		s.conn.append(e)
+		if e.cameUp() {
+			ups = append(ups, e)
+		}
+	}
+	if x := s.snmp.state(d.ID); x != nil && len(ups) > 0 {
+		go s.nameConn(d.ID, x, ups, s.newLookup(d, ups))
+	}
+	s.followPorts(d.ID, found)
+}
+
+func (e *connEntry) cameUp() bool {
+	return e.Kind == connUp || e.Kind == connBrief || e.Kind == connOn
+}
+
+func (e *connEntry) setDevice(x *snmpPortDev) {
+	e.Dev, e.DevName, e.MAC = "", "", ""
+	if x == nil {
+		return
+	}
+	if e.Dev, e.DevName = x.ID, x.Name; x.Name == "" {
+		e.MAC = x.MAC
+	}
+}
+
+// nameConn: the last full reading is from before these ports came up, so it asks
+// the switch again which device is on them.
+func (s *Server) nameConn(id string, x *snmpState, ups []connEntry, l *lookup) {
+	for _, wait := range connNameWaits {
+		time.Sleep(wait)
+		s.st.mu.Lock()
+		cfg := s.st.st.SNMP[id]
+		d, err := s.snmpDev(id)
+		if cfg == nil || err != nil || d.Maint != nil || s.st.st.Settings.SNMPOff || s.snmp.state(id) != x {
+			s.lookupState(l, JobCancelled)
+			s.st.mu.Unlock()
+			return
+		}
+		c, st := *cfg, s.snmpData(id)
+		if st.data == nil {
+			s.lookupState(l, JobCancelled)
+			s.st.mu.Unlock()
+			return
+		}
+		s.lookupState(l, JobRunning)
+		s.st.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), snmpReadTime)
+		data, err := c.readDevices(ctx, x.addr, st.data, st.noBulk)
+		cancel()
+		if err != nil {
+			s.st.mu.Lock()
+			s.lookupState(l, JobQueued)
+			s.st.mu.Unlock()
+			continue
+		}
+		s.noteSeen(id, data)
+
+		s.st.mu.Lock()
+		s.snmp.mu.Lock()
+		if x.data == st.data { // no full reading in the meantime
+			x.data = data
+		}
+		s.snmp.mu.Unlock()
+		view := s.snmpViewOf(id, maxPortShown).Ports
+		s.st.mu.Unlock()
+		var named, left []connEntry
+		for _, e := range ups {
+			i := slices.IndexFunc(view, func(p snmpPortView) bool { return p.Name == e.Port })
+			if i < 0 || len(view[i].Devices) == 0 {
+				left = append(left, e)
+				continue
+			}
+			e.setDevice(view[i].onlyDevice())
+			named = append(named, e)
+		}
+		s.renameConn(named)
+		ups = left
+		s.st.mu.Lock()
+		l.note(named)
+		if len(ups) > 0 {
+			s.lookupState(l, JobQueued)
+			s.st.mu.Unlock()
+			continue
+		}
+		s.lookupState(l, JobSuccess)
+		s.st.mu.Unlock()
+		return
+	}
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	if l.read {
+		s.lookupState(l, JobSuccess)
+	} else {
+		s.lookupState(l, JobFailed)
+	}
+}
+
+func (s *Server) renameConn(named []connEntry) {
+	if len(named) == 0 {
+		return
+	}
+	err := s.conn.edit(func(l []byte) []byte {
+		var e connEntry
+		if json.Unmarshal(l, &e) != nil {
+			return nil
+		}
+		for _, n := range named {
+			if e.Switch == n.Switch && e.Port == n.Port && e.Time == n.Time && e.Kind == n.Kind && (e.Dev != n.Dev || e.DevName != n.DevName || e.MAC != n.MAC) {
+				b, _ := json.Marshal(n)
+				return b
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("connectivity: %v", err)
 	}
 }
 
@@ -402,7 +531,7 @@ func (p *snmpPortView) onlyDevice() *snmpPortDev {
 		}
 		one = x
 	}
-	if one == nil || one.Name == "" || p.More > 0 {
+	if one == nil || p.More > 0 {
 		return nil
 	}
 	return one
@@ -447,7 +576,7 @@ func (s *Server) handleConnectivity(w http.ResponseWriter, r *http.Request) {
 	f := readLogFilter(q, time.Now())
 	p := pageOf(f, all, func(e *connRow) int64 { return e.Time }, func(e *connRow) bool {
 		return (sw == "" || e.Switch == sw) && (kind == "" || connGroup(e.Kind) == kind) &&
-			f.has("port "+e.Port, e.Alias, e.Text, e.Name, names[e.Switch], e.DevName, names[e.Dev])
+			f.has("port "+e.Port, e.Alias, e.Text, e.Name, names[e.Switch], e.DevName, names[e.Dev], e.MAC)
 	})
 	writeJSON(w, struct {
 		logPage[connRow]

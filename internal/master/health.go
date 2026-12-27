@@ -138,7 +138,7 @@ func (s *Server) tickUptime(now time.Time, secs int64) {
 	r := &s.rep
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	mark := func(id string, maint, known, up bool, since int64, ch *Checks) {
+	mark := func(id string, maint, canBeOff, known, up bool, since int64, ch *Checks) {
 		if maint {
 			if d := r.f.Devices[id]; d != nil {
 				d.DownSince, d.SvcDown = 0, nil
@@ -149,7 +149,10 @@ func (s *Server) tickUptime(now time.Time, secs int64) {
 		if known {
 			c := r.day(id, day)
 			r.dirty = true
-			if up {
+			if canBeOff && !up {
+				c.Off += secs
+				d.DownSince = 0
+			} else if up {
 				c.Up += secs
 				d.DownSince = 0
 			} else {
@@ -164,7 +167,10 @@ func (s *Server) tickUptime(now time.Time, secs int64) {
 				c.Long = max(c.Long, t-d.DownSince)
 			}
 		}
-		if ch == nil {
+		if canBeOff {
+			d.SvcDown = nil
+		}
+		if ch == nil || canBeOff {
 			return
 		}
 		was := d.SvcDown
@@ -191,11 +197,11 @@ func (s *Server) tickUptime(now time.Time, secs int64) {
 	}
 	for _, a := range s.st.st.Agents {
 		if a.Status != StatusPending && !a.Removing {
-			mark(a.ID, a.Maint != nil, true, s.online(a, t), a.LastSeen, a.Checks)
+			mark(a.ID, a.Maint != nil, a.CanBeOff, true, s.online(a, t), a.LastSeen, a.Checks)
 		}
 	}
 	for _, l := range s.st.st.Locals {
-		mark(l.ID, l.Maint != nil, l.pinging() && l.Checked, l.Up, l.Since, &l.Checks)
+		mark(l.ID, l.Maint != nil, l.CanBeOff, l.pinging() && l.Checked, l.Up, l.Since, &l.Checks)
 	}
 }
 
@@ -512,7 +518,7 @@ type healthRow struct {
 	ID    string                    `json:"id"`
 	Name  string                    `json:"name"`
 	Group string                    `json:"group"`
-	Days  string                    `json:"days"` // per day "r", "a", "g" or "-" (no data)
+	Days  string                    `json:"days"` // per day "r", "a", "g", "o" (off) or "-" (no data)
 	Why   map[string][]healthReason `json:"why"`
 }
 
@@ -627,7 +633,7 @@ func (s *Server) healthOver(from, to, now time.Time) *healthReport {
 	sums, first := make([]healthTrend, len(days)), len(days)
 	s.rep.mu.Lock()
 	defer s.rep.mu.Unlock()
-	row := func(id, name, gid string, agent bool) *repDev {
+	row := func(id, name, gid string, agent, canBeOff bool) *repDev {
 		d := s.rep.f.Devices[id]
 		if d == nil {
 			d = &repDev{}
@@ -649,6 +655,14 @@ func (s *Server) healthOver(from, to, now time.Time) *healthReport {
 			c := d.Days[k]
 			b[i] = '-'
 			if c != nil {
+				if canBeOff {
+					if on, off := c.usage(); on > 0 {
+						b[i] = 'g'
+					} else if off > 0 {
+						b[i] = 'o'
+					}
+					continue
+				}
 				if why := c.reasons(); len(why) > 0 {
 					b[i], h.Why[k] = why[0].Level[0], why
 				} else if c.Seen || (!agent && c.Up > 0) {
@@ -658,7 +672,7 @@ func (s *Server) healthOver(from, to, now time.Time) *healthReport {
 					had = c
 				}
 			}
-			if had != nil {
+			if had != nil && !canBeOff {
 				first = min(first, i)
 				sums[i].Sec += had.Sec
 				sums[i].Crit += had.Crit
@@ -674,7 +688,7 @@ func (s *Server) healthOver(from, to, now time.Time) *healthReport {
 		if a.Status == StatusPending || a.Removing {
 			continue
 		}
-		d := row(a.ID, a.Name, a.GroupID, true)
+		d := row(a.ID, a.Name, a.GroupID, true, a.CanBeOff)
 		use := healthLoad{ID: a.ID, Name: a.Name}
 		if a.Checks != nil {
 			for _, sv := range a.Checks.Services {
@@ -700,7 +714,7 @@ func (s *Server) healthOver(from, to, now time.Time) *healthReport {
 		}
 	}
 	for _, l := range s.st.st.Locals {
-		row(l.ID, l.Name, l.GroupID, false)
+		row(l.ID, l.Name, l.GroupID, false, l.CanBeOff)
 	}
 	for i := first; i < len(days); i++ {
 		sums[i].Day = days[i]

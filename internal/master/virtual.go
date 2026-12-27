@@ -130,6 +130,7 @@ func (s *Server) handleVirtualCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var err error
+	req.CanBeOff = nil
 	if v.wiring, err = s.newWire(v.wiring, "", v.Via, req.wireReq); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -162,6 +163,7 @@ func (s *Server) handleVirtualUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	req.CanBeOff = nil
 	wire, err := s.newWire(v.wiring, v.Via, n.Via, req.wireReq)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

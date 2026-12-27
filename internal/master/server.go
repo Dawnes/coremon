@@ -104,6 +104,7 @@ type Server struct {
 	net           netScanState
 	ports         portState
 	snmp          snmpStates
+	follow        followStates
 	ov            ovCache
 	health        healthCache
 	forms         *formbox.Box
@@ -449,6 +450,7 @@ func (s *Server) routes() http.Handler {
 	change("POST /api/ui/network/scan/now", s.handleNetScanNow)
 	change("POST /api/ui/devices/{id}/ports/scan", s.handlePortScanNow)
 	change("POST /api/ui/network/ports/now", s.handlePortScanAll)
+	change("GET /api/ui/network/mac", s.handleKnownMAC)
 	change("GET /api/ui/locals/{id}/snmp", s.handleSNMPGet)
 	change("POST /api/ui/locals/{id}/snmp", s.handleSNMPSave)
 	change("POST /api/ui/locals/{id}/snmp/read", s.handleSNMPRead)
@@ -516,6 +518,8 @@ func (s *Server) routes() http.Handler {
 	change("POST /api/ui/settings/{block}", s.handleSettingsBlock)
 	view("GET /api/ui/audit", s.handleAudit)
 	view("GET /api/ui/connectivity", s.handleConnectivity)
+	view("GET /api/ui/snmp/scans", s.handleScans)
+	change("POST /api/ui/snmp/scan", s.handleScanNow)
 	change("POST /api/ui/connectivity/check", s.handleConnCheck)
 	view("GET /api/ui/releases", s.handleReleases)
 	view("GET /api/ui/apps", s.handleAppInventory)

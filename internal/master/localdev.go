@@ -28,7 +28,8 @@ type LocalDevice struct {
 	Maint *Maintenance `json:"maint,omitempty"`
 	Via   string       `json:"via,omitempty"`
 	wiring
-	Sev map[string]int `json:"sev,omitempty"` // notification severity per event; none: the group's
+	FollowMAC string         `json:"follow_mac,omitempty"` // its address changes, this does not (follow.go)
+	Sev       map[string]int `json:"sev,omitempty"`        // notification severity per event; none: the group's
 }
 
 const (
@@ -316,6 +317,9 @@ type localView struct {
 	Stats     []statView    `json:"stats,omitempty"`    // disk, memory and CPU load in that order, when added
 
 	Probe *localProbeView `json:"probe,omitempty"` // checked by an agent instead of the master
+
+	FollowMAC string      `json:"follow_mac,omitempty"`
+	Taken     *ipConflict `json:"taken,omitempty"` // its new address, which belongs to another device
 }
 
 type svcFailView struct {
@@ -390,6 +394,12 @@ func (s *Server) localDeviceView(d *LocalDevice, full bool) agentView {
 			lv.PointsTo = &ipConflict{IP: d.Resolved, ID: id, Name: name}
 		}
 	}
+	lv.FollowMAC = d.FollowMAC
+	s.follow.mu.Lock()
+	if x, ok := s.follow.taken[d.ID]; ok && d.FollowMAC != "" {
+		lv.Taken = &x
+	}
+	s.follow.mu.Unlock()
 	v.Conflicts = s.localConflicts(d)
 	s.setVia(&v, d.Via, d.Maint == nil && lv.Checked && !lv.Up, full)
 	v.DevState = v.state()
@@ -747,6 +757,7 @@ func (s *Server) handleLocalCreate(w http.ResponseWriter, r *http.Request) {
 		Probe   string `json:"probe"`
 		Via     string `json:"via"`
 		wireReq
+		followReq
 	}
 	if !readJSON(w, r, &req, 4096) {
 		return
@@ -791,6 +802,10 @@ func (s *Server) handleLocalCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		d.Probe = req.Probe
 	}
+	if d.FollowMAC, code, err = s.newFollow(d.ID, ip, d.Probe, "", req.followReq); err != nil {
+		http.Error(w, err.Error(), code)
+		return
+	}
 	d.Order = s.st.nextOrder(d.GroupID)
 	s.st.st.Locals[d.ID] = d
 	s.st.markDirty()
@@ -799,6 +814,9 @@ func (s *Server) handleLocalCreate(w http.ResponseWriter, r *http.Request) {
 		detail += ", connected via " + s.viaName(d.Via)
 	}
 	detail += d.detail()
+	if d.FollowMAC != "" {
+		detail += ", follows MAC address " + d.FollowMAC
+	}
 	s.writeLocalAudit(r, "device.local_added", d, detail)
 	s.probeSyncAll(time.Now())
 	writeJSON(w, s.localDeviceView(d, false))
@@ -812,6 +830,7 @@ func (s *Server) handleLocalUpdate(w http.ResponseWriter, r *http.Request) {
 		Probe   *string `json:"probe"`
 		Via     *string `json:"via"`
 		wireReq
+		followReq
 	}
 	if !readJSON(w, r, &req, 4096) {
 		return
@@ -873,6 +892,12 @@ func (s *Server) handleLocalUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	follow, code, err := s.newFollow(d.ID, ip, probe, d.FollowMAC, req.followReq)
+	if err != nil {
+		http.Error(w, err.Error(), code)
+		return
+	}
+
 	var changes []string
 	if probe != d.Probe {
 		// The history stays: it is the same device, checked from elsewhere.
@@ -894,6 +919,14 @@ func (s *Server) handleLocalUpdate(w http.ResponseWriter, r *http.Request) {
 		d.Via = via
 	}
 	changes = append(changes, s.setWire(d.ID, wire)...)
+	if follow != d.FollowMAC {
+		changes = append(changes, map[bool]string{true: "follows MAC address " + follow, false: "no longer follows its MAC address"}[follow != ""])
+		d.FollowMAC = follow
+		s.follow.drop(d.ID)
+		if follow != "" {
+			go s.followAll()
+		}
+	}
 	if ip != d.Address {
 		changes = append(changes, "address "+d.Address+" → "+ip)
 		d.Address, d.Resolved = ip, ""
@@ -928,6 +961,7 @@ func (s *Server) handleLocalDelete(w http.ResponseWriter, r *http.Request) {
 	delete(s.st.st.Locals, d.ID)
 	s.dropHistory(d.ID)
 	s.dropVia(d.ID)
+	s.follow.drop(d.ID)
 	s.st.markDirty()
 	s.markChecks()
 	s.writeLocalAudit(r, "device.local_removed", d, "address "+d.Address)

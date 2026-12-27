@@ -48,8 +48,6 @@ const (
 	maxCiscoVLAN = 64
 )
 
-var errTooMuch = errors.New("too many rows")
-
 var snmpTarget = func(addr string) (string, uint16) { return addr, 161 }
 
 const (
@@ -76,6 +74,9 @@ const (
 	oidQFdbPort   = ".1.3.6.1.2.1.17.7.1.2.2.1.2"
 	oidQFdbStatus = ".1.3.6.1.2.1.17.7.1.2.2.1.3"
 
+	oidARP      = ".1.3.6.1.2.1.4.22.1.2"
+	oidNeighbor = ".1.3.6.1.2.1.4.35.1.4" // its successor
+
 	oidLLDPChassis = ".1.0.8802.1.1.2.1.3.2.0"
 	oidLLDPLocal   = ".1.0.8802.1.1.2.1.3.7.1"
 	oidLLDPRemote  = ".1.0.8802.1.1.2.1.4.1.1"
@@ -88,6 +89,9 @@ const (
 type snmpClient struct {
 	g      *gosnmp.GoSNMP
 	noBulk bool // some small switches only answer one value at a time
+
+	cut     bool // a list ended too early
+	refused bool // or did not even start
 }
 
 func (c *snmpCfg) dial(ctx context.Context, addr, vlan string) (*snmpClient, error) {
@@ -128,36 +132,74 @@ func (c *snmpClient) get(oids ...string) (map[string]gosnmp.SnmpPDU, error) {
 	return out, nil
 }
 
-// walk calls f with the part of the OID below root.
+// walk calls f with the part of the OID below root. Not every switch keeps to
+// the order of the numbers, so it goes on for as long as there is something new.
 func (c *snmpClient) walk(root string, f func(idx string, v gosnmp.SnmpPDU)) error {
-	run := func(walk func(string, gosnmp.WalkFunc) error) (n int, err error) {
-		err = walk(root, func(v gosnmp.SnmpPDU) error {
-			if n++; n > maxSNMPRows {
-				return errTooMuch
-			}
-			if idx, ok := strings.CutPrefix(v.Name, root+"."); ok {
-				f(idx, v)
-			}
-			return nil
-		})
-		return n, err
-	}
-	var n int
-	var err error
-	if !c.noBulk {
-		if n, err = run(c.g.BulkWalk); err != nil && n == 0 && c.g.Context.Err() == nil {
-			c.noBulk = true
+	seen := map[string]bool{}
+	at, bulk, again := root, !c.noBulk, false
+	early := func() error {
+		if len(seen) > 0 {
+			c.cut = true
+		} else {
+			c.refused = true
 		}
+		return nil
 	}
-	if c.noBulk {
-		_, err = run(c.g.Walk)
+	for {
+		var res *gosnmp.SnmpPacket
+		var err error
+		if bulk {
+			res, err = c.g.GetBulk([]string{at}, 0, c.g.MaxRepetitions)
+		} else {
+			res, err = c.g.GetNext([]string{at})
+		}
+		if err != nil {
+			if bulk && len(seen) == 0 && c.g.Context.Err() == nil {
+				c.noBulk, bulk = true, false
+				continue
+			}
+			return err
+		}
+		if res.Error == gosnmp.NoSuchName {
+			return nil
+		}
+		if res.Error != gosnmp.NoError || len(res.Variables) == 0 {
+			if bulk {
+				bulk = false
+				continue
+			}
+			return early()
+		}
+		news := false
+		for _, v := range res.Variables {
+			idx, ok := strings.CutPrefix(v.Name, root+".")
+			if !ok || v.Type == gosnmp.EndOfMibView || v.Type == gosnmp.NoSuchObject || v.Type == gosnmp.NoSuchInstance {
+				return nil
+			}
+			at = v.Name
+			if seen[idx] {
+				continue
+			}
+			if len(seen) >= maxSNMPRows {
+				return early()
+			}
+			seen[idx], news = true, true
+			f(idx, v)
+		}
+		if news {
+			again = false
+			continue
+		}
+		// It goes round in circles: once more, from the highest number.
+		last := root + "." + slices.MaxFunc(slices.Collect(maps.Keys(seen)), func(a, b string) int {
+			return slices.Compare(oidNumbers(a), oidNumbers(b))
+		})
+		if again || at == last {
+			return early()
+		}
+		at, again = last, true
 	}
-	if err != nil && (errors.Is(err, errTooMuch) || strings.Contains(err.Error(), "not increasing")) {
-		return nil // what came so far is right
-	}
-	return err
 }
-
 func pduInt(v gosnmp.SnmpPDU) int {
 	switch v.Value.(type) {
 	case int, uint, int32, uint32, int64, uint64:
@@ -233,8 +275,9 @@ type swData struct {
 	Name  string
 	Descr string
 	Ports []*swPort
-	Own   map[string]bool // its own MAC addresses
-	Part  string          // what could not be read
+	Own   map[string]bool   // its own MAC addresses
+	Part  string            // what may be missing
+	Addrs map[string]string // IP address to MAC address
 }
 
 func (c *snmpCfg) read(ctx context.Context, addr string) (*swData, error) {
@@ -262,20 +305,61 @@ func (c *snmpCfg) read(ctx context.Context, addr string) (*swData, error) {
 			}
 		}
 	}
+	if err := c.devices(ctx, cl, addr, object, d, ports); err != nil {
+		return nil, err
+	}
+	d.Addrs, _ = cl.addrs()
+	for ip, m := range d.Addrs {
+		if d.Own[m] {
+			delete(d.Addrs, ip)
+		}
+	}
+	return d, nil
+}
+
+const allMACs = "the MAC addresses"
+
+func addMAC(to map[int]map[string]bool, port int, m string) {
+	if to[port] == nil {
+		to[port] = map[string]bool{}
+	}
+	to[port][m] = true
+}
+
+// devices finds what is on each port, and fills d.Ports.
+func (c *snmpCfg) devices(ctx context.Context, cl *snmpClient, addr, object string, d *swData, ports map[int]*swPort) error {
 	base := map[int]int{}
 	macs := map[int]map[string]bool{}
-	err = cl.macs(d, base, macs, oidQFdbPort, oidQFdbStatus)
-	if err == nil && len(macs) == 0 {
-		err = cl.macs(d, base, macs, oidFdbPort, oidFdbStatus)
-	}
-	if err == nil && strings.HasPrefix(object, oidCisco) {
-		err = c.ciscoMACs(ctx, cl, addr, d, macs)
-	}
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, err
+	cl.cut, cl.refused = false, false
+	err := cl.macs(d, base, macs, oidQFdbPort, oidQFdbStatus)
+	if ctx.Err() == nil { // the older list may know more
+		known, older := map[string]bool{}, map[int]map[string]bool{}
+		for _, m := range macs {
+			maps.Copy(known, m)
 		}
-		d.Part = "the MAC addresses"
+		err2 := cl.macs(d, base, older, oidFdbPort, oidFdbStatus)
+		for i, l := range older {
+			for m := range l {
+				if !known[m] {
+					addMAC(macs, i, m)
+				}
+			}
+		}
+		if len(known) == 0 && err == nil {
+			err = err2
+		}
+	}
+	if ctx.Err() == nil && strings.HasPrefix(object, oidCisco) {
+		err = errors.Join(err, c.ciscoMACs(ctx, cl, addr, d, macs))
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	switch {
+	case len(macs) == 0 && (err != nil || cl.cut || cl.refused):
+		d.Part = allMACs
+	case err != nil || cl.cut:
+		d.Part = "some MAC addresses"
 	}
 	for i, m := range macs {
 		if p := ports[i]; p != nil {
@@ -283,14 +367,79 @@ func (c *snmpCfg) read(ctx context.Context, addr string) (*swData, error) {
 		}
 	}
 	if err := cl.neighbors(ports, base); err != nil && ctx.Err() != nil {
-		return nil, err
+		return err
 	}
 	for _, i := range slices.Sorted(maps.Keys(ports)) {
 		if p := ports[i]; p.physical() || len(p.MACs)+len(p.Neighbors) > 0 {
 			d.Ports = append(d.Ports, p)
 		}
 	}
-	return d, nil
+	return nil
+}
+
+// readDevices only asks what is on the ports; the rest comes from old.
+func (c *snmpCfg) readDevices(ctx context.Context, addr string, old *swData, noBulk bool) (*swData, error) {
+	cl, err := c.dial(ctx, addr, "")
+	if err != nil {
+		return nil, err
+	}
+	defer cl.close()
+	cl.noBulk = noBulk
+	sys, err := cl.get(oidSysObject)
+	if err != nil {
+		return nil, err
+	}
+	object, _ := sys[oidSysObject].Value.(string)
+	d := *old
+	d.Ports, d.Part = nil, ""
+	ports := map[int]*swPort{}
+	for _, p := range old.Ports {
+		n := *p
+		n.MACs, n.Neighbors = nil, nil
+		ports[p.Index] = &n
+	}
+	if err := c.devices(ctx, cl, addr, object, &d, ports); err != nil {
+		return nil, err
+	}
+	if d.Part == allMACs {
+		return nil, errors.New("could not read " + d.Part)
+	}
+	return &d, nil
+}
+
+// addrs: a router knows the MAC address of every device it talks to.
+func (cl *snmpClient) addrs() (map[string]string, error) {
+	out := map[string]string{}
+	add := func(ip []int, v gosnmp.SnmpPDU) {
+		m := macText(pduBytes(v))
+		if a := canonIP(fmt.Sprintf("%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3])); a != "" && m != "" && m != "ff:ff:ff:ff:ff:ff" {
+			out[a] = m
+		}
+	}
+	err := cl.walk(oidARP, func(idx string, v gosnmp.SnmpPDU) {
+		if n := oidNumbers(idx); len(n) == 5 { // interface, address
+			add(n[1:], v)
+		}
+	})
+	if err != nil || len(out) > 0 {
+		return out, err
+	}
+	err = cl.walk(oidNeighbor, func(idx string, v gosnmp.SnmpPDU) {
+		if n := oidNumbers(idx); len(n) == 7 && n[1] == 1 && n[2] == 4 { // interface, kind, length, address
+			add(n[3:], v)
+		}
+	})
+	return out, err
+}
+
+func (c *snmpCfg) readAddrs(ctx context.Context, addr string, noBulk bool) (map[string]string, error) {
+	cl, err := c.dial(ctx, addr, "")
+	if err != nil {
+		return nil, err
+	}
+	defer cl.close()
+	cl.noBulk = noBulk
+	return cl.addrs()
 }
 
 func (cl *snmpClient) ports(d *swData) (map[int]*swPort, error) {
@@ -501,10 +650,7 @@ func (cl *snmpClient) macs(d *swData, base map[int]int, out map[int]map[string]b
 		if i, ok := base[port]; ok {
 			port = i
 		}
-		if out[port] == nil {
-			out[port] = map[string]bool{}
-		}
-		out[port][m] = true
+		addMAC(out, port, m)
 	}
 	return nil
 }
@@ -527,6 +673,7 @@ func (c *snmpCfg) ciscoMACs(ctx context.Context, cl *snmpClient, addr string, d 
 		one.noBulk = cl.noBulk
 		err = one.macs(d, map[int]int{}, out, oidFdbPort, oidFdbStatus)
 		one.close()
+		cl.cut = cl.cut || one.cut
 		if err != nil {
 			return err
 		}

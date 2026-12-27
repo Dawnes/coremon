@@ -18,6 +18,7 @@ type wiring struct {
 	SwitchPorts int    `json:"switch_ports,omitempty"` // how many it has, when known
 	ViaPort     string `json:"via_port,omitempty"`     // the port on the switch it is connected via
 	IsAP        bool   `json:"ap,omitempty"`
+	CanBeOff    bool   `json:"can_be_off,omitempty"` // being off is normal: never a problem
 }
 
 type wireReq struct {
@@ -25,6 +26,7 @@ type wireReq struct {
 	SwitchPorts *int    `json:"switch_ports"`
 	ViaPort     *string `json:"via_port"`
 	IsAP        *bool   `json:"ap"`
+	CanBeOff    *bool   `json:"can_be_off"`
 }
 
 const (
@@ -46,6 +48,11 @@ func (s *Server) wire(id string) *wiring {
 	return nil
 }
 
+func (s *Server) canBeOff(id string) bool {
+	w := s.wire(id)
+	return w != nil && w.CanBeOff
+}
+
 func (s *Server) isSwitch(id string) bool {
 	w := s.wire(id)
 	return w != nil && w.IsSwitch
@@ -58,6 +65,9 @@ func (s *Server) newWire(w wiring, oldVia, via string, req wireReq) (wiring, err
 	}
 	if req.IsAP != nil {
 		w.IsAP = *req.IsAP
+	}
+	if req.CanBeOff != nil {
+		w.CanBeOff = *req.CanBeOff
 	}
 	if req.SwitchPorts != nil {
 		if n := *req.SwitchPorts; n != 0 && (n < minSwitchPorts || n > maxSwitchPorts) {
@@ -111,6 +121,9 @@ func (s *Server) setWire(id string, w wiring) (changes []string) {
 	case !w.IsAP && old.IsAP:
 		changes = append(changes, "no longer an access point")
 	}
+	if w.CanBeOff != old.CanBeOff {
+		changes = append(changes, map[bool]string{true: "can be switched off", false: "should always be on"}[w.CanBeOff])
+	}
 	if w.ViaPort != old.ViaPort {
 		changes = append(changes, "port "+orNone(old.ViaPort)+" → "+orNone(w.ViaPort))
 	}
@@ -127,6 +140,9 @@ func (w wiring) detail() (t string) {
 	}
 	if w.IsAP {
 		t += ", an access point"
+	}
+	if w.CanBeOff {
+		t += ", can be switched off"
 	}
 	return t
 }

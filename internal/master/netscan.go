@@ -593,6 +593,7 @@ func (s *Server) netScanRound(cfg NetScanSettings, start time.Time) {
 	s.net.err, s.net.f.Found, s.net.f.TookMS = "", len(answered), time.Since(start).Milliseconds()
 	s.net.mu.Unlock()
 	s.saveNetScan()
+	s.followAll()
 	s.kickPorts() // new addresses get their detailed scan right away
 }
 
@@ -645,6 +646,9 @@ func (s *Server) netMatches() netMatch {
 		}
 		if d.Resolved != "" {
 			m.byIP[d.Resolved] = ref
+		}
+		if d.FollowMAC != "" {
+			m.byMAC[d.FollowMAC] = ref
 		}
 	}
 	return m

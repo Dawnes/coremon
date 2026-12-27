@@ -156,7 +156,7 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !slices.Contains(portCheckChoices, req.SNMPPortSec) {
-			bad("a quick scan can run every 30 seconds, or every 1, 5 or 10 minutes")
+			bad("a quick scan can run every 30 seconds, or every 1, 2, 3, 5, 10 or 15 minutes")
 			return
 		}
 	case "remote":

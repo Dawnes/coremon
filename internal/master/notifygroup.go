@@ -3,8 +3,8 @@ package master
 // One message per outage. A device that goes down behind another one
 // ("Connected via") is held back until it is clear whether the one above it
 // works. If that one is down too, a single message about the topmost device
-// that is down tells how many are affected; if it is in maintenance, nothing
-// is sent. A device that is still down some minutes after the outage ended
+// that is down tells how many are affected; if it is in maintenance or can be
+// switched off, nothing is sent. A device that is still down some minutes after the outage ended
 // gets its own message after all.
 
 import (
@@ -57,7 +57,8 @@ func (s *Server) placeCond(c *ntfCond, below map[string]bool, now int64) {
 		return
 	}
 	if b := s.blockedBy(c.Dev, now); b != nil {
-		c.Cause, c.Behind, c.CauseMaint = b.ID, b.Name, s.inMaint(b.ID)
+		c.Cause, c.Behind, c.CauseOff = b.ID, b.Name, s.canBeOff(b.ID)
+		c.CauseMaint = c.CauseOff || s.inMaint(b.ID)
 	}
 	c.Below = below[c.Dev] && s.failing(c.Dev, now)
 	seen := map[string]bool{c.Dev: true}
@@ -181,7 +182,7 @@ func (n *notifyState) group(cfg *NotifySettings, conds map[string]*ntfCond, at t
 		case c.Cause != "":
 			h.Cause, h.Name, h.Back = c.Cause, c.Behind, 0
 			if c.CauseMaint {
-				n.logHeld(cfg, c, h, at, ", which is in maintenance")
+				n.logHeld(cfg, c, h, at, map[bool]string{true: ", which is switched off", false: ", which is in maintenance"}[c.CauseOff])
 			}
 		case !c.Known:
 		case h.Cause != "":

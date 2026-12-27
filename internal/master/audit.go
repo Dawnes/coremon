@@ -174,6 +174,26 @@ func (a *auditLog) purge(cutoff int64) (int, error) {
 	return removed, os.Rename(tmp, a.path)
 }
 
+// edit replaces lines; f returns nil to leave one as it is.
+func (a *auditLog) edit(f func(line []byte) []byte) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	b, err := os.ReadFile(a.path)
+	if err != nil {
+		return err
+	}
+	lines, changed := bytes.Split(b, []byte("\n")), false
+	for i, l := range lines {
+		if n := f(l); n != nil {
+			lines[i], changed = n, true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return writeAtomic(a.path, bytes.Join(lines, []byte("\n")))
+}
+
 func (a *auditLog) raw() ([]byte, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

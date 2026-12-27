@@ -103,7 +103,9 @@ func (s *Server) setVia(v *agentView, via string, down, full bool) {
 			v.Connected = s.connected(v.ID)
 		}
 	}
-	v.Unreach = s.unreachable(v.ID, down)
+	if !v.CanBeOff {
+		v.Unreach = s.unreachable(v.ID, down)
+	}
 }
 
 func (s *Server) view(a *Agent, full bool) agentView {
@@ -239,7 +241,7 @@ func (s *Server) deviceViews() ([]agentView, []virtualView, int) {
 	active := 0
 	s.ovBusy = map[string]int{}
 	for _, j := range s.st.st.Jobs {
-		if !j.done() {
+		if !j.done() && j.Type != jobLookup {
 			active++
 			s.ovBusy[j.AgentID]++
 		}
@@ -371,6 +373,10 @@ func (s *Server) handleAgentUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if wire.CanBeOff && !a.CanBeOff && onMaster(a, s.ownIPs()) {
+		http.Error(w, a.Name+" is the master's own system: it has to stay on", http.StatusConflict)
 		return
 	}
 	var changes []string
@@ -652,6 +658,11 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 	names := map[string]string{}
 	for _, a := range s.st.st.Agents {
 		names[a.ID] = a.Name
+	}
+	for _, j := range s.st.st.Jobs {
+		if d := s.st.st.Locals[j.AgentID]; d != nil {
+			names[d.ID] = d.Name
+		}
 	}
 	users := []string{}
 	for _, u := range s.st.st.Users {

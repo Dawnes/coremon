@@ -93,7 +93,7 @@ func TestHealthTotals(t *testing.T) {
 	}, []virtualView{{DevState: ok, Checks: &localView{SvcTotal: 1}}, {Checks: &localView{}}, {Special: "upstream"}},
 		upstreamView{Enabled: true, ShowTile: true, Name: "Internet", State: "ok"})
 	b, _ := json.Marshal(h)
-	want := `{"total":8,"ok":2,"att":1,"prob":0,"down":1,"unr":2,"maint":1,"unk":1,"updates":5,"security":2,"reboots":1,"net":"Internet","net_state":"ok","report_only":1,"behind":[{"name":"switch","n":2}]}`
+	want := `{"total":8,"ok":2,"att":1,"prob":0,"down":1,"unr":2,"maint":1,"unk":1,"updates":5,"security":2,"reboots":1,"net":"Internet","net_state":"ok","report_only":1,"off":0,"behind":[{"name":"switch","n":2}]}`
 	if string(b) != want {
 		t.Errorf("totals\n%s\nwant\n%s", b, want)
 	}

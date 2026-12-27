@@ -91,6 +91,7 @@ type ntfCond struct {
 	What, Detail                                  string    // ups: "UPS on nas", and what it reports
 
 	// Where it stands in the network (notifygroup.go).
+	CauseOff     bool   // that device can be switched off
 	Cause        string // the topmost device above it that is down or in maintenance; Behind is its name
 	CauseMaint   bool
 	Above, Below bool  // a working device above it; it is down itself, with devices behind it

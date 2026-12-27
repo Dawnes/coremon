@@ -229,6 +229,7 @@ type Job struct {
 	Finished int64           `json:"finished"`
 	Timeout  int             `json:"timeout"`
 	Error    string          `json:"error,omitempty"`
+	Result   string          `json:"result,omitempty"` // of a device lookup
 	LogSize  int64           `json:"log_size"`
 	// Unix ms: a job for many devices waits until then (spread, see devlimit.go).
 	NotBefore int64 `json:"not_before,omitempty"`
@@ -483,13 +484,24 @@ func (s *store) jobLogPath(id string) string { return filepath.Join(s.dir, "jobs
 
 func (s *store) addJob(j *Job) {
 	s.st.Jobs = append(s.st.Jobs, j)
-	if n := len(s.st.Jobs) - maxJobs; n > 0 {
+	lookups := 0
+	for _, old := range s.st.Jobs {
+		if old.Type == jobLookup {
+			lookups++
+		}
+	}
+	n, nl := len(s.st.Jobs)-lookups-maxJobs, lookups-maxLookups
+	if n > 0 || nl > 0 {
 		// Only finished jobs make room, oldest first: queued and running ones stay.
 		keep := make([]*Job, 0, len(s.st.Jobs))
 		for _, old := range s.st.Jobs {
-			if n > 0 && old.done() {
+			left := &n
+			if old.Type == jobLookup {
+				left = &nl
+			}
+			if *left > 0 && old.done() {
 				os.Remove(s.jobLogPath(old.ID))
-				n--
+				*left--
 				continue
 			}
 			keep = append(keep, old)

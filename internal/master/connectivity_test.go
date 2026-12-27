@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -89,8 +90,12 @@ func TestConnectivity(t *testing.T) {
 		}
 		return b
 	}
+	oldWaits := connNameWaits
+	connNameWaits = []time.Duration{10 * time.Millisecond, 10 * time.Millisecond}
+	defer func() { connNameWaits = oldWaits }()
 	data := testSwitch()
 	learn(data, 1, 1, 2) // pve1 with its guest
+	learn(data, 2, 9)
 	learn(data, 3, 4, 77)
 	data[oidSysUpTime] = uint(5000000)
 	f := startSwitch(t, &fakeSwitch{tables: map[string]map[string]any{"demo": data}})
@@ -159,7 +164,7 @@ func TestConnectivity(t *testing.T) {
 	for _, e := range p.Entries {
 		texts[e.Port] = e
 	}
-	if p.Total != 3 || texts["1"].Text != "Down" || texts["1"].DevName != "pve1" || texts["1"].Dev != pve.ID || texts["3"].DevName != "" || texts["3"].Alias != "Office" ||
+	if p.Total != 3 || texts["1"].Text != "Down" || texts["1"].DevName != "pve1" || texts["1"].Dev != pve.ID || texts["3"].DevName+texts["3"].MAC+texts["1"].MAC != "" || texts["2"].MAC != "02:00:00:00:00:09" || texts["3"].Alias != "Office" ||
 		texts["2"].Text != "Speed changed from 1 Gbit/s to 100 Mbit/s" {
 		t.Errorf("changes: %+v", p.Entries)
 	}
@@ -186,6 +191,77 @@ func TestConnectivity(t *testing.T) {
 	if p := get("kind=up"); p.Total != 1 || p.Interval != "1 minute" {
 		t.Errorf("after check now: %+v", p)
 	}
+	// Who is on it now: the last full reading is from before.
+	now := func(want string) {
+		t.Helper()
+		got := ""
+		for range 200 {
+			e := get("kind=up").Entries[0]
+			if got = e.Dev + "|" + e.DevName + "|" + e.MAC; got == want {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Errorf("on the port: %q, not %q", got, want)
+	}
+	now(pve.ID + "|pve1|")
+	s.snmp.mu.Lock()
+	idx := slices.IndexFunc(s.snmp.m[id].data.Ports, func(p *swPort) bool { return p.Name == "6" })
+	empty := len(s.snmp.m[id].data.Ports[idx].MACs) == 0
+	s.snmp.mu.Unlock()
+	learn(data, 6, 55)
+	s.st.mu.Lock()
+	s.noteConn(s.st.st.Locals[id], []connEntry{{Time: time.Now().Unix() + 5, Port: "6", Kind: connUp}})
+	s.st.mu.Unlock()
+	now("||02:00:00:00:00:37")
+	lookups := func(want ...string) {
+		t.Helper()
+		var got []string
+		for range 200 {
+			got = nil
+			s.st.mu.Lock()
+			for _, j := range s.st.st.Jobs {
+				if j.Type == jobLookup {
+					got = append(got, j.Status+" "+j.Result+j.Error)
+				}
+			}
+			s.st.mu.Unlock()
+			if slices.Equal(got, want) {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Errorf("lookups: %q, not %q", got, want)
+	}
+	lookups("success pve1", "success 02:00:00:00:00:37")
+	look := func(maint *Maintenance) {
+		ups := []connEntry{{Switch: id, Port: "7", Kind: connUp}}
+		s.st.mu.Lock()
+		s.st.st.Locals[id].Maint = maint
+		l := s.newLookup(s.st.st.Locals[id], ups)
+		s.st.mu.Unlock()
+		s.nameConn(id, s.snmp.state(id), ups, l)
+	}
+	look(nil)
+	look(&Maintenance{})
+	s.st.st.Locals[id].Maint = nil
+	lookups("success pve1", "success 02:00:00:00:00:37", "success nothing found", "cancelled ")
+	if p := get("q=00:00:37"); !empty || p.Total != 1 {
+		t.Errorf("found by its MAC address: %d", p.Total)
+	}
+	if err := s.conn.edit(func(l []byte) []byte {
+		if strings.Contains(string(l), `:37"`) {
+			return []byte("{}")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := s.conn.raw()
+	if os.WriteFile(s.conn.path, []byte(strings.Replace(string(b), "{}\n", "", 1)), 0o600) != nil {
+		t.Fatal("cleaning up")
+	}
+
 	s.st.st.Locals[id].Maint = &Maintenance{}
 	if b := do("POST", "connectivity/check", "", 200); b != `{"checked":0,"failed":[]}` {
 		t.Errorf("check now in maintenance: %s", b)
@@ -219,6 +295,9 @@ func TestConnectivity(t *testing.T) {
 	s.st.st.Locals[id].Maint = nil
 	for _, body := range []string{`{"lldp":true,"snmp":true,"snmp_min":15}`, `{"lldp":true,"snmp":true,"snmp_min":15,"snmp_port_sec":45}`} {
 		do("POST", "settings/lldp", body, 400)
+	}
+	for _, sec := range []string{"120", "180", "900"} {
+		do("POST", "settings/lldp", `{"lldp":true,"snmp":true,"snmp_min":15,"snmp_port_sec":`+sec+`}`, 200)
 	}
 	do("POST", "settings/lldp", `{"lldp":true,"snmp":true,"snmp_min":15,"snmp_port_sec":600}`, 200)
 	s.portCheckTick(at.Add(5 * time.Minute))

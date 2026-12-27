@@ -75,6 +75,7 @@ func (s *Server) viaPlaces() places {
 		add(p.ip, canonIP(d.Address), d.ID)
 		add(p.ip, d.Resolved, d.ID)
 		add(p.name, d.Name, d.ID)
+		add(p.mac, d.FollowMAC, d.ID)
 	}
 	for _, v := range s.st.st.Virtuals {
 		if v.Special == "" {

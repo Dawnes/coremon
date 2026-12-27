@@ -23,6 +23,8 @@ type fakeSwitch struct {
 	tables map[string]map[string]any // community or context, OID, value
 	user   *gosnmp.UsmSecurityParameters
 	noBulk bool
+	less   func(a, b string) bool // its order, when that is not the usual one
+	jump   map[string]string      // what it says comes next; "" is an error
 }
 
 const testEngine = "\x80\x00\x1f\x88\x04test1234"
@@ -40,6 +42,10 @@ func startSwitch(t *testing.T, f *fakeSwitch) *fakeSwitch {
 }
 
 func (f *fakeSwitch) serve() {
+	less := f.less
+	if less == nil {
+		less = oidLess
+	}
 	buf := make([]byte, 65536)
 	for {
 		n, from, err := f.conn.ReadFromUDP(buf)
@@ -87,9 +93,13 @@ func (f *fakeSwitch) serve() {
 			}
 			at := req.Variables[0].Name
 			for range reps {
-				next := ""
+				next, odd := f.jump[at]
+				if odd && next == "" {
+					res.Error, res.ErrorIndex, res.Variables = gosnmp.GenErr, 1, req.Variables
+					break
+				}
 				for o := range vals {
-					if oidLess(at, o) && (next == "" || oidLess(o, next)) {
+					if !odd && less(at, o) && (next == "" || less(o, next)) {
 						next = o
 					}
 				}
@@ -245,6 +255,69 @@ func checkRead(t *testing.T, cfg *snmpCfg) {
 	}
 	if n := portOf(d, "gi1/0/5").Neighbors; len(n) != 1 || n[0].Name != "sw-attic" || n[0].Chassis != "02:00:00:00:00:32" || n[0].Other || n[0].Types[0] != "switch" {
 		t.Errorf("neighbours: %+v", n)
+	}
+}
+
+func TestSNMPOddLists(t *testing.T) {
+	const n = 50
+	row := func(i byte) string { return oidQFdbPort + ".1." + fdbIdx(i) }
+	old := func(data map[string]any, port int, i byte) {
+		data[oidFdbPort+"."+fdbIdx(i)], data[oidFdbStatus+"."+fdbIdx(i)] = port, 3
+	}
+	backwards := func(a, b string) bool {
+		if strings.HasPrefix(a, oidQFdbPort+".") && strings.HasPrefix(b, oidQFdbPort+".") {
+			return oidLess(b, a)
+		}
+		return oidLess(a, b)
+	}
+	for _, tc := range []struct {
+		name string
+		less func(a, b string) bool
+		jump map[string]string
+		with func(data map[string]any)
+		want int // on port 3
+		p5   int
+		part string
+	}{
+		{"usual", nil, nil, nil, n, 0, ""},
+		{"other order", backwards, nil, nil, n, 0, ""},
+		{"one step back", nil, map[string]string{row(30): row(10)}, nil, 30, 0, "some MAC addresses"},
+		{"back and on from the highest", nil, map[string]string{row(9): row(50), row(50): row(10), row(49): row(10)}, nil, n, 0, "some MAC addresses"},
+		{"error halfway", nil, map[string]string{row(30): ""}, nil, 30, 0, "some MAC addresses"},
+		{"the older list knows more", nil, nil, func(d map[string]any) {
+			old(d, 5, 60)
+			old(d, 5, 1) // moved since
+		}, n, 1, ""},
+		{"error halfway, rest in the older list", nil, map[string]string{row(30): ""}, func(d map[string]any) {
+			for i := byte(1); i <= n; i++ {
+				old(d, 3, i)
+			}
+		}, n, 0, "some MAC addresses"},
+		{"no newer list", nil, map[string]string{oidQFdbPort: ""}, func(d map[string]any) { old(d, 5, 60) }, 0, 1, ""},
+		{"no list at all", nil, map[string]string{oidQFdbPort: "", oidFdbPort: ""}, nil, 0, 0, allMACs},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := testSwitch()
+			for i := byte(1); i <= n; i++ {
+				learn(data, 3, i)
+			}
+			if tc.with != nil {
+				tc.with(data)
+			}
+			useSwitch(t, startSwitch(t, &fakeSwitch{tables: map[string]map[string]any{"pub": data}, less: tc.less, jump: tc.jump}))
+			cfg := &snmpCfg{Version: "2c", Community: "pub"}
+			d, err := cfg.read(t.Context(), "192.0.2.2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a, b := len(portOf(d, "3").MACs), len(portOf(d, "5").MACs); a != tc.want || b != tc.p5 || d.Part != tc.part {
+				t.Errorf("%d and %d addresses, %q", a, b, d.Part)
+			}
+			again, err := cfg.readDevices(t.Context(), "192.0.2.2", d, false)
+			if (err != nil) != (tc.part == allMACs) || err == nil && (len(portOf(again, "3").MACs) != tc.want || again.Part != tc.part) {
+				t.Errorf("only the devices: %v %+v", err, again)
+			}
+		})
 	}
 }
 

@@ -26,6 +26,7 @@ import (
 const (
 	snmpDefault   = 15               // minutes
 	snmpRetry     = 15 * time.Minute // at most, after a failed reading
+	snmpAtOnce    = 4
 	maxPortShown  = 64
 	maxPortSearch = 1000 // on Network → Topology
 	minSNMPPass   = 8    // from the SNMP standard
@@ -41,17 +42,29 @@ type snmpState struct {
 	okAt    time.Time
 	err     string
 	data    *swData
+	addrs   map[string]string // the newest list of IP and MAC addresses (follow.go)
+	addrsAt time.Time
 
 	// The small check of the ports in between (connectivity.go).
 	checking, noBulk bool
 	silent           bool // no answer the last time
 	asked            time.Time
 	ports            *portCheck
+
+	full, quick scanTime
 }
 
 type snmpStates struct {
 	mu sync.Mutex
 	m  map[string]*snmpState
+
+	scanning bool // Scan now, on Settings → General
+}
+
+func (x *snmpStates) state(id string) *snmpState {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.m[id]
 }
 
 func (s *Server) snmpMin() int { return cmp.Or(s.st.st.Settings.SNMPMin, snmpDefault) }
@@ -129,7 +142,7 @@ func (s *Server) snmpTick(now time.Time) {
 	}
 	s.snmp.mu.Unlock()
 	for id := range s.st.st.SNMP {
-		if busy >= 4 {
+		if busy >= snmpAtOnce {
 			return
 		}
 		if d, err := s.snmpDev(id); err == nil && d.Maint == nil && s.snmpStart(d, now, false) {
@@ -161,15 +174,20 @@ func (s *Server) snmpStart(d *LocalDevice, now time.Time, force bool) bool {
 	go func(c snmpCfg) {
 		ctx, cancel := context.WithTimeout(context.Background(), snmpReadTime)
 		defer cancel()
+		from := time.Now()
 		data, err := c.read(ctx, x.addr)
 		s.snmp.mu.Lock()
-		defer s.snmp.mu.Unlock()
-		x.reading = false
+		x.reading, x.full = false, newScanTime(from, err)
 		if err != nil {
 			x.err = snmpErrText(err, &c)
+			s.snmp.mu.Unlock()
 			return
 		}
 		x.err, x.data, x.okAt = "", data, time.Now()
+		x.addrs, x.addrsAt = data.Addrs, x.okAt
+		s.snmp.mu.Unlock()
+		s.noteSeen(d.ID, data)
+		s.followAll()
 	}(*cfg)
 	return true
 }
@@ -261,7 +279,7 @@ func (s *Server) macOwners(p places) macOwner {
 			continue
 		}
 		o.ip[h.MAC] = ip
-		if id := p.ip[ip]; id != "" {
+		if id := p.ip[ip]; id != "" && !s.otherMAC(id, h.MAC) {
 			add(o.dev, h.MAC, id)
 		}
 	}
@@ -445,6 +463,16 @@ type snmpPortView struct {
 	More    int           `json:"more,omitempty"`
 }
 
+// snmpFrom: settings another switch can copy, without the secrets.
+type snmpFrom struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	User    string `json:"user,omitempty"`
+	Auth    string `json:"auth,omitempty"`
+	Priv    string `json:"priv,omitempty"`
+}
+
 type snmpView struct {
 	Can       bool           `json:"can"`
 	Why       string         `json:"why,omitempty"`
@@ -460,9 +488,11 @@ type snmpView struct {
 	ReadAt    int64          `json:"read_at,omitempty"`
 	Error     string         `json:"error,omitempty"`
 	Partial   string         `json:"partial,omitempty"`
+	Knows     int            `json:"knows,omitempty"` // devices whose IP address it knows
 	Name      string         `json:"name,omitempty"`
 	Descr     string         `json:"descr,omitempty"`
 	Ports     []snmpPortView `json:"ports,omitempty"`
+	From      []snmpFrom     `json:"from,omitempty"`
 	Elsewhere []connRef      `json:"elsewhere,omitempty"` // connected via it, but not on one of these ports
 }
 
@@ -485,6 +515,11 @@ func (s *Server) snmpViewOf(id string, most int) snmpView {
 		return v
 	}
 	v.ReadAt, v.Name, v.Descr, v.Partial = st.okAt.Unix(), st.data.Name, st.data.Descr, st.data.Part
+	known := map[string]bool{}
+	for _, m := range st.addrs {
+		known[m] = true
+	}
+	v.Knows = len(known)
 	p := s.viaPlaces()
 	o := s.macOwners(p)
 	p.mac = o.dev
@@ -577,7 +612,14 @@ func (s *Server) snmpViewOf(id string, most int) snmpView {
 func (s *Server) handleSNMPGet(w http.ResponseWriter, r *http.Request) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
-	writeJSON(w, s.snmpViewOf(r.PathValue("id"), maxPortShown))
+	v := s.snmpViewOf(r.PathValue("id"), maxPortShown)
+	for id, c := range s.st.st.SNMP {
+		if d := s.st.st.Locals[id]; d != nil && id != r.PathValue("id") {
+			v.From = append(v.From, snmpFrom{id, d.Name, c.Version, c.User, c.Auth, c.Priv})
+		}
+	}
+	sortByName(v.From, func(x snmpFrom) string { return x.Name })
+	writeJSON(w, v)
 }
 
 func (s *Server) snmpPorts(id string) (n int) {
@@ -672,7 +714,8 @@ func (c *snmpCfg) detail() string {
 func (s *Server) handleSNMPSave(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		snmpCfg
-		Test bool `json:"test"`
+		Test bool   `json:"test"`
+		From string `json:"from"` // take what is left empty from this switch
 	}
 	if !readJSON(w, r, &req, 4096) {
 		return
@@ -687,7 +730,19 @@ func (s *Server) handleSNMPSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	cfg, err := newSNMP(s.st.st.SNMP[d.ID], req.snmpCfg)
+	old, copied := s.st.st.SNMP[d.ID], ""
+	if req.From != "" {
+		src := s.st.st.Locals[req.From]
+		if old = s.st.st.SNMP[req.From]; old == nil || src == nil {
+			s.st.mu.Unlock()
+			http.Error(w, "the switch to copy from has no SNMP settings anymore", http.StatusConflict)
+			return
+		}
+		if req.Community == "" && (req.Version == "2c" || req.AuthPass == "" || req.PrivPass == "") {
+			copied = ", copied from " + src.Name
+		}
+	}
+	cfg, err := newSNMP(old, req.snmpCfg)
 	if err != nil {
 		s.st.mu.Unlock()
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -705,7 +760,7 @@ func (s *Server) handleSNMPSave(w http.ResponseWriter, r *http.Request) {
 	}
 	s.dropSNMP(d.ID)
 	s.st.st.SNMP[d.ID] = &cfg
-	s.writeLocalAudit(r, "device.snmp_set", d, cfg.detail())
+	s.writeLocalAudit(r, "device.snmp_set", d, cfg.detail()+copied)
 	s.st.markDirty()
 	s.snmpStart(d, time.Now(), true)
 	writeJSON(w, map[string]bool{"ok": true})

@@ -22,6 +22,7 @@ const (
 	stateAttention = "att"
 	stateProblem   = "prob"
 	stateDown      = "down"
+	stateOff       = "off" // not answering, and allowed to be off
 )
 
 type stateReason struct {
@@ -60,7 +61,25 @@ func moreDown(n int) string {
 	return ""
 }
 
+// A device that can be switched off is only ever OK or off.
 func (v *agentView) state() *devState {
+	st := v.stateNow()
+	if !v.CanBeOff || v.Maint != nil || v.Status == StatusPending {
+		return st
+	}
+	if st == nil && v.BelowMin && !v.Online {
+		st = &devState{S: stateDown}
+	}
+	if st == nil {
+		return nil
+	}
+	if st.S == stateDown {
+		return &devState{S: stateOff, Reasons: []stateReason{}}
+	}
+	return makeState(false, nil, nil)
+}
+
+func (v *agentView) stateNow() *devState {
 	if v.Maint != nil || v.Unreach != nil || v.Status == StatusPending || v.BelowMin {
 		return nil
 	}
@@ -187,6 +206,7 @@ type behindDev struct {
 type healthTotals struct {
 	rcvproto.Health
 	ReportOnly int         `json:"report_only"`
+	Off        int         `json:"off"` // switched off, as they may be; not in the total
 	Behind     []behindDev `json:"behind"`
 }
 
@@ -194,6 +214,10 @@ func totalsOf(agents []agentView, virtuals []virtualView, up upstreamView) healt
 	h := healthTotals{Behind: []behindDev{}}
 	at := map[string]int{}
 	add := func(st *devState, maint bool, un *devRef) {
+		if st != nil && st.S == stateOff {
+			h.Off++
+			return
+		}
 		h.Total++
 		switch {
 		case st != nil:
@@ -222,7 +246,7 @@ func totalsOf(agents []agentView, virtuals []virtualView, up upstreamView) healt
 			continue
 		}
 		add(v.DevState, v.Maint != nil, v.Unreach)
-		if u := v.Updates; u != nil {
+		if u := v.Updates; u != nil && !v.CanBeOff {
 			h.Updates += u.Total
 			h.Security += u.Security
 			if u.RebootRequired {

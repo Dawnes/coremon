@@ -88,7 +88,7 @@ func (s *Server) notifyConds(now time.Time, full bool) map[string]*ntfCond {
 		}
 	}
 	for _, a := range s.st.st.Agents {
-		if a.Status == StatusPending || a.Maint != nil || a.Removing {
+		if a.Status == StatusPending || a.Maint != nil || a.Removing || a.CanBeOff {
 			continue
 		}
 		on := s.online(a, ts)
@@ -125,7 +125,7 @@ func (s *Server) notifyConds(now time.Time, full bool) map[string]*ntfCond {
 		sec.Count, sec.Down = u.Security, u.Security > 0
 	}
 	for _, l := range s.st.st.Locals {
-		if l.Maint != nil {
+		if l.Maint != nil || l.CanBeOff {
 			continue
 		}
 		pingDown := false
@@ -221,7 +221,7 @@ func (c *ntfCond) text(kind string, inc *ntfIncident, at time.Time, nth, max int
 	}
 	behind := ""
 	if c.Behind != "" {
-		behind = " It is connected via " + c.Behind + ", which is down or in maintenance."
+		behind = " It is connected via " + c.Behind + ", which is down, off or in maintenance."
 	}
 	end := at.Unix()
 	if inc.Back > 0 {
