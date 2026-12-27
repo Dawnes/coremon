@@ -3,7 +3,7 @@
 [![ci](https://github.com/Dawnes/coremon/actions/workflows/ci.yml/badge.svg)](https://github.com/Dawnes/coremon/actions/workflows/ci.yml)
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue.svg)](LICENSE)
 
-> See how your servers and network are doing, and hear about it once when something breaks.
+> See how your servers and network are doing, and hear about it once when something happens.
 
 Self-hosted monitoring for homelabs, media centers, local dev environments and
 similar. One master runs the website. Each Linux machine gets a small agent that
@@ -42,8 +42,8 @@ There is no database to install: all data is kept in files, and 1 core with
 
 | | |
 |---|---|
-| **Map** | What is connected to what. Coremon suggests the connections itself, from your Proxmox guests and your switches. |
-| **Switch ports** | Every port of your switches, its speed and what is plugged into it, read over SNMP. |
+| **Map** | What is connected to what. Coremon even suggests connections itself, from your Proxmox guests and your switches. |
+| **Switch ports** | Every port of your switches, its speed and what is plugged into it, read over SNMP and LLDP. |
 | **Connectivity log** | When a port goes down, comes back or changes speed, and how long it was down. |
 | **Network scan** | New and vanished devices on your network, and the well-known ports they answer on. |
 
@@ -51,7 +51,7 @@ There is no database to install: all data is kept in files, and 1 core with
 
 | | |
 |---|---|
-| **One outage, one message** | When a switch goes down, you get one message with the number of devices affected, not one for each of them. |
+| **One outage, one message** | When a device goes down, you get one message with the number of devices affected, not one for each of them. |
 | **To where you want them** | ntfy, Pushover, webhooks, or the Coremon Receiver, a small app for the Windows system tray. |
 | **Your rules** | Choose per event, severity, device and time of day who gets what. |
 
@@ -73,11 +73,11 @@ There is no database to install: all data is kept in files, and 1 core with
 | **Agent** | Debian, Ubuntu, Rocky Linux, AlmaLinux, RHEL, SLES, openSUSE and Alpine |
 | **Processor** | amd64 and arm64 |
 | **Switches** | Any switch with SNMP v3 or v2c. Tested with MikroTik, UniFi and TP-Link. Coremon only reads, it changes nothing on the switch. |
-| **Receiver** | Windows |
+| **Receiver** | Windows (fully optional alerter in your system tray)|
 
 ## Install
 
-Create a Debian or Ubuntu LXC (1 core, 512 MB RAM, 2 GB disk) with the
+Create a Debian or Ubuntu container (minimum: 1 core, 512 MB RAM, 2 GB disk) with the
 **nesting** feature enabled. As root:
 
 ```bash
@@ -168,7 +168,7 @@ always keep working.
 master does not start and its data cannot be read. A downloaded backup only needs
 the password you chose for it.
 
-**Forgot your password?** As root on the master:
+**Forgot your web logon password?** As root on the master:
 
 ```bash
 coremon-reset                 # new password for admin

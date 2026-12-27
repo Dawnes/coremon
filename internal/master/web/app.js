@@ -5106,7 +5106,7 @@ function Connectivity() {
       ['days', 'All dates', () => [...LOG_PERIODS]],
     ],
     note: (d) => html`<div class="notice blue small" style="margin-bottom:14px">${d.off ? html`SNMP is switched off, so no changes are logged. <a href="#/settings/general">Settings → General</a>`
-      : d.read ? `Check interval is ${d.interval}.`
+      : d.read ? `Quick scan interval is ${d.interval}.`
         : html`This page needs SNMP. Open a switch and choose <b>Set up SNMP</b>.`}</div>`,
     head: (d) => (d.off || !d.read ? '' : ifChange(html`<button class="btn" data-act="conn-check">${icon('refresh')} Check now</button>`)),
     acts: {
@@ -6306,7 +6306,7 @@ function SettingsNotify() {
         <div class="panel panel-pad">
           <div class="nt-palette"><span class="muted small nt-pl">Events</span><span class="nt-pchips">${d.events.map((e) => html`<span class="nt-chip ev" draggable="true" data-drag="ev" data-v="${e.key}" title="Drag onto a rule">${icon('grip')}${e.title}</span>`)}</span></div>
           <div class="nt-palette" style="margin-top:6px"><span class="muted small nt-pl">Endpoints</span><span class="nt-pchips">${d.targets.map((t) => html`<span class="nt-chip ep" draggable="true" data-drag="ep" data-v="${t.id}" title="Drag onto a rule">${icon('grip')}${tName(t)}${t.on ? '' : html` <span class="dim">(off)</span>`}</span>`)}</span></div>
-          <div class="dim small" style="margin-top:6px">An event goes down the rules from top to bottom. Every rule that takes it sends to its endpoints, until a rule says Stop here. Devices in maintenance send nothing.</div>
+          <div class="dim small" style="margin-top:6px"><b>One outage, one message.</b> When something goes down, you get one message about it and how many other devices are affected. An event goes down the rules from top to bottom. Every rule that takes it sends to its endpoints, until a rule says Stop here. Devices in maintenance send nothing.</div>
         </div>
         <div id="nt-rules" class="stack"></div>
         <div><button type="button" class="btn nt-drop" id="nt-add" data-act="r-add">${icon('plus')} Add rule</button></div>
@@ -6980,12 +6980,12 @@ function SettingsGeneral() {
             <label class="minisw swsel">Agents listen for switches (LLDP)<input type="checkbox" name="lldp" ${s.lldp_off ? '' : 'checked'}><span class="track"></span><span class="on">On</span><span class="off">Off</span></label>
             <div class="dim small">Used by Network → Topology and for suggestions on the Map. Agents only listen, they send nothing on the network. When off, they stop listening and send nothing about it to the master.</div>
             <label class="minisw swsel">Read switches (SNMP)<input type="checkbox" name="snmp" ${s.snmp_off ? '' : 'checked'}><span class="track"></span><span class="on">On</span><span class="off">Off</span></label>
-            <label class="field">Read every<select name="snmpmin" ${s.snmp_off ? 'disabled' : ''}>
+            <label class="field">Full scan interval<select name="snmpmin" ${s.snmp_off ? 'disabled' : ''}>
               ${[5, 15, 30, 60, 180, 720, 1440].map((n) => html`<option value="${n}" ${n === (s.snmp_min || 15) ? 'selected' : ''}>${NET_IV[n]}${n === 15 ? ' (default)' : ''}</option>`)}</select></label>
             <div class="dim small">The ports of the switches you set up SNMP for, and what is connected to them. When off, no switch is read and the ports are not shown; the SNMP settings of the switches are kept.</div>
-            <label class="field">Check ports every<select name="portsec" ${s.snmp_off ? 'disabled' : ''}>
+            <label class="field">Quick scan interval<select name="portsec" ${s.snmp_off ? 'disabled' : ''}>
               ${[[30, '30 seconds'], [60, '1 minute (default)'], [300, '5 minutes'], [600, '10 minutes']].map(([n, t]) => html`<option value="${n}" ${n === (s.snmp_port_sec || 60) ? 'selected' : ''}>${t}</option>`)}</select></label>
-            <div class="dim small">A small check of only the state of the ports, for Activity → Connectivity.</div>`)}
+            <div class="dim small">The quick scan only looks at the state of the ports, for Activity → Connectivity.</div>`)}
         ${block('lookups', 'Online lookups', 'What the master fetches from the internet, and how often', html`
             <label class="field">Look up OS support dates<select name="osinfo">
               ${(d.os_info_choices || [3, 14, 30, 90]).map((n) => html`<option value="${n}" ${n === s.os_info_days ? 'selected' : ''}>every ${n} days${n === 14 ? ' (default)' : ''}</option>`)}</select></label>

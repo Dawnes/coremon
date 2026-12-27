@@ -171,7 +171,7 @@ func TestConnectivity(t *testing.T) {
 			t.Errorf("%s: %d, not %d", q, p.Total, n)
 		}
 	}
-	if b := do("GET", "upcoming", "", 200); !strings.Contains(b, "Switch port check") {
+	if b := do("GET", "upcoming", "", 200); !strings.Contains(b, "Switch quick scan (SNMP)") {
 		t.Errorf("upcoming: %s", b)
 	}
 

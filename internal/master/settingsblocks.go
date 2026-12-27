@@ -152,11 +152,11 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 		}
 	case "lldp":
 		if !slices.Contains(snmpChoices, req.SNMPMin) {
-			bad("switches can be read every 5, 15 or 30 minutes, or every 1, 3, 12 or 24 hours")
+			bad("a full scan can run every 5, 15 or 30 minutes, or every 1, 3, 12 or 24 hours")
 			return
 		}
 		if !slices.Contains(portCheckChoices, req.SNMPPortSec) {
-			bad("ports can be checked every 30 seconds, or every 1, 5 or 10 minutes")
+			bad("a quick scan can run every 30 seconds, or every 1, 5 or 10 minutes")
 			return
 		}
 	case "remote":
@@ -205,7 +205,7 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 			s.cons = nil
 		}
 	case "lldp":
-		detail = "LLDP " + onOff(req.LLDP) + ", SNMP " + onOff(req.SNMP) + ", read switches " + everyText(req.SNMPMin) + ", check ports " + everySecText(req.SNMPPortSec)
+		detail = "LLDP " + onOff(req.LLDP) + ", SNMP " + onOff(req.SNMP) + ", full scan " + everyText(req.SNMPMin) + ", quick scan " + everySecText(req.SNMPPortSec)
 		set.SNMPOff, set.SNMPMin, set.SNMPPortSec = !req.SNMP, req.SNMPMin, req.SNMPPortSec
 		if set.SNMPOff {
 			s.snmp.mu.Lock()

@@ -80,8 +80,8 @@ func (s *Server) masterTasks(now time.Time) []upcomingTask {
 		if switches == 1 {
 			what = " switch"
 		}
-		add("snmp", "Switch ports (SNMP)", itoa(switches)+what+" · "+everyText(swMin), swNext)
-		add("snmp_ports", "Switch port check", itoa(switches)+what+" · "+everySecText(portSec), portAt)
+		add("snmp", "Switch full scan (SNMP)", itoa(switches)+what+" · "+everyText(swMin), swNext)
+		add("snmp_ports", "Switch quick scan (SNMP)", itoa(switches)+what+" · "+everySecText(portSec), portAt)
 	}
 
 	if set.BackupSchedule != "off" {
