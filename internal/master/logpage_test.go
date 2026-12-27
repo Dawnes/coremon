@@ -17,7 +17,7 @@ func TestLogPages(t *testing.T) {
 	now := time.Now().Unix()
 	s.st.st.Locals["l_nas"] = &LocalDevice{ID: "l_nas", Name: "nas"}
 	for i := 0; i < 1100; i++ {
-		e := notifyLogEntry{At: now - int64(1100-i)*1800, Target: "ntfy", Event: "service", Status: "sent", Rule: "Day", Title: fmt.Sprintf("web %d is down", i), Body: "Group: Home."}
+		e := notifyLogEntry{At: now - int64(1100-i)*1800 + 60, Target: "ntfy", Event: "service", Status: "sent", Rule: "Day", Title: fmt.Sprintf("web %d is down", i), Body: "Group: Home."}
 		if i%10 == 0 {
 			e.Event, e.Dev, e.Target, e.Status, e.Error, e.Body = "ups", "l_nas", "log", "failed", "refused", "On battery"
 		}
