@@ -847,8 +847,8 @@ function statLetters(a) {
   const what = { d: 'Disk space', m: 'Memory', c: 'CPU load' };
   return html`<span class="stl">${S.map((x) => html`<span class="${a.maint || (a.can_be_off && x.s === 'down') ? 'unk' : x.s}" title="${what[x.k] || x.k} is monitored">${x.k.toUpperCase()}</span>`)}</span>`;
 }
-const roleIcons = (a) => html`${a?.switch ? html`<span class="swico" title="Switch">${icon('switch')}</span>` : ''}${a?.ap ? html`<span class="swico" title="Access point">${icon('wifi')}</span>` : ''}`;
-const roleTags = (a) => html`${a?.switch ? html`<span class="verpill sw">switch</span>` : ''}${a?.ap ? html`<span class="verpill ap">access point</span>` : ''}`;
+const roleIcons = (a) => html`${a?.switch ? html`<span class="swico" title="Network switch">${icon('switch')}</span>` : ''}${a?.ap ? html`<span class="swico" title="Access point">${icon('wifi')}</span>` : ''}`;
+const roleTags = (a) => html`${a?.switch ? html`<span class="verpill sw">network switch</span>` : ''}${a?.ap ? html`<span class="verpill ap">access point</span>` : ''}`;
 const swText = (a) => {
   const n = a.switch_ports || a.snmp_ports;
   return a.switch ? `Yes${n ? `, ${n} ports` : ''}` : 'No';
@@ -877,7 +877,7 @@ function portField(ov, a, inline) {
   return html`<label class="${inline ? '' : 'field'} viaport" data-sw="${sw.join(' ')}" data-cur="${cur}" ${sw.includes(cur) ? '' : 'hidden'}>${inline ? '' : 'Port (optional)'}${inp}</label>`;
 }
 const viaFields = (ov, a) => html`<div class="viarow"><div class="field">Connected via${pick('via', viaItems(ov, a?.id), a?.via?.id || '')}</div>${portField(ov, a)}</div>`;
-const switchFields = (a, inline) => html`<label class="minisw swsel">This device is a switch<input type="checkbox" name="sw" ${a?.switch ? 'checked' : ''}><span class="track"></span><span class="on">Yes</span><span class="off">No</span></label>
+const switchFields = (a, inline) => html`<label class="minisw swsel">This device is a network switch<input type="checkbox" name="sw" ${a?.switch ? 'checked' : ''}><span class="track"></span><span class="on">Yes</span><span class="off">No</span></label>
   <label class="${inline ? '' : 'field'} swports" ${a?.switch ? '' : 'hidden'}>${inline ? '' : 'Number of ports (optional)'}<span class="swnum"><input type="number" name="swports" min="2" max="512" step="1" value="${a?.switch_ports || ''}" placeholder="${inline ? 'Ports (optional)' : a?.snmp_ports ? `${a.snmp_ports}, from the switch` : ''}" ${a?.switch ? '' : 'disabled'}><span class="dim small">2 to 512</span></span></label>
   <label class="minisw swsel">This device is an access point<input type="checkbox" name="ap" ${a?.ap ? 'checked' : ''}><span class="track"></span><span class="on">Yes</span><span class="off">No</span></label>`;
 const wireBody = (f) => ({ via: f.via.value, via_port: f.via_port.value.trim(), switch: f.sw.checked, switch_ports: f.sw.checked ? +f.swports.value || 0 : 0, ap: f.ap.checked, ...(f.canoff ? { can_be_off: f.canoff.checked } : {}), ...(f.follow ? { follow: f.follow.checked && canFollow(f), mac: f.mac.value.trim() } : {}) });
@@ -1306,7 +1306,7 @@ async function saveLayout(groupsOrder, lists) {
   await POST('layout', body);
 }
 
-const FILTER_CHIPS = [['all', 'All'], ['problem', 'Problem'], ['attention', 'Attention'], ['down', 'Down'], ['reboot', 'Reboot'], ['switch', 'Switch'], ['ap', 'Access point']];
+const FILTER_CHIPS = [['all', 'All'], ['problem', 'Problem'], ['attention', 'Attention'], ['down', 'Down'], ['reboot', 'Reboot'], ['switch', 'Network switch'], ['ap', 'Access point']];
 const TYPE_TABS = [['all', 'All'], ['agent', 'Agents'], ['local', 'Agentless'], ['virtual', 'Virtual']];
 const listMem = { overview: {}, devices: {} };
 const foldMem = {
@@ -2645,7 +2645,7 @@ function AgentPage([id, tab]) {
         return fu.n > 0 ? html`<span class="badge sec xs">${fu.n} failed</span>${ig}` : html`none${ig}`;
       })()],
       ['Automatic updates', ({ on: html`<span class="badge info xs">on</span> ${autoTool(f)}`, off: 'off', not_installed: 'not installed' })[h?.auto_updates] || '—'],
-      ['Package manager', PKG_MGR[upd()?.backend] || '—'], ['Switch', swText(a)], ['Access point', a.ap ? 'Yes' : 'No'], ...(a.is_master ? [] : [['Can be switched off', a.can_be_off ? 'Yes' : 'No']]),
+      ['Package manager', PKG_MGR[upd()?.backend] || '—'], ['Network switch', swText(a)], ['Access point', a.ap ? 'Yes' : 'No'], ...(a.is_master ? [] : [['Can be switched off', a.can_be_off ? 'Yes' : 'No']]),
       ['Last upgrade', h?.last_upgrade ? `${fmtDate(h.last_upgrade.time)} (${ago(h.last_upgrade.time)}, ${h.last_upgrade.packages} package${h.last_upgrade.packages === 1 ? '' : 's'}) · by ${upgradedBy(h.last_upgrade.by)}` : h && upd()?.backend === 'apt' ? 'none recorded' : '—'],
     ];
     const o = a.os_support;
@@ -3801,7 +3801,7 @@ function LocalPage([id, tab]) {
       ['Unanswered in a row', !on ? '—' : L.fails ? html`<span class="${fcls}">${L.checked && !L.up ? L.fails : `${L.fails} of ${L.down_after}`}</span>` : '0'],
       ['Last error', on && L.last_error ? html`<span class="${fcls}">${errText(L.last_error)}</span>` : '—'],
       ['Services', svcs.length ? html`<a href="#" data-act="tab" data-t="services">${svcs.length} service${svcs.length === 1 ? '' : 's'}</a>${L.svc_down ? html` · <span class="c-red">${L.svc_down} down</span>` : ''}${L.svc_paused ? html` · <span class="dim">${L.svc_paused} paused</span>` : ''}` : html`<span class="dim">none</span>`],
-      ['Monitoring', 'Agentless'], ['Switch', swText(a)], ['Access point', a.ap ? 'Yes' : 'No'], ['Can be switched off', a.can_be_off ? 'Yes' : 'No'],
+      ['Monitoring', 'Agentless'], ['Network switch', swText(a)], ['Access point', a.ap ? 'Yes' : 'No'], ['Can be switched off', a.can_be_off ? 'Yes' : 'No'],
       ['Follow MAC address', L.follow_mac ? html`<span class="mono">${L.follow_mac}</span>` : 'No'],
       ['Checked by', L.probe ? html`<a href="#/device/${L.probe.id}">${L.probe.name}</a> <span class="dim small">(remote probe)</span>` : 'Master'],
     ];

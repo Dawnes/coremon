@@ -146,6 +146,8 @@ select.sm { height: 30px; padding: 0 8px; font-size: 12.5px; }
 .syshead .headinfo { flex: 1 1 0; min-width: 240px; }
 .syshead .headinfo .sub { overflow-wrap: anywhere; }
 .syshead .headinfo .sub .nowrap { white-space: nowrap; } /* wrap between the parts, not inside one */
+.syshead > .spacer { display: none; }
+@media (max-width: 640px) { .syshead .headinfo { flex-basis: 100%; } }
 .syshead > .btn { flex-shrink: 0; }
 
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); backdrop-filter: var(--glass); box-shadow: 0 10px 40px -20px rgba(0, 0, 0, 0.6); }
