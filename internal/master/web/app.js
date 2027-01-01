@@ -1161,7 +1161,7 @@ function verPill(a) {
   if (!a.core_version) return '';
   const latest = a.core_is_latest;
   const tip = a.core_latest ? (latest ? 'latest agent version' : `latest is ${a.core_latest}`) : 'no agent files on the master yet';
-  return html`<span class="verpill ${latest ? 'ok' : 'old'}" title="${tip}">agent ${a.core_version}</span>${a.desired_core ? html`<span class="verpill busy" title="change requested"><span class="spin" style="width:9px;height:9px"></span> → ${a.desired_core}</span>` : ''}`;
+  return html`<span class="verpill ${latest ? 'ok' : 'old'}" title="${tip}">agent ${a.core_version}</span>${!a.desired_core ? '' : a.online ? html`<span class="verpill busy" title="change requested"><span class="spin" style="width:9px;height:9px"></span> → ${a.desired_core}</span>` : html`<span class="verpill wait" title="The device is offline: the agent is updated when it is back">→ ${a.desired_core} when online</span>`}`;
 
 }
 const roBadge = (a) => (a.report_locked
@@ -4718,9 +4718,9 @@ function Jobs() {
   const isActive = (j) => j.status === 'queued' || j.status === 'running';
   function batchStatus(b) {
     const n = (s) => b.filter((j) => j.status === s).length;
-    const busy = b.filter(isActive).length, bad = n('failed') + n('timeout') + n('cancelled');
+    const busy = b.filter(isActive).length, bad = n('failed') + n('timeout'), off = n('cancelled');
     if (st.active) return html`<span class="badge info"><span class="spin" style="width:10px;height:10px"></span>${busy} of ${b.length} still running</span>`;
-    return html`${busy ? html`<span class="badge info"><span class="spin" style="width:10px;height:10px"></span>${busy} running</span> ` : ''}${n('success') ? html`<span class="badge ok">${n('success')} succeeded</span> ` : ''}${bad ? html`<span class="badge sec">${bad} failed</span>` : ''}`;
+    return html`${busy ? html`<span class="badge info"><span class="spin" style="width:10px;height:10px"></span>${busy} running</span> ` : ''}${n('success') ? html`<span class="badge ok">${n('success')} succeeded</span> ` : ''}${bad ? html`<span class="badge sec">${bad} failed</span> ` : ''}${off ? html`<span class="badge mute">${off} cancelled</span>` : ''}`;
   }
   function render() {
     const d = list.data;

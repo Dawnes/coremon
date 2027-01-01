@@ -14,8 +14,9 @@ import (
 )
 
 func init() {
-	fakeEnabled = true
-	newFakeBackend = func() Backend { return &fakeBackend{} }
+	if os.Getenv("COREMON_FAKE") == "1" {
+		newFakeBackend = func() Backend { return &fakeBackend{} }
+	}
 }
 
 type fakeBackend struct{}

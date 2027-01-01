@@ -130,3 +130,60 @@ func TestAccountWaitTrusted(t *testing.T) {
 		t.Fatalf("trusted network after 3 minutes: want the password checked (401), got %d", code)
 	}
 }
+
+// Wrong current passwords in My Account wait like failed sign-ins, and an
+// administrator cannot go around it through the Users page.
+func TestWrongCurrentPasswordWaits(t *testing.T) {
+	s, _, admin, _ := healthHost(t)
+	if code, body := admin.do("POST", "/api/ui/users", `{"name":"bob","role":"viewer","password":"abcdef"}`); code != 200 {
+		t.Fatal(code, body)
+	}
+	bob := newUIClient(t, admin.url)
+	if code, _ := bob.do("POST", "/api/ui/login", `{"username":"bob","password":"abcdef"}`); code != 200 {
+		t.Fatal(code)
+	}
+	for i := range acctFreeTries {
+		if code, _ := bob.do("POST", "/api/ui/password", `{"current":"wrong","new":"fghijk"}`); code != 403 {
+			t.Fatalf("try %d: %d", i+1, code)
+		}
+	}
+	right := `{"current":"abcdef","new":"fghijk"}`
+	if code, body := bob.do("POST", "/api/ui/password", right); code != 429 || body != tooManyText {
+		t.Fatalf("right password during the wait: %d %q", code, body)
+	}
+	if code, _ := newUIClient(t, admin.url).do("POST", "/api/ui/login", `{"username":"bob","password":"abcdef"}`); code != 200 {
+		t.Errorf("signing in must not wait for it: %d", code)
+	}
+	wrong, waits := 0, 0
+	for _, e := range s.audit.list("", "", 100) {
+		switch e.Action {
+		case "password.wrong":
+			wrong++
+		case "password.backoff":
+			waits++
+		}
+	}
+	if wrong != acctFreeTries || waits != 1 {
+		t.Errorf("audit log: %d wrong, %d waits", wrong, waits)
+	}
+	if err := RequestUnblock(s.cfg.DataDir, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	s.takeUnblocks()
+	if code, body := bob.do("POST", "/api/ui/password", right); code != 200 {
+		t.Errorf("after unblock: %d %q", code, body)
+	}
+
+	s.st.mu.Lock()
+	id := s.st.userByName("admin").ID
+	hash := s.st.userByID(id).PasswordHash
+	s.st.mu.Unlock()
+	if code, _ := admin.do("POST", "/api/ui/users/"+id, `{"password":"another1"}`); code != 409 {
+		t.Errorf("own password through Users: %d, want 409", code)
+	}
+	s.st.mu.Lock()
+	if s.st.userByID(id).PasswordHash != hash {
+		t.Error("the own password was changed without the current one")
+	}
+	s.st.mu.Unlock()
+}

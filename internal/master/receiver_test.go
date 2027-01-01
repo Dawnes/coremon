@@ -291,4 +291,7 @@ func TestPortsSplit(t *testing.T) {
 	if code := get(dev.URL, "/api/receiver/hello"); code != 200 {
 		t.Errorf("device port hello: %d", code)
 	}
+	if _, body := newUIClient(t, dev.URL).plain("GET", "/api/receiver/hello", ""); !strings.Contains(body, "CERTIFICATE") || strings.Contains(body, "version") {
+		t.Errorf("hello must give the certificate and no version: %.80s", body)
+	}
 }

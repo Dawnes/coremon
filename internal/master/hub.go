@@ -160,7 +160,7 @@ func (s *Server) recentDone(agentID, typ string, d time.Duration) bool {
 		if j.Created < cut {
 			break
 		}
-		if j.AgentID == agentID && j.Type == typ && j.done() {
+		if j.AgentID == agentID && j.Type == typ && j.done() && (j.Status != JobCancelled || j.Started > 0) {
 			return true
 		}
 	}
@@ -736,6 +736,9 @@ func (s *Server) schedulerTick() {
 
 	for _, j := range s.st.st.Jobs {
 		switch {
+		case s.updateLost(j, nowU):
+			j.Status, j.Finished, j.Error = JobCancelled, nowU, "device is offline"
+			s.st.markJobs()
 		case j.Status == JobRunning && nowU > j.Started+int64(j.Timeout)+120:
 			j.Status, j.Finished, j.Error = JobTimeout, nowU, "no result from agent within timeout"
 			s.st.markJobs()
@@ -751,6 +754,23 @@ func (s *Server) schedulerTick() {
 			s.st.markDirty()
 		}
 	}
+}
+
+const updateOffline = 5 * 60 // seconds without contact that end an agent update under way
+
+// updateLost reports an open agent update of a device that is gone: at once
+// when it was never picked up, else after updateOffline, as the agent
+// restarts during an update. DesiredCore stays, so it is requested again
+// when the device is back.
+func (s *Server) updateLost(j *Job, now int64) bool {
+	if j.Type != proto.CmdCoreUpdate || j.done() || now-s.started < updateOffline {
+		return false // after a start of the master the agents first have to call in
+	}
+	a := s.st.st.Agents[j.AgentID]
+	if a == nil || s.online(a, now) {
+		return false
+	}
+	return j.Status == JobQueued || now-a.LastSeen >= updateOffline
 }
 
 func retentionCutoff(t time.Time, days int) int64 {

@@ -87,6 +87,7 @@ type Server struct {
 	coreBurst     burst
 	pinBurst      burst
 	hashSem       chan struct{}
+	started       int64 // when the master started
 	tfa           twoFAState
 	bk            backupState
 	exit          func(int)   // os.Exit; tests replace it
@@ -236,7 +237,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, st: st, sess: newSessions(), keys: keyState{cert: &cert, tlsPin: pin}, exit: os.Exit,
 		audit: &auditLog{path: filepath.Join(cfg.DataDir, "audit.jsonl")}, conn: &auditLog{path: filepath.Join(cfg.DataDir, connFile)}, wakes: map[string]chan struct{}{},
-		hashSem: make(chan struct{}, hashAtOnce), pinger: icmpPing, svcCheck: serviceCheck, forms: newForms()}
+		hashSem: make(chan struct{}, hashAtOnce), pinger: icmpPing, svcCheck: serviceCheck, forms: newForms(), started: time.Now().Unix()}
 	s.sess.setHours(st.st.Settings.SessionHours)
 	s.loc.next, s.loc.busy = map[string]time.Time{}, map[string]bool{}
 	s.up.kick = make(chan struct{}, 1)

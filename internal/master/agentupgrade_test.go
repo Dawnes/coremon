@@ -66,3 +66,64 @@ func TestAgentUpgradeOnly(t *testing.T) {
 		t.Errorf("agent update sent again right after a success: %d → %d jobs", before, after)
 	}
 }
+
+// A device that is gone does not keep an agent update open; the update is
+// sent again when it is back.
+func TestAgentUpgradeOffline(t *testing.T) {
+	pub, _ := keys(t)
+	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
+	storeVersions(s, "0.3.4", "0.3.5")
+	now := time.Now().Unix()
+	s.started = now - 3600
+	add := func(id string, seen int64) *Agent {
+		a := &Agent{ID: id, Name: id, Status: StatusActive, CoreVersion: "0.3.4", DesiredCore: "0.3.5", Protocol: 5, LastSeen: seen,
+			Facts: proto.Facts{OS: "linux", Arch: "amd64"}}
+		s.st.st.Agents[id] = a
+		return a
+	}
+	open := func(id string) int {
+		n := 0
+		for _, j := range s.st.st.Jobs {
+			if j.AgentID == id && j.Type == proto.CmdCoreUpdate && !j.done() {
+				n++
+			}
+		}
+		return n
+	}
+	tick := func() { s.st.mu.Unlock(); s.schedulerTick(); s.st.mu.Lock() }
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	add("a_off", now-3600)
+	gone := add("a_gone", now)
+	busy := add("a_busy", now)
+	tick()
+	if open("a_off") != 0 || open("a_gone") != 1 || open("a_busy") != 1 {
+		t.Fatalf("jobs: offline %d, online %d and %d", open("a_off"), open("a_gone"), open("a_busy"))
+	}
+	for _, j := range s.st.st.Jobs {
+		if j.AgentID == "a_busy" {
+			j.Status, j.Started = JobRunning, now
+		}
+	}
+	gone.LastSeen, busy.LastSeen = now-200, now-200
+	tick()
+	if open("a_gone") != 0 || open("a_busy") != 1 {
+		t.Errorf("offline 200 s: never picked up %d open, under way %d open", open("a_gone"), open("a_busy"))
+	}
+	busy.LastSeen = now - updateOffline
+	s.started = now
+	tick()
+	if open("a_busy") != 1 {
+		t.Error("ended right after a start of the master")
+	}
+	s.started = now - 3600
+	tick()
+	if open("a_busy") != 0 {
+		t.Error("an update under way is still open after 5 minutes offline")
+	}
+	gone.LastSeen = time.Now().Unix()
+	tick()
+	if open("a_gone") != 1 {
+		t.Error("no update when the device is back")
+	}
+}

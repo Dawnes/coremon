@@ -26,6 +26,10 @@ const (
 	tooManyText    = "Too many attempts. Try again later."
 )
 
+// wrongPwKey counts wrong current passwords in My Account. User names are
+// lower case, so a sign-in can never count on this key.
+func wrongPwKey(name string) string { return "My Account " + name }
+
 type acctWait struct {
 	n    int   // failed sign-ins
 	last int64 // the last one
@@ -160,6 +164,7 @@ func (s *Server) takeUnblocks() {
 			continue
 		}
 		s.sess.clearAccount(name)
+		s.sess.clearAccount(wrongPwKey(name))
 		s.audit.write("root", "", "login.unblocked", name, "sign-in wait cleared with coremon-reset")
 		log.Printf("sign-in wait of %s cleared", name)
 	}

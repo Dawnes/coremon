@@ -416,6 +416,7 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 .verpill.ok { color: #86efac; background: rgba(74, 222, 128, 0.1); border-color: rgba(74, 222, 128, 0.28); }
 .verpill.old { color: #fdba74; background: rgba(251, 146, 60, 0.1); border-color: rgba(251, 146, 60, 0.32); }
 .verpill.busy { color: #93c5fd; background: rgba(96, 165, 250, 0.1); border-color: rgba(96, 165, 250, 0.28); }
+.verpill.wait { color: var(--muted); background: rgba(148, 163, 184, 0.08); border-color: rgba(148, 163, 184, 0.24); }
 .verpill.sw { color: #c4b5fd; background: rgba(167, 139, 250, 0.12); border-color: rgba(167, 139, 250, 0.34); }
 .verpill.ap { color: #f9a8d4; background: rgba(244, 114, 182, 0.12); border-color: rgba(244, 114, 182, 0.34); }
 .verpill.loc { color: #67e8f9; background: rgba(34, 211, 238, 0.1); border-color: rgba(34, 211, 238, 0.28); }

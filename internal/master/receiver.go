@@ -226,7 +226,7 @@ func (s *Server) handleReceiverHello(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this master has no CA certificate", http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, map[string]any{"ca": caPEM, "version": s.cfg.Version})
+	writeJSON(w, map[string]string{"ca": caPEM})
 }
 
 func (s *Server) handleReceiverPair(w http.ResponseWriter, r *http.Request) {

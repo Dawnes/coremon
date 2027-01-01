@@ -48,11 +48,10 @@ type Backend interface {
 	UpgradeAll(c *feature.Ctx) error
 }
 
-var fakeEnabled bool
-var newFakeBackend func() Backend
+var newFakeBackend func() Backend // only in development builds (fake.go)
 
 func pickBackend() (Backend, error) {
-	if fakeEnabled && newFakeBackend != nil && os.Getenv("COREMON_FAKE") == "1" {
+	if newFakeBackend != nil {
 		return newFakeBackend(), nil
 	}
 	if _, err := exec.LookPath("apt-get"); err == nil {

@@ -151,6 +151,20 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// hashTurn waits for one of the few places to check a password; the caller
+// gives it back.
+func (s *Server) hashTurn(w http.ResponseWriter, r *http.Request) bool {
+	select {
+	case s.hashSem <- struct{}{}:
+		return true
+	case <-time.After(5 * time.Second):
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "busy, try again", http.StatusServiceUnavailable)
+	case <-r.Context().Done():
+	}
+	return false
+}
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Coremon") != "1" {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -190,18 +204,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.sess.forgiveAccount(key, prev)
 	}
 
-	select {
-	case s.hashSem <- struct{}{}:
-		defer func() { <-s.hashSem }()
-	case <-time.After(5 * time.Second):
-		forgive()
-		w.Header().Set("Retry-After", "5")
-		http.Error(w, "busy, try again", http.StatusServiceUnavailable)
-		return
-	case <-r.Context().Done():
+	if !s.hashTurn(w, r) {
 		forgive()
 		return
 	}
+	defer func() { <-s.hashSem }()
 	s.st.mu.Lock()
 	u := s.st.userByName(name)
 	hash, uid, locked := dummyHash, "", false
@@ -266,21 +273,43 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "new "+msg, http.StatusBadRequest)
 		return
 	}
-	me := userFrom(r)
+	me, ip := userFrom(r), clientIP(r)
 	s.st.mu.Lock()
-	u := s.st.userByID(me.ID)
-	ok := u != nil && checkPassword(u.PasswordHash, req.Current)
+	nearby := trustedIP(s.st.st.Settings, ip)
 	s.st.mu.Unlock()
+	key := wrongPwKey(me.Name)
+	ok, prev := s.sess.reserveAccount(key, nearby, time.Now())
 	if !ok {
+		http.Error(w, tooManyText, http.StatusTooManyRequests)
+		return
+	}
+	if !s.hashTurn(w, r) {
+		s.sess.forgiveAccount(key, prev)
+		return
+	}
+	defer func() { <-s.hashSem }()
+	if !checkPassword(me.PasswordHash, req.Current) {
+		s.audit.write(me.Name, ip, "password.wrong", me.Name, "wrong current password")
+		if n := prev.n + 1; n >= acctFreeTries {
+			s.audit.write(me.Name, ip, "password.backoff", me.Name, fmt.Sprintf("%d wrong current passwords: must wait %s", n, pushDur(int64(acctWaitFor(n, nearby)/time.Second))))
+		}
+		time.Sleep(400 * time.Millisecond)
 		http.Error(w, "current password is wrong", http.StatusForbidden)
 		return
 	}
-	if u.MustChange && req.New == req.Current {
+	s.sess.clearAccount(key)
+	if me.MustChange && req.New == req.Current {
 		http.Error(w, "choose a new password, not the generated one", http.StatusBadRequest)
 		return
 	}
 	h := hashPassword(req.New)
 	s.st.mu.Lock()
+	u := s.st.userByID(me.ID)
+	if u == nil || u.PasswordHash != me.PasswordHash {
+		s.st.mu.Unlock()
+		http.Error(w, "your password was changed elsewhere; sign in again", http.StatusConflict)
+		return
+	}
 	u.PasswordHash, u.MustChange = h, false
 	if u.ID == s.st.st.InitialUser {
 		os.Remove(s.initialPwPath())
@@ -471,6 +500,10 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, passwordProblem(*req.Password), http.StatusBadRequest)
 		return
 	}
+	if req.Password != nil && r.PathValue("id") == userFrom(r).ID {
+		http.Error(w, "change your own password in My Account", http.StatusConflict)
+		return
+	}
 	var h string
 	if req.Password != nil {
 		h = hashPassword(*req.Password)
@@ -522,6 +555,7 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request) {
 		if u.ID == s.st.st.InitialUser {
 			os.Remove(s.initialPwPath())
 		}
+		s.sess.clearAccount(wrongPwKey(u.Name))
 		s.audit.write(actor(r), clientIP(r), "user.password_reset", u.Name, "")
 		signOut = true
 	}
