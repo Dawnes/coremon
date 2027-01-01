@@ -157,6 +157,9 @@ func explainReset(info master.AccountInfo) string {
 	if info.TwoFA {
 		b.WriteString("  • turn off two-factor authentication (it is on now)\n")
 	}
+	if info.TFARequired && info.Role == "admin" {
+		b.WriteString("  • switch off \"Refuse users without 2FA from untrusted networks\" (it is on now)\n")
+	}
 	b.WriteString("  • restart the master; the website is unavailable for a few seconds\n")
 	return b.String()
 }

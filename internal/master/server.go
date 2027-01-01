@@ -114,7 +114,7 @@ type Server struct {
 	svcCheck      svcCheckFunc
 	checksDirty   bool              // check results changed; guarded by st.mu
 	firstCheck    map[string]bool   // agents checked because they had no results; guarded by st.mu
-	bootCheck     map[string]bool   // agents that rebooted since their last check: check again; guarded by st.mu
+	bootCheck     map[string]bool   // agents to check as soon as possible (rebooted, or a check waited for an agent update); guarded by st.mu
 	probeWant     map[string]string // check list version per probe agent; guarded by st.mu
 	probeRecv     []probeDelivery   // recent result deliveries (memory only); guarded by st.mu
 	checksMu      sync.Mutex        // one write of checks.dat at a time
@@ -314,13 +314,14 @@ func New(cfg Config) (*Server, error) {
 }
 
 type AccountInfo struct {
-	Exists     bool     `json:"exists"`
-	Name       string   `json:"name"`
-	Role       string   `json:"role"`
-	Locked     bool     `json:"locked"`
-	TwoFA      bool     `json:"two_fa"`
-	MustChange bool     `json:"must_change"`
-	Admins     []string `json:"admins"`
+	Exists      bool     `json:"exists"`
+	Name        string   `json:"name"`
+	Role        string   `json:"role"`
+	Locked      bool     `json:"locked"`
+	TwoFA       bool     `json:"two_fa"`
+	MustChange  bool     `json:"must_change"`
+	TFARequired bool     `json:"tfa_required"`
+	Admins      []string `json:"admins"`
 }
 
 func ReadAccountInfo(dataDir, name string) (AccountInfo, error) {
@@ -333,6 +334,7 @@ func ReadAccountInfo(dataDir, name string) (AccountInfo, error) {
 	if err := json.Unmarshal(js, &st); err != nil {
 		return info, err
 	}
+	info.TFARequired = st.Settings.TFARequired
 	for _, u := range st.Users {
 		if u.Role == RoleAdmin {
 			info.Admins = append(info.Admins, u.Name)
@@ -363,6 +365,11 @@ func ResetPassword(dataDir, name string) (string, error) {
 	wasLocked, had2FA := u.Locked, u.TOTPSecret != ""
 	u.PasswordHash, u.MustChange, u.Locked = hashPassword(pw), true, false
 	u.TOTPSecret, u.TOTPLast, u.TOTPSince = "", 0, 0
+	// The way back in when no administrator is in a trusted network any more.
+	openUp := u.Role == RoleAdmin && st.st.Settings.TFARequired
+	if openUp {
+		st.st.Settings.TFARequired = false
+	}
 	if err := st.writeNow(); err != nil {
 		return "", err
 	}
@@ -372,6 +379,9 @@ func ResetPassword(dataDir, name string) (string, error) {
 	}
 	if had2FA {
 		note += "; 2FA turned off"
+	}
+	if openUp {
+		note += "; users without 2FA may sign in from any network again"
 	}
 	(&auditLog{path: filepath.Join(dataDir, "audit.jsonl")}).write("root", "", "password.reset", name, note)
 	return pw, nil
@@ -405,6 +415,8 @@ func (s *Server) routes() http.Handler {
 	change := func(p string, h http.HandlerFunc) { mux.HandleFunc(p, s.requireUI(permChange, h)) }
 	view("POST /api/ui/password", s.handlePassword)
 	view("POST /api/ui/account/email", s.handleNotifyEmail)
+	view("GET /api/ui/account/sessions", s.handleMySessions)
+	view("POST /api/ui/account/sessions/end", s.handleEndMySession)
 	view("POST /api/ui/account/folds", s.handleFolds)
 	view("POST /api/ui/account/2fa/start", s.handle2FAStart)
 	view("POST /api/ui/account/2fa/enable", s.handle2FAEnable)
@@ -544,6 +556,8 @@ func (s *Server) routes() http.Handler {
 	change("POST /api/ui/users", s.handleUserCreate)
 	change("POST /api/ui/users/{id}", s.handleUserUpdate)
 	change("POST /api/ui/users/{id}/delete", s.handleUserDelete)
+	change("GET /api/ui/users/{id}/sessions", s.handleUserSessions)
+	change("POST /api/ui/users/{id}/sessions/end", s.handleEndUserSession)
 
 	sub, _ := fs.Sub(webFS, "web")
 	files := http.FileServer(http.FS(sub))

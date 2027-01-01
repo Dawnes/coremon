@@ -277,10 +277,7 @@ func (s *Server) pollCore(ctx context.Context, agentID string, req proto.PollReq
 		a.Facts = sanitizeFacts(req.Facts)
 		if a.setBoot(now) {
 			s.noteReboot(a.ID, time.Unix(now, 0))
-			if s.bootCheck == nil {
-				s.bootCheck = map[string]bool{}
-			}
-			s.bootCheck[a.ID] = true
+			s.wantCheck(a.ID)
 			go s.schedulerTick()
 		}
 
@@ -709,6 +706,12 @@ func (s *Server) schedulerTick() {
 		}
 
 		first := len(a.StateAt) == 0 && !s.firstCheck[a.ID]
+		if s.coreUpdating(a, nowU) {
+			if round || first {
+				s.wantCheck(a.ID)
+			}
+			continue
+		}
 		if s.bootCheck[a.ID] {
 			first = true
 			delete(s.bootCheck, a.ID)
@@ -754,6 +757,25 @@ func (s *Server) schedulerTick() {
 			s.st.markDirty()
 		}
 	}
+}
+
+func (s *Server) wantCheck(id string) {
+	if s.bootCheck == nil {
+		s.bootCheck = map[string]bool{}
+	}
+	s.bootCheck[id] = true
+}
+
+// coreUpdating reports that the agent is about to restart for an update,
+// which would cut off a check sent now.
+func (s *Server) coreUpdating(a *Agent, now int64) bool {
+	for i := len(s.st.st.Jobs) - 1; i >= 0; i-- {
+		j := s.st.st.Jobs[i]
+		if j.AgentID == a.ID && j.Type == proto.CmdCoreUpdate {
+			return !j.done() || (j.Status == JobSuccess && now-j.Finished < 60 && a.DesiredCore != "" && a.CoreVersion != a.DesiredCore)
+		}
+	}
+	return false
 }
 
 const updateOffline = 5 * 60 // seconds without contact that end an agent update under way

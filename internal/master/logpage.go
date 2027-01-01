@@ -133,8 +133,9 @@ func (s *Server) handleNotifyLog(w http.ResponseWriter, r *http.Request) {
 // ---- Activity → Audit log ----
 
 var auditGroups = map[string]string{
-	"login": "signin",
-	"user":  "users", "account": "users", "password": "users",
+	"session": "signin",
+	"login":   "signin",
+	"user":    "users", "account": "users", "password": "users",
 	"agent": "devices", "device": "devices", "enroll": "devices", "token": "devices", "group": "devices",
 	"network": "network",
 	"cve":     "cves", "vulns": "cves", "osinfo": "cves",

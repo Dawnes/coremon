@@ -22,11 +22,7 @@ var appNameOnce = sync.OnceValue(func() string {
 func (s *Server) appName() string { return appNameOnce() }
 
 func (s *Server) signedIn(r *http.Request) *User {
-	c, err := r.Cookie(cookieName)
-	if err != nil {
-		return nil
-	}
-	uid := s.sess.userOf(c.Value)
+	uid, _ := s.sessionOf(r)
 	if uid == "" {
 		return nil
 	}

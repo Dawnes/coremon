@@ -127,3 +127,51 @@ func TestAgentUpgradeOffline(t *testing.T) {
 		t.Error("no update when the device is back")
 	}
 }
+
+// A device that is back with an agent update waiting gets the update first;
+// the check is sent once the new version reports.
+func TestAgentUpgradeBeforeCheck(t *testing.T) {
+	pub, _ := keys(t)
+	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
+	storeVersions(s, "0.3.4", "0.3.5")
+	now := time.Now().Unix()
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	s.st.st.CheckRoundAt = now
+	a := &Agent{ID: "a_1", Name: "vpn", Status: StatusActive, CoreVersion: "0.3.4", DesiredCore: "0.3.5", Protocol: 5, LastSeen: now,
+		Facts:    proto.Facts{OS: "linux", Arch: "amd64"},
+		Features: []proto.FeatureInfo{{Name: "updates", Actions: []proto.ActionSpec{{Name: "check", Timeout: 60}}}},
+		StateAt:  map[string]int64{"updates": now - 9000}}
+	s.st.st.Agents[a.ID] = a
+	s.wantCheck(a.ID) // just booted
+	var core *Job
+	tick := func() (checks int) {
+		s.st.mu.Unlock()
+		s.schedulerTick()
+		s.st.mu.Lock()
+		for _, j := range s.st.st.Jobs {
+			if j.Type == proto.CmdCoreUpdate {
+				core = j
+			} else if j.Action == "check" {
+				checks++
+			}
+		}
+		return
+	}
+	if n := tick(); core == nil || n != 0 {
+		t.Fatalf("update sent: %v, checks sent with it: %d", core != nil, n)
+	}
+	core.Status = JobRunning
+	s.st.st.CheckRoundAt = 0 // a round during the update is not missed either
+	if n := tick(); n != 0 {
+		t.Errorf("%d checks during the update", n)
+	}
+	core.Status, core.Finished = JobSuccess, time.Now().Unix()
+	if n := tick(); n != 0 {
+		t.Errorf("%d checks before the restart", n)
+	}
+	a.CoreVersion, a.DesiredCore = "0.3.5", ""
+	if n := tick(); n != 1 {
+		t.Errorf("%d checks after the update, want 1", n)
+	}
+}

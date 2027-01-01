@@ -69,8 +69,12 @@ func checkPassword(stored, pw string) bool {
 var dummyHash = hashPassword(randHex(8))
 
 type session struct {
-	user  string
-	start int64 // the sign-in; using the website never extends a session
+	user   string
+	start  int64  // the sign-in; using the website never extends a session
+	id     string // for the list of sessions; of no use as a cookie
+	ip     string // of the sign-in
+	last   int64
+	lastIP string
 }
 
 type sessions struct {
@@ -97,25 +101,25 @@ func (s *sessions) setHours(h int) {
 	s.mu.Unlock()
 }
 
-func (s *sessions) create(userID string) string { return s.createFrom(userID, time.Now().Unix()) }
+func (s *sessions) create(userID, ip string) string {
+	now := time.Now().Unix()
+	return s.add(session{user: userID, start: now, ip: ip, last: now, lastIP: ip})
+}
 
-func (s *sessions) createFrom(userID string, start int64) string {
+func (s *sessions) add(se session) string {
 	tok := randHex(32)
+	se.id = randHex(8)
 	s.mu.Lock()
-	s.m[sha256hex(tok)] = session{user: userID, start: start}
+	s.m[sha256hex(tok)] = se
 	s.mu.Unlock()
 	return tok
 }
 
-func (s *sessions) userOf(tok string) string {
-	u, _ := s.lookup(tok)
-	return u
-}
-
-// lookup returns the user and the seconds left of a session.
-func (s *sessions) lookup(tok string) (string, int64) {
+// lookup returns the user, the seconds left and the address of the sign-in
+// of a session, now used from ip.
+func (s *sessions) lookup(tok, ip string) (string, int64, string) {
 	if tok == "" {
-		return "", 0
+		return "", 0, ""
 	}
 	h := sha256hex(tok)
 	s.mu.Lock()
@@ -124,22 +128,25 @@ func (s *sessions) lookup(tok string) (string, int64) {
 	left := se.start + s.life - time.Now().Unix()
 	if !ok || left <= 0 {
 		delete(s.m, h)
-		return "", 0
+		return "", 0, ""
 	}
-	return se.user, left
+	se.last, se.lastIP = time.Now().Unix(), ip
+	s.m[h] = se
+	return se.user, left, se.ip
 }
 
 // replaceAll ends every session of the user and returns a new one that
 // ends when tok would have ended.
-func (s *sessions) replaceAll(userID, tok string) string {
+func (s *sessions) replaceAll(userID, tok, ip string) string {
+	now := time.Now().Unix()
 	s.mu.Lock()
-	start := time.Now().Unix()
-	if se, ok := s.m[sha256hex(tok)]; ok {
-		start = se.start
-	}
+	se, ok := s.m[sha256hex(tok)]
 	s.mu.Unlock()
+	if !ok {
+		se = session{user: userID, start: now, ip: ip, last: now, lastIP: ip}
+	}
 	s.destroyUser(userID)
-	return s.createFrom(userID, start)
+	return s.add(se)
 }
 
 func (s *sessions) destroy(tok string) {

@@ -289,6 +289,8 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 
 .linkbtn { display: inline-flex; align-items: center; gap: 4px; padding: 2px; margin: -2px; background: none; border: 0; border-radius: var(--r-sm); font: inherit; color: inherit; cursor: pointer; }
 .linkbtn:hover .badge { filter: brightness(1.25); }
+.sesslink { color: var(--text); text-decoration: underline; text-decoration-color: rgba(250, 250, 250, 0.3); text-underline-offset: 4px; }
+.sessrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); } .sessrow:last-child { border-bottom: 0; } .sessrow .btn { flex: none; }
 .btn:not(.sm).iconbtn { width: 36px; }
 
 .badge { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: var(--r-sm); font-size: 12px; font-weight: 500; line-height: 18px; border: 1px solid transparent; white-space: nowrap; }

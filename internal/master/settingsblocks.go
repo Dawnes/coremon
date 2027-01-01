@@ -30,6 +30,7 @@ type settingsBlock struct {
 	TFAMode            string `json:"tfa_mode"`
 	TFATrusted         string `json:"tfa_trusted"`
 	TFANever           string `json:"tfa_never"`
+	TFARequired        bool   `json:"tfa_required"`
 	SessionHours       int    `json:"session_hours"`
 	OSInfoDays         int    `json:"os_info_days"`
 	VulnDays           int    `json:"vuln_days"`
@@ -102,7 +103,15 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(nets) == 0 {
+			if req.TFARequired {
+				bad("enter a trusted network first")
+				return
+			}
 			req.TFAMode = tfaAlways
+		}
+		if req.TFARequired && userFrom(r).TOTPSecret == "" && !inTrustedNet(Settings{TFATrusted: nets, TFANever: never}, clientIP(r)) {
+			bad("you would lock yourself out: turn on 2FA for your own account first, or add your current address to the trusted networks")
+			return
 		}
 	case "security":
 		if !validSessionHours(req.SessionHours) {
@@ -184,6 +193,7 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 		detail = fmt.Sprintf("heartbeat=%ds check=%dh min-agent=%s", set.HeartbeatSec, set.CheckIntervalHours, set.MinAgentVersion)
 	case "access":
 		set.UIPort, set.MasterURL, set.OutsideURL, set.TFAMode, set.TFATrusted, set.TFANever = req.UIPort, req.MasterURL, req.OutsideURL, req.TFAMode, nets, never
+		set.TFARequired = req.TFARequired
 		detail = fmt.Sprintf("port=%d url=%q outside=%q", set.UIPort, set.MasterURL, set.OutsideURL)
 	case "security":
 		set.SessionHours = req.SessionHours
@@ -231,6 +241,9 @@ func (s *Server) handleSettingsBlock(w http.ResponseWriter, r *http.Request) {
 	if old.TFAMode != now.TFAMode || strings.Join(old.TFATrusted, ",") != strings.Join(now.TFATrusted, ",") || strings.Join(old.TFANever, ",") != strings.Join(now.TFANever, ",") {
 		s.audit.write(who, ip, "settings.2fa_trusted", "", fmt.Sprintf("ask 2FA code: %s; trusted networks: %s; never trust: %s", tfaModeText(now.TFAMode),
 			orNone(strings.Join(now.TFATrusted, ", ")), orNone(strings.Join(now.TFANever, ", "))))
+	}
+	if old.TFARequired != now.TFARequired {
+		s.audit.write(who, ip, "settings.2fa_required", "", "refuse users without 2FA from untrusted networks: "+onOff(now.TFARequired))
 	}
 	if old.OSInfoDays != now.OSInfoDays {
 		s.kickOSInfo()

@@ -1,6 +1,7 @@
 package master
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -140,5 +141,88 @@ func TestTrustedSignIn(t *testing.T) {
 	}
 	if code, _ := admin.do("POST", "/api/ui/settings/access", `{"ui_port":8443,"tfa_mode":"untrusted","tfa_trusted":"0.0.0.0/0"}`); code != 400 {
 		t.Error("too wide accepted")
+	}
+}
+
+func TestRefuseWithout2FA(t *testing.T) {
+	pub, _ := keys(t)
+	s := testServer(t, pub, "http://127.0.0.1:1/none", "0.3.0")
+	srv := httptest.NewTLSServer(s.routes())
+	defer srv.Close()
+	pwb, _ := os.ReadFile(filepath.Join(s.cfg.DataDir, "initial-password.txt"))
+	admin := newUIClient(t, srv.URL)
+	admin.do("POST", "/api/ui/login", `{"username":"admin","password":"`+strings.TrimSpace(string(pwb))+`"}`)
+	admin.do("POST", "/api/ui/users", `{"name":"bob","role":"viewer","password":"secret1"}`)
+	save := func(nets, never string, on bool) (int, string) {
+		return admin.do("POST", "/api/ui/settings/access", fmt.Sprintf(`{"ui_port":8443,"tfa_trusted":%q,"tfa_never":%q,"tfa_required":%v}`, nets, never, on))
+	}
+	signIn := func(pw string) (int, string) {
+		return newUIClient(t, srv.URL).do("POST", "/api/ui/login", `{"username":"bob","password":"`+pw+`"}`)
+	}
+	totp := func(name, secret string) {
+		s.st.mu.Lock()
+		defer s.st.mu.Unlock()
+		s.st.userByName(name).TOTPSecret = secret
+	}
+
+	if code, _ := save("", "", true); code != 400 {
+		t.Errorf("on without trusted networks: %d", code)
+	}
+	if code, b := save("192.0.2.0/24", "", true); code != 400 || !strings.Contains(b, "lock yourself out") {
+		t.Errorf("admin locks itself out: %d %s", code, b)
+	}
+	if code, b := save("127.0.0.0/8", "127.0.0.1", true); code != 400 {
+		t.Errorf("admin on a never-trusted address: %d %s", code, b)
+	}
+	if code, b := signIn("secret1"); code != 200 {
+		t.Fatalf("off: %d %s", code, b)
+	}
+	if code, b := save("127.0.0.1", "", true); code != 200 {
+		t.Fatalf("turn on: %d %s", code, b)
+	}
+	// Also trusted while the code is always asked.
+	if code, b := signIn("secret1"); code != 200 {
+		t.Errorf("trusted network: %d %s", code, b)
+	}
+
+	totp("admin", strings.Repeat("A", 32))
+	if code, b := save("192.0.2.0/24", "", true); code != 200 {
+		t.Fatalf("admin with 2FA: %d %s", code, b)
+	}
+	if code, b := signIn("secret1"); code != 403 || !strings.Contains(b, "not allowed from this network") {
+		t.Errorf("untrusted without 2FA: %d %s", code, b)
+	}
+	if code, b := signIn("wrong-1"); code != 401 || strings.Contains(b, "network") {
+		t.Errorf("wrong password tells more: %d %s", code, b)
+	}
+	totp("bob", strings.Repeat("A", 32))
+	if code, b := signIn("secret1"); code != 200 || !strings.Contains(b, "code_required") {
+		t.Errorf("untrusted with 2FA: %d %s", code, b)
+	}
+	acts := map[string]bool{}
+	for _, e := range s.audit.list("", "", 100) {
+		acts[e.Action] = true
+	}
+	if !acts["login.refused"] || !acts["settings.2fa_required"] {
+		t.Errorf("audit entries missing: %v", acts)
+	}
+
+	// coremon-reset of an administrator is the way back in, of another user not.
+	s.st.mu.Lock()
+	err := s.st.writeNow()
+	s.st.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		user string
+		on   bool
+	}{{"bob", true}, {"admin", false}} {
+		if _, err := ResetPassword(s.cfg.DataDir, c.user); err != nil {
+			t.Fatal(err)
+		}
+		if info, err := ReadAccountInfo(s.cfg.DataDir, c.user); err != nil || info.TFARequired != c.on {
+			t.Errorf("after the reset of %s: %v %v", c.user, info.TFARequired, err)
+		}
 	}
 }

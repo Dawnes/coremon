@@ -52,13 +52,8 @@ func (s *Server) requireUI(p perm, h http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "missing X-Coremon header", http.StatusForbidden)
 			return
 		}
-		c, err := r.Cookie(cookieName)
-		uid := ""
-		if err == nil {
-			var left int64
-			uid, left = s.sess.lookup(c.Value)
-			sessionLeft(w, left)
-		}
+		uid, left := s.sessionOf(r)
+		sessionLeft(w, left)
 		s.st.mu.Lock()
 		u := s.st.userByID(uid)
 		var uc User
@@ -102,6 +97,7 @@ type userView struct {
 	TwoFASince int64  `json:"two_fa_since,omitempty"`
 	LastLogin  int64  `json:"last_login,omitempty"`
 	LastIP     string `json:"last_ip,omitempty"`
+	Sessions   int    `json:"sessions"`
 }
 
 func viewUser(u *User) userView {
@@ -124,29 +120,27 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	_, off := time.Now().In(s.zone()).Zone()
 	out["utc_offset"] = off
 	s.st.mu.Unlock()
-	if c, err := r.Cookie(cookieName); err == nil {
-		if uid, left := s.sess.lookup(c.Value); uid != "" {
-			sessionLeft(w, left)
-			s.st.mu.Lock()
-			if u := s.st.userByID(uid); u != nil {
-				_, statErr := os.Stat(s.initialPwPath())
-				out["authenticated"] = true
-				out["version"], out["build_date"] = s.cfg.Version, s.cfg.BuildDate
-				out["user"] = viewUser(u)
-				out["can_change"] = can(u, permChange)
-				out["initial_password"] = statErr == nil && u.ID == s.st.st.InitialUser
-				out["must_change"] = u.MustChange
-				if !u.Locked {
-					out["app"] = s.appName()
-				}
-				out["prev_login"], out["prev_ip"] = u.PrevLogin, u.PrevIP
-				out["notify_email"] = u.NotifyEmail
-				out["folds"] = s.userFolds(u)
-				out["time_zone"] = s.st.st.Settings.TimeZone
-				out["devices_home"] = devicesHome(s.st.st.Settings.DevicesHome)
+	if uid, left := s.sessionOf(r); uid != "" {
+		sessionLeft(w, left)
+		s.st.mu.Lock()
+		if u := s.st.userByID(uid); u != nil {
+			_, statErr := os.Stat(s.initialPwPath())
+			out["authenticated"] = true
+			out["version"], out["build_date"] = s.cfg.Version, s.cfg.BuildDate
+			out["user"] = viewUser(u)
+			out["can_change"] = can(u, permChange)
+			out["initial_password"] = statErr == nil && u.ID == s.st.st.InitialUser
+			out["must_change"] = u.MustChange
+			if !u.Locked {
+				out["app"] = s.appName()
 			}
-			s.st.mu.Unlock()
+			out["prev_login"], out["prev_ip"] = u.PrevLogin, u.PrevIP
+			out["notify_email"] = u.NotifyEmail
+			out["folds"] = s.userFolds(u)
+			out["time_zone"] = s.st.st.Settings.TimeZone
+			out["devices_home"] = devicesHome(s.st.st.Settings.DevicesHome)
 		}
+		s.st.mu.Unlock()
 	}
 	writeJSON(w, out)
 }
@@ -234,16 +228,23 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Your account is locked", http.StatusForbidden)
 		return
 	}
-	s.sess.forgiveLogin(ip)
 	s.st.mu.Lock()
 	twoFA := u.TOTPSecret != ""
 	trusted := twoFA && trustedIP(s.st.st.Settings, ip)
+	refuse := !twoFA && s.st.st.Settings.TFARequired && !inTrustedNet(s.st.st.Settings, ip)
 	s.st.mu.Unlock()
+	if refuse {
+		s.audit.write(name, ip, "login.refused", "", "no 2FA, from an untrusted network")
+		time.Sleep(400 * time.Millisecond)
+		http.Error(w, "Sign-in is not allowed from this network", http.StatusForbidden)
+		return
+	}
+	s.sess.forgiveLogin(ip)
 	if twoFA && !trusted {
 		writeJSON(w, map[string]any{"code_required": true, "ticket": s.tfa.newTicket(uid, ip, time.Now())})
 		return
 	}
-	s.setCookie(w, s.sess.create(uid))
+	s.setCookie(w, s.sess.create(uid, ip))
 	s.signedInNow(uid, ip)
 	detail := ""
 	if trusted {
@@ -316,11 +317,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.st.markDirty()
 	s.st.mu.Unlock()
-	tok := ""
-	if c, err := r.Cookie(cookieName); err == nil {
-		tok = c.Value
-	}
-	s.setCookie(w, s.sess.replaceAll(u.ID, tok))
+	s.setCookie(w, s.sess.replaceAll(u.ID, cookieToken(r), ip))
 	s.audit.write(me.Name, clientIP(r), "password.changed", me.Name, "")
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -435,7 +432,9 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 	defer s.st.mu.Unlock()
 	out := []userView{}
 	for _, u := range s.st.st.Users {
-		out = append(out, viewUser(u))
+		v := viewUser(u)
+		v.Sessions = len(s.sess.list(u.ID, ""))
+		out = append(out, v)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	writeJSON(w, out)

@@ -226,7 +226,7 @@ func TestReportsAdminOnly(t *testing.T) {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest("GET", "/api/ui/reports/"+p, nil)
 			r.Header.Set("X-Coremon", "1")
-			r.AddCookie(&http.Cookie{Name: cookieName, Value: s.sess.create(u.ID)})
+			r.AddCookie(&http.Cookie{Name: cookieName, Value: s.sess.create(u.ID, "192.0.2.1")})
 			s.routes().ServeHTTP(w, r)
 			if w.Code != want {
 				t.Errorf("%s as %s: %d", p, role, w.Code)

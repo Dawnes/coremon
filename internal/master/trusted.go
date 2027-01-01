@@ -5,7 +5,8 @@ package master
 // turning 2FA off and backup downloads still ask for the code). Networks in
 // the "never trust" list are never trusted, also when a wider trusted
 // network contains them: e.g. a reverse proxy or VPN server, through which
-// every sign-in would otherwise look trusted.
+// every sign-in would otherwise look trusted. With TFARequired, users without
+// 2FA can only sign in from a trusted network.
 
 import (
 	"fmt"
@@ -83,11 +84,13 @@ func parseIP(ip string) (netip.Addr, bool) {
 }
 
 func trustedIP(set Settings, ip string) bool {
+	return set.TFAMode == tfaUntrusted && inTrustedNet(set, ip)
+}
+
+// inTrustedNet also holds when the 2FA code is always asked.
+func inTrustedNet(set Settings, ip string) bool {
 	a, ok := parseIP(ip)
-	if set.TFAMode != tfaUntrusted || !ok || inNets(set.TFANever, a) {
-		return false
-	}
-	return inNets(set.TFATrusted, a)
+	return ok && !inNets(set.TFANever, a) && inNets(set.TFATrusted, a)
 }
 
 func neverIP(set Settings, ip string) bool {
@@ -117,7 +120,7 @@ func neverUnused(set Settings) []string {
 }
 
 func tfaView(set Settings, ip string) map[string]any {
-	return map[string]any{"client_ip": ip, "client_trusted": trustedIP(set, ip), "client_never": neverIP(set, ip), "tfa_never_unused": neverUnused(set)}
+	return map[string]any{"client_ip": ip, "client_trusted": inTrustedNet(set, ip), "client_never": neverIP(set, ip), "tfa_never_unused": neverUnused(set)}
 }
 
 func tfaModeText(m string) string {

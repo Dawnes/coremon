@@ -34,6 +34,7 @@ type Settings struct {
 	TFAMode            string   `json:"tfa_mode,omitempty"`
 	TFATrusted         []string `json:"tfa_trusted,omitempty"`
 	TFANever           []string `json:"tfa_never,omitempty"`
+	TFARequired        bool     `json:"tfa_required,omitempty"` // no sign-in without 2FA from outside TFATrusted
 	SessionHours       int      `json:"session_hours"`
 	TimeZone           string   `json:"time_zone,omitempty"`
 	CertNames          []string `json:"cert_names,omitempty"`
@@ -114,6 +115,9 @@ func (s *Settings) normalize() {
 	}
 	if s.TFAMode != tfaUntrusted || len(s.TFATrusted) == 0 {
 		s.TFAMode = tfaAlways
+	}
+	if len(s.TFATrusted) == 0 {
+		s.TFARequired = false
 	}
 	if !tzNameRe.MatchString(s.TimeZone) {
 		s.TimeZone = defaultTimeZone

@@ -7043,7 +7043,9 @@ function SettingsGeneral() {
             <label class="field">Never trust<input type="text" name="tfanever" value="${(s.tfa_never || []).join(', ')}" spellcheck="false" autocomplete="off" placeholder="none"></label>
             <div class="dim small">Comma separated, e.g. <span class="mono">192.168.5.1, 10.8.0.0/24</span>. Never trusted, also when a trusted network above contains them: use it for a reverse proxy or VPN server, through which every sign-in would otherwise look trusted. At most 20.</div>
             <div class="small" id="tfa-never-hint"></div>
-            <div class="small" id="tfa-me"></div>`)}
+            <div class="small" id="tfa-me"></div>
+            <label class="minisw swsel">Refuse users without 2FA from untrusted networks<input type="checkbox" name="tfareq" ${s.tfa_required ? 'checked' : ''}><span class="track"></span><span class="on">On</span><span class="off">Off</span></label>
+            <div class="dim small">When on, users who have not turned on 2FA can only sign in from a trusted network. Users with 2FA can sign in from anywhere.</div>`)}
         ${block('security', 'Security', 'How long a sign-in lasts', html`
             <label class="field">Sign out after<select name="hours">
               ${[4, 12, 24].map((n) => html`<option value="${n}" ${n === s.session_hours ? 'selected' : ''}>${n} hours${n === 12 ? ' (default)' : ''}</option>`)}</select></label>
@@ -7108,7 +7110,8 @@ function SettingsGeneral() {
       meBox();
       const fa = form('access');
       const empty = () => !fa.tfanets.value.trim();
-      fa.tfanets.addEventListener('input', () => { if (empty() && fa.tfamode.value) fa.tfamode.value = ''; });
+      fa.tfanets.addEventListener('input', () => { if (empty()) { fa.tfamode.value = ''; fa.tfareq.checked = false; } });
+      fa.tfareq.addEventListener('change', () => { if (fa.tfareq.checked && empty()) { fa.tfareq.checked = false; toast('Enter a trusted network first', 'err'); } });
       fa.tfamode.addEventListener('change', () => { if (fa.tfamode.value && empty()) { fa.tfamode.value = ''; toast('Enter a trusted network first', 'err'); } });
       st.addr = { url: s.master_url || '', out: s.outside_url || '' };
       st.edit = { url: false, out: false };
@@ -7185,9 +7188,9 @@ function SettingsGeneral() {
         toast('Ping settings saved', 'ok');
       },
       'save-access': async (f) => {
-        if (!f.tfanets.value.trim()) f.tfamode.value = '';
+        if (!f.tfanets.value.trim()) { f.tfamode.value = ''; f.tfareq.checked = false; }
         const val = (k) => (st.edit[k] ? f[k].value.trim() : st.addr[k]);
-        const res = await POST('settings/access', { ui_port: +f.port.value, master_url: val('url'), outside_url: val('out'), tfa_mode: f.tfamode.value, tfa_trusted: f.tfanets.value, tfa_never: f.tfanever.value });
+        const res = await POST('settings/access', { ui_port: +f.port.value, master_url: val('url'), outside_url: val('out'), tfa_mode: f.tfamode.value, tfa_trusted: f.tfanets.value, tfa_never: f.tfanever.value, tfa_required: f.tfareq.checked });
         const s = res.settings;
         st.addr = { url: s.master_url || '', out: s.outside_url || '' };
         st.edit = { url: false, out: false };
@@ -7195,6 +7198,7 @@ function SettingsGeneral() {
         f.tfamode.value = s.tfa_mode || '';
         f.tfanets.value = (s.tfa_trusted || []).join(', ');
         f.tfanever.value = (s.tfa_never || []).join(', ');
+        f.tfareq.checked = !!s.tfa_required;
         st.me = meFrom(res);
         meBox();
         if (res.ui_port_error) toast(res.ui_port_error, 'err');
@@ -7254,6 +7258,11 @@ function SettingsGeneral() {
   };
 }
 
+// The active sessions of a user, in My Account and behind the count on the Users page.
+const sessionRows = (list) => list.map((x) => html`<div class="sessrow"><div><div>${fmtDate(x.start)} <span class="dim small">${ago(x.start)}</span>${x.current ? html` <span class="badge ok xs">this browser</span>` : ''}</div>
+  <div class="dim small">from <span class="mono">${x.ip}</span>${x.last_ip !== x.ip ? html`, now <span class="mono c-amber">${x.last_ip}</span>` : ''} · last used ${ago(x.last)}</div></div>
+  ${x.current ? '' : html`<button type="button" class="btn sm" data-act="sess-end" data-id="${x.id}">Sign out</button>`}</div>`);
+
 function SettingsUsers() {
   const st = { users: [] };
   const roleOpts = (sel) => html`<option value="admin" ${sel === 'admin' ? 'selected' : ''}>Administrator</option><option value="viewer" ${sel === 'viewer' ? 'selected' : ''}>Read-only</option>`;
@@ -7266,7 +7275,8 @@ function SettingsUsers() {
           ${u.locked ? html` <span class="badge sec xs" title="Cannot sign in until an administrator unlocks the account">locked</span>` : ''}
           ${u.two_fa ? html` <span class="badge ok xs" title="Signs in with a code from an authenticator app${u.two_fa_since ? ' (since ' + fmtDate(u.two_fa_since) + ')' : ''}">2FA</span>` : ''}</td>
         <td>${u.id === me || u.permanent ? html`<span class="muted">${roleLabel(u.role)}</span>` : html`<select class="sm" data-change="role" data-id="${u.id}">${roleOpts(u.role)}</select>`}</td>
-        <td title="Created ${fmtDate(u.created)}">${u.last_login ? html`<div class="lastin">${fmtDate(u.last_login)}</div><div class="dim small mono">${u.last_ip || '—'}</div>` : html`<span class="dim">never</span>`}</td>
+        <td title="Created ${fmtDate(u.created)}">${u.last_login ? html`<div class="lastin">${fmtDate(u.last_login)}</div><div class="dim small mono">${u.last_ip || '—'}</div>` : html`<span class="dim">never</span>`}
+          ${u.sessions ? u.id === me ? html`<a class="small" href="#/account">${nOf(u.sessions, 'active session')}</a>` : html`<button type="button" class="linkbtn small sesslink" data-act="sessions" data-id="${u.id}">${nOf(u.sessions, 'active session')}</button>` : ''}</td>
         <td class="w1"><div class="row" style="flex-wrap:nowrap">${u.id === me ? html`<a class="btn ghost sm" href="#/account">My Account</a>`
           : html`${u.locked ? html`<button class="btn primary sm" data-act="unlock" data-id="${u.id}">Unlock</button>` : html`<button class="btn warn sm" data-act="lock" data-id="${u.id}">Lock</button>`}
             ${u.two_fa ? html`<button class="btn warn sm" data-act="tfa-off" data-id="${u.id}">Turn off 2FA</button>` : ''}
@@ -7328,6 +7338,20 @@ function SettingsUsers() {
         await POSTSEALED('users/' + u.id, { two_fa: false });
         toast(`2FA turned off for ${u.name}`, 'ok');
         view.refresh();
+      },
+      sessions: async (t) => {
+        const u = userBy(t.dataset.id);
+        const load = async () => {
+          const list = await GET(`users/${u.id}/sessions`);
+          setHTML($('#u-sess'), list.length ? sessionRows(list) : html`<div class="dim small">No active sessions.</div>`);
+          $('#u-sess-all').hidden = !list.length;
+        };
+        const end = async (body) => { await POST(`users/${u.id}/sessions/end`, body); toast(body.all ? `${u.name} is signed out everywhere` : 'Session signed out', 'ok'); await load(); view.refresh(); };
+        openModal(html`<h3>Active sessions of ${u.name}</h3><div id="u-sess"></div>
+          <div class="actions"><button type="button" class="btn ghost" data-act="cancel">Close</button><button type="button" class="btn warn" id="u-sess-all" data-act="sess-all" hidden>Sign out everywhere</button></div>`, {
+          acts: { cancel: () => closeModal(), 'sess-end': (b) => end({ id: b.dataset.id }), 'sess-all': () => end({ all: true }) },
+        });
+        await load();
       },
       unlock: async (t) => {
         const u = userBy(t.dataset.id);
@@ -7580,6 +7604,11 @@ function SettingsAccount() {
     setHTML($('#tfa'), html`<h2>Two-factor authentication (2FA)</h2>${body}`);
     $('#tfa input[name=code]')?.focus();
   }
+  const loadSessions = async () => {
+    const list = await GET('account/sessions');
+    setHTML($('#sess'), html`<h2>Active sessions</h2><div class="muted small">Where you are signed in now.</div>${sessionRows(list)}
+      ${list.length > 1 ? html`<div style="margin-top:12px"><button type="button" class="btn warn" data-act="sess-all">Sign out everywhere else</button></div>` : ''}`);
+  };
   return {
     mount(el) {
       el.innerHTML = r(html`${settingsHead('account', 'My Account', `Signed in as ${session.user?.name} (${roleLabel(session.user?.role)})`)}
@@ -7590,6 +7619,7 @@ function SettingsAccount() {
           ${session.prev_login ? html`<div class="previn-when">${fmtDate(session.prev_login)} <span class="previn-ago">${ago(session.prev_login)}</span></div>
             <div class="previn-ip">from <span class="mono">${session.prev_ip || 'an unknown address'}</span></div>`
     : html`<div class="previn-when">This is your first sign-in</div><div class="previn-ip">Next time, your previous sign-in shows here.</div>`}</div></div>
+        <div class="panel panel-pad" id="sess"></div>
         <div class="panel panel-pad"><h2>Notification email</h2>
           <form class="form" data-submit="email" style="margin-top:0">
             <label class="field">Email address<input type="email" name="email" value="${session.notify_email || ''}" maxlength="254" autocomplete="email" placeholder="name@example.com"></label>
@@ -7607,7 +7637,11 @@ function SettingsAccount() {
         <div class="panel panel-pad" id="tfa"></div></div>`);
       tfaBox();
     },
+    refresh: loadSessions,
+    interval: 30000,
     acts: {
+      'sess-end': async (t) => { await POST('account/sessions/end', { id: t.dataset.id }); toast('Session signed out', 'ok'); await loadSessions(); },
+      'sess-all': async () => { await POST('account/sessions/end', { all: true }); toast('Signed out everywhere else', 'ok'); await loadSessions(); },
       email: async (f) => {
         const res = await POST('account/email', { email: f.email.value.trim() });
         const before = session.notify_email || '';
