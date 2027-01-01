@@ -454,6 +454,34 @@ func TestNotifyAPI(t *testing.T) {
 	if !strings.Contains(body, `"sev":2`) || !strings.Contains(body, `"target":"pushover"`) || !strings.Contains(body, "below Critical") {
 		t.Fatalf("try with Warning: %s", body)
 	}
+	// The group goes before the default, also a default that is not saved yet.
+	s.st.mu.Lock()
+	s.st.st.Locals["l_2"] = &LocalDevice{ID: "l_2", Name: "printer", Checks: Checks{Address: "192.0.2.11"}}
+	s.st.mu.Unlock()
+	for _, x := range []struct{ dev, event, want string }{{"l_1", "ping", `"sev":2`}, {"l_2", "ping", `"sev":1`}} {
+		if code, b := c.do("POST", "/api/ui/notify/try", `{`+rules+`,"sev":{"ping":1},"dev":"`+x.dev+`","event":"`+x.event+`","day":3,"time":"12:00"}`); code != 200 || !strings.Contains(b, x.want) {
+			t.Errorf("try %s: %s", x.event, b)
+		}
+	}
+	for _, bad := range []string{`{"nothing":1}`, `{"ping":0}`, `{"ping":5}`} {
+		if code, _ := save(`{"targets":[` + ntfy + `],` + rules + `,"sev":` + bad + `,` + base + `}`); code != 400 {
+			t.Errorf("severity %s accepted", bad)
+		}
+	}
+	save(`{"targets":[` + ntfy + `],` + rules + `,"sev":{"agent":2,"reboot":2},` + base + `}`)
+	if e := s.audit.list("", "", 1); len(e) == 0 || !strings.Contains(e[0].Detail, "severity of Agent disconnected: Critical → Warning") {
+		t.Errorf("audit: %+v", e)
+	}
+	save(`{"targets":[` + ntfy + `],` + rules + `,` + base + `}`) // without severities: kept
+	s.st.mu.Lock()
+	if m := s.st.st.Notify.Sev; len(m) != 1 || m["agent"] != sevWarning || s.sevOf("agent", nil, "g_1") != sevWarning || s.sevOf("agent", map[string]int{"agent": 4}, "g_1") != sevEmergency {
+		t.Errorf("default severities: %v", m)
+	}
+	s.st.mu.Unlock()
+	if _, b := c.do("GET", "/api/ui/notify", ""); !strings.Contains(b, `"sev":2,"std":3`) || !strings.Contains(b, `"sev_own":{"ping":[{"name":`) {
+		t.Errorf("list of severities: %s", b)
+	}
+	save(`{"targets":[` + ntfy + `],` + rules + `,"sev":{"agent":3},` + base + `}`)
 	c.do("POST", "/api/ui/severity", `{"id":"l_1","event":"ping","sev":4}`)
 	if code, _ := c.do("POST", "/api/ui/severity", `{"id":"l_1","event":"agent","sev":4}`); code != 404 {
 		t.Error("agent event on an agentless device")

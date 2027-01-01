@@ -4957,8 +4957,8 @@ function SettingsUpdates() {
     const onVer = (v) => agents.filter((a) => a.core_version === v).length;
     setHTML($('#r-agents'), html`<div class="panel panel-pad"><h2>Agent versions <span class="muted small">— last ${repo.core.length || 0} kept on the master</span></h2>
       ${repo.core.length ? html`<table class="tbl"><thead><tr><th>Version</th><th>Published</th><th>Platforms</th><th>Devices</th></tr></thead>
-        <tbody>${repo.core.map((v, i) => html`<tr><td><span class="verpill ${i === 0 ? 'ok' : 'old'}">${v.version}</span> ${i === 0 ? html`<span class="badge ok">latest</span>` : ''}${v.test ? html` <span class="badge info" title="Built and signed for testing; not published on GitHub">test build</span>` : ''}</td>
-          <td class="muted">${v.test ? '—' : fmtDate(published.get(v.version))}</td><td>${v.platforms.map((p) => html`<span class="tag mono">${p}</span> `)}</td><td class="muted">${onVer(v.version)}</td></tr>`)}</tbody></table>`
+        <tbody>${repo.core.map((v, i) => html`<tr><td><div class="vlabels"><span class="verpill ${i === 0 ? 'ok' : 'old'}">${v.version}</span> ${i === 0 ? html`<span class="badge ok">latest</span>` : ''}${v.test ? html` <span class="badge info" title="Built and signed for testing; not published on GitHub">test build</span>` : ''}</div></td>
+          <td class="muted">${v.test ? '—' : fmtDate(published.get(v.version))}</td><td><div class="vlabels">${v.platforms.map((p) => html`<span class="tag mono">${p}</span>`)}</div></td><td class="muted">${onVer(v.version)}</td></tr>`)}</tbody></table>`
         : html`<div class="muted">No agent versions downloaded yet.</div>`}</div>`);
     const groups = d.groups || [];
     const known = new Set(groups.map((g) => g.id));
@@ -6044,9 +6044,16 @@ function SettingsUpstream() {
 }
 
 const NOTIFY_PRIO = [[1, 'Min'], [2, 'Low'], [3, 'Default'], [4, 'High'], [5, 'Urgent']];
-const NOTIFY_EVENT = { agent: 'Agent disconnected', ping: 'Ping timeout', service: 'Service down', ups: 'UPS alert', resource: 'Disk or memory alert', updates: 'Updates available', security: 'Critical updates available', reboot: 'Reboot required', report: 'Daily report', test: 'Test message', outage: 'Delay note' };
+const NOTIFY_EVENT = { agent: 'Agent disconnected', ping: 'Ping timeout', service: 'Service down', ups: 'UPS alert', resource: 'Disk or memory alert', storage: 'Disk or pool failing', backup: 'Backup too old', updates: 'Updates available', security: 'Critical updates available', reboot: 'Reboot required', report: 'Daily report', test: 'Test message', outage: 'Delay note' };
 const NOTIFIER = { ntfy: 'ntfy', pushover: 'Pushover', receiver: 'Receiver', log: 'Notification log' };
 const SEV_NAMES = ['', 'Info', 'Warning', 'Critical', 'Emergency'];
+// When each event happens, for the Severity list in Settings > Notifications.
+const SEV_WHEN = {
+  agent: 'The master lost contact with the agent', ping: 'An agentless device does not answer several pings in a row', service: 'A service check fails',
+  ups: 'The UPS has a problem or does not answer. Always Emergency when its battery is low or it shuts down', storage: 'A disk or storage pool reports a problem',
+  resource: 'Disk or memory use is over its limit', backup: 'The last backup is older than allowed', security: 'Security updates are waiting',
+  reboot: 'The device needs a reboot', updates: 'Updates are waiting',
+};
 const NT_DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 const ntMinutes = (m) => (m < 60 ? `${m} min` : `${m / 60} hour${m === 60 ? '' : 's'}`);
 function SettingsNotify() {
@@ -6280,14 +6287,15 @@ function SettingsNotify() {
     tryDevices();
   }
   function tryDevices() {
-    const sel = $('#nt-try-dev');
-    if (!sel || sel.options.length) return;
-    const KINDS = [['agent', 'Agent devices'], ['local', 'Agentless devices'], ['virtual', 'Virtual devices']];
-    setHTML(sel, html`${KINDS.map(([k, l]) => { const list = st.d.devices.filter((x) => x.kind === k); return list.length ? html`<optgroup label="${l}">${list.map((x) => html`<option value="${x.id}">${x.name}</option>`)}</optgroup>` : ''; })}`);
+    const box = $('#nt-try-pick');
+    if (!box || box.firstChild) return;
+    const KIND = { agent: 'agent', local: 'agentless', virtual: 'virtual device' }, group = (id) => st.d.groups.find((g) => g.id === id)?.name;
+    setHTML(box, pick('trydev', st.d.devices.map((x) => ({ v: x.id, label: x.name, sub: [group(x.group), KIND[x.kind]].filter(Boolean).join(' · ') })), '', { change: 'try-dev', ph: 'Search name or group…' }));
     tryEvents();
   }
+  const tryDev = () => $('#nt-try-pick input[type=hidden]')?.value || '';
   function tryEvents() {
-    const dev = st.d.devices.find((x) => x.id === $('#nt-try-dev')?.value), sel = $('#nt-try-ev');
+    const dev = st.d.devices.find((x) => x.id === tryDev()), sel = $('#nt-try-ev');
     if (!sel) return;
     const cur = sel.value;
     setHTML(sel, html`${st.d.events.filter((e) => dev && e.kinds.includes(dev.kind)).map((e) => html`<option value="${e.key}" ${e.key === cur ? 'selected' : ''}>${e.title}</option>`)}`);
@@ -6350,8 +6358,15 @@ function SettingsNotify() {
         ${x.held ? html` <span class="c-amber">Held until the quiet hours end (quiet: ${x.quiet}).</span>` : ''}</div>`);
   }
 
+  const sevOwn = (l) => (l?.length ? html`<div class="small">Own level: ${l.slice(0, 3).map((x, i) => html`${i ? ', ' : ''}${x.group ? 'group ' : ''}${x.name} (${SEV_NAMES[x.sev]})`)}${l.length > 3 ? html` <span title="${l.slice(3).map((x) => `${x.group ? 'group ' : ''}${x.name} (${SEV_NAMES[x.sev]})`).join(', ')}">and ${l.length - 3} more</span>` : ''}</div>` : '');
+  const sevList = (d, open) => html`<details class="panel panel-pad sevlist" id="nt-sev" ${open ? 'open' : ''}><summary><h2>Severity</h2><span class="muted small">The level of each event</span></summary>
+    <div class="dim small" style="margin:8px 0 4px">A group or a device can have its own level, which goes before this list.</div>
+    ${[...d.events].sort((a, b) => b.std - a.std).map((e) => html`<div class="sevline"><div><div>${e.title}</div><div class="dim small">${SEV_WHEN[e.key] || ''}</div>${sevOwn(d.sev_own[e.key])}</div>
+      <select name="sev-${e.key}" aria-label="Severity of ${e.title}">${SEV_NAMES.slice(1).map((n, i) => html`<option value="${i + 1}" ${i + 1 === e.sev ? 'selected' : ''}>${n}${i + 1 === e.std ? ' (default)' : ''}</option>`)}</select></div>`)}</details>`;
+  const sevBody = (f) => Object.fromEntries(st.d.events.map((e) => [e.key, +f[`sev-${e.key}`].value]));
+
   function build() {
-    const d = st.d;
+    const d = st.d, sevOpen = !!$('#nt-sev')?.open;
     st.rules = structuredClone(d.rules).map((r) => ({ ...r, groups: r.groups || [], devices: r.devices || [], days: r.days || [], from: r.from || '', to: r.to || '', send: r.send || [] }));
     st.repOn = d.report;
     st.repAt = d.report_at;
@@ -6373,12 +6388,13 @@ function SettingsNotify() {
           <div class="nt-palette" style="margin-top:6px"><span class="muted small nt-pl">Endpoints</span><span class="nt-pchips">${d.targets.map((t) => html`<span class="nt-chip ep" draggable="true" data-drag="ep" data-v="${t.id}" title="Drag onto a rule">${icon('grip')}${tName(t)}${t.on ? '' : html` <span class="dim">(off)</span>`}</span>`)}</span></div>
           <div class="dim small" style="margin-top:6px"><b>One outage, one message.</b> When something goes down, you get one message about it and how many other devices are affected. An event goes down the rules from top to bottom. Every rule that takes it sends to its endpoints, until a rule says Stop here. Devices in maintenance send nothing.</div>
         </div>
+        ${sevList(d, sevOpen)}
         <div id="nt-rules" class="stack"></div>
         <div><button type="button" class="btn nt-drop" id="nt-add" data-act="r-add">${icon('plus')} Add rule</button></div>
         <div class="panel panel-pad">
           <h2 style="margin:0 0 6px">Try it</h2>
           <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
-            <select id="nt-try-dev" aria-label="Device" style="width:240px" data-change="try-dev"></select>
+            <div id="nt-try-pick" style="width:260px;max-width:100%"></div>
             <select id="nt-try-ev" aria-label="Event"></select>
             <select id="nt-try-day" aria-label="Day">${opts(NT_DAYS, new Date().getDay())}</select>
             <input type="time" id="nt-try-time" value="${new Date().toTimeString().slice(0, 5)}" style="width:120px" aria-label="Time">
@@ -6574,8 +6590,8 @@ function SettingsNotify() {
       'r-try': async () => {
         const f = form();
         try {
-          st.tried = await POST('notify/try', { rules: cleanRules(), dev: $('#nt-try-dev').value, event: $('#nt-try-ev').value, day: +$('#nt-try-day').value, time: $('#nt-try-time').value,
-            quiet: f.quiet.checked, quiet_sched: cleanQuiet(), quiet_all: !f.quiet_emergency.checked });
+          st.tried = await POST('notify/try', { rules: cleanRules(), dev: tryDev(), event: $('#nt-try-ev').value, day: +$('#nt-try-day').value, time: $('#nt-try-time').value,
+            quiet: f.quiet.checked, quiet_sched: cleanQuiet(), quiet_all: !f.quiet_emergency.checked, sev: sevBody(f) });
         } catch (e) {
           st.tried = { error: e.message };
         }
@@ -6601,7 +6617,7 @@ function SettingsNotify() {
           quiet: f.quiet.checked, quiet_sched: cleanQuiet(), quiet_all: !f.quiet_emergency.checked,
           report: f.report.checked, report_at: f.report_at.value, report_silent: !f.report_empty.checked,
           report_days: [...f.querySelectorAll('[name=report_day]:checked')].map((x) => +x.value),
-          throttle_n: +f.throttle_n.value, throttle_min: +f.throttle_min.value,
+          throttle_n: +f.throttle_n.value, throttle_min: +f.throttle_min.value, sev: sevBody(f),
         });
         const on = st.d.targets.filter((t) => fld(t.id, 'on').checked).map((t) => tName(t));
         if (res.warning) toast(res.warning, '', true);

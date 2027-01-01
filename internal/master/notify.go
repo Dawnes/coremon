@@ -270,6 +270,9 @@ func (s *Server) sevOf(event string, own map[string]int, groupID string) int {
 	if g := s.st.group(groupID); g != nil && g.Sev[event] != 0 {
 		return g.Sev[event]
 	}
+	if v := s.st.st.Notify.Sev[event]; v != 0 {
+		return v
+	}
 	if d := notifyEventDefOf(event); d != nil {
 		return d.Sev
 	}

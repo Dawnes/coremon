@@ -127,6 +127,8 @@ fieldset.plain:disabled input, fieldset.plain:disabled select { opacity: 0.5; cu
 .keyrow .chips, .keyrow .kval { flex: 1; min-width: 0; }
 .keyrow .kval code { display: inline-block; max-width: 100%; }
 .caimport summary { cursor: pointer; color: var(--cyan); font-size: 13px; }
+.sevlist summary { cursor: pointer; } .sevlist summary h2 { display: inline; margin: 0 10px 0 4px; }
+.sevline { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 0; border-bottom: 1px solid var(--line); } .sevline:last-child { border-bottom: 0; padding-bottom: 0; } .sevline > div { min-width: 0; } .sevline select { width: 170px; flex: none; }
 .caimport ul { margin: 8px 0; padding-left: 20px; line-height: 1.6; }
 .caimport code { background: var(--accent); border-radius: var(--r-sm); padding: 1px 5px; }
 .notice ul { margin: 8px 0; padding-left: 20px; }
@@ -294,6 +296,7 @@ ul.plainlist { margin: 0; padding-left: 18px; line-height: 1.8; }
 .btn:not(.sm).iconbtn { width: 36px; }
 
 .badge { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: var(--r-sm); font-size: 12px; font-weight: 500; line-height: 18px; border: 1px solid transparent; white-space: nowrap; }
+.vlabels { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .badge.sec { color: #fca5a5; background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.25); }
 .badge.upd { color: #fcd34d; background: rgba(251, 191, 36, 0.1); border-color: rgba(251, 191, 36, 0.25); }
 .badge.ok { color: #86efac; background: rgba(74, 222, 128, 0.1); border-color: rgba(74, 222, 128, 0.25); }

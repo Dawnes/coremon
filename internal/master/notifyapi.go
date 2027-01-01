@@ -111,6 +111,7 @@ func (s *Server) handleNotifyGet(w http.ResponseWriter, r *http.Request) {
 		rules = []*NotifyRule{}
 	}
 	groups, devs := s.notifyPickers()
+	own := s.ownSevs()
 	s.st.mu.Unlock()
 	s.ntf.mu.Lock()
 	for i := range ts {
@@ -125,7 +126,7 @@ func (s *Server) handleNotifyGet(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.ntf.mu.Unlock()
-	writeJSON(w, map[string]any{"targets": ts, "rules": rules, "events": notifyEventDefs, "sevs": sevNames[1:], "groups": groups, "devices": devs,
+	writeJSON(w, map[string]any{"targets": ts, "rules": rules, "events": n.eventDefs(), "sev_own": own, "sevs": sevNames[1:], "groups": groups, "devices": devs,
 		"waits": ruleWaits, "repeats": ruleRepeats, "no_link": n.NoLink, "public_url": n.PublicURL, "receivers": s.rcv.count(),
 		"quiet": n.Quiet, "quiet_sched": quietList(n.QuietSch), "quiet_all": n.QuietAll, "report": n.Report, "report_at": n.ReportAt, "report_days": cleanDays(n.RepDays), "report_silent": n.RepSilent, "tz": tz,
 		"throttle_n": n.ThrottleN, "throttle_min": n.ThrottleM,
@@ -160,6 +161,45 @@ func (s *Server) notifyPickers() ([]notifyPick, []notifyPick) {
 	}
 	sort.Slice(devs, func(i, j int) bool { return strings.ToLower(devs[i].Name) < strings.ToLower(devs[j].Name) })
 	return groups, devs
+}
+
+type sevOwner struct {
+	Name  string `json:"name"`
+	Group bool   `json:"group"`
+	Sev   int    `json:"sev"`
+}
+
+// ownSevs lists per event the groups and devices with a severity of their own.
+func (s *Server) ownSevs() map[string][]sevOwner {
+	out := map[string][]sevOwner{}
+	add := func(name string, group bool, sev map[string]int) {
+		for k, v := range sev {
+			out[k] = append(out[k], sevOwner{name, group, v})
+		}
+	}
+	for _, g := range s.st.st.Groups {
+		add(g.Name, true, g.Sev)
+	}
+	for _, a := range s.st.st.Agents {
+		if a.Status != StatusPending && !a.Removing {
+			add(a.Name, false, a.Sev)
+		}
+	}
+	for _, l := range s.st.st.Locals {
+		add(l.Name, false, l.Sev)
+	}
+	for _, v := range s.st.st.Virtuals {
+		add(v.Name, false, v.Sev)
+	}
+	for _, l := range out {
+		sort.Slice(l, func(i, j int) bool {
+			if l[i].Group != l[j].Group {
+				return l[i].Group
+			}
+			return strings.ToLower(l[i].Name) < strings.ToLower(l[j].Name)
+		})
+	}
+	return out
 }
 
 type notifyTargetReq struct {
@@ -258,8 +298,9 @@ func (s *Server) handleNotifySave(w http.ResponseWriter, r *http.Request) {
 		RepDays   []int             `json:"report_days"`
 		RepSilent bool              `json:"report_silent"`
 
-		ThrottleN int `json:"throttle_n"`
-		ThrottleM int `json:"throttle_min"`
+		ThrottleN int            `json:"throttle_n"`
+		ThrottleM int            `json:"throttle_min"`
+		Sev       map[string]int `json:"sev"`
 	}
 	if !readJSON(w, r, &req, 256<<10) {
 		return
@@ -291,12 +332,21 @@ func (s *Server) handleNotifySave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	sevs, err := checkSevs(req.Sev)
+	if err != nil {
+		bad(err.Error())
+		return
+	}
+
 	s.st.mu.Lock()
 	old := s.st.st.Notify
 	s.st.mu.Unlock()
+	if req.Sev == nil {
+		sevs = old.Sev
+	}
 	nu := NotifySettings{NoLink: req.NoLink, PublicURL: pub,
 		Quiet: req.Quiet, QuietSch: req.QuietSch, QuietAll: req.QuietAll, Report: req.Report, ReportAt: req.ReportAt, RepDays: req.RepDays, RepSilent: req.RepSilent,
-		ThrottleN: req.ThrottleN, ThrottleM: req.ThrottleM}
+		ThrottleN: req.ThrottleN, ThrottleM: req.ThrottleM, Sev: sevs}
 	seen := map[string]bool{}
 	for _, rl := range req.Rules {
 		if rl == nil {
@@ -366,6 +416,12 @@ func (s *Server) handleNotifySave(w http.ResponseWriter, r *http.Request) {
 	}
 	if nu.ThrottleN != old.ThrottleN || nu.ThrottleM != old.ThrottleM {
 		changes = append(changes, fmt.Sprintf("at most %d messages in %d minutes per device", nu.ThrottleN, nu.ThrottleM))
+	}
+	od := old.eventDefs()
+	for i, d := range nu.eventDefs() {
+		if d.Sev != od[i].Sev {
+			changes = append(changes, "severity of "+d.Title+": "+sevName(od[i].Sev)+" → "+sevName(d.Sev))
+		}
 	}
 	if nu.PublicURL != old.PublicURL || nu.NoLink != old.NoLink {
 		changes = append(changes, "options changed")
@@ -491,6 +547,8 @@ func (s *Server) handleNotifyTry(w http.ResponseWriter, r *http.Request) {
 		Quiet    bool          `json:"quiet"`
 		QuietSch []QuietSched  `json:"quiet_sched"`
 		QuietAll bool          `json:"quiet_all"`
+
+		Sev map[string]int `json:"sev"`
 	}
 	if !readJSON(w, r, &req, 256<<10) {
 		return
@@ -511,6 +569,10 @@ func (s *Server) handleNotifyTry(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c = &ntfCond{Event: req.Event, Dev: req.Dev, Name: nd.name, GroupID: nd.group, Sev: s.sevOf(req.Event, nd.sev, nd.group)}
+		g := s.st.group(nd.group)
+		if v := req.Sev[req.Event]; v >= sevInfo && v <= sevEmergency && nd.sev[req.Event] == 0 && (g == nil || g.Sev[req.Event] == 0) {
+			c.Sev = v // the default on the page, maybe not saved yet
+		}
 	}
 	s.st.mu.Unlock()
 	if c == nil {
@@ -598,7 +660,7 @@ func (s *Server) handleSeverityGet(w http.ResponseWriter, r *http.Request) {
 		}
 		groups = append(groups, grp{g.ID, g.Name, sv})
 	}
-	out := map[string]any{"events": notifyEventDefs, "sevs": sevNames[1:], "groups": groups}
+	out := map[string]any{"events": s.st.st.Notify.eventDefs(), "sevs": sevNames[1:], "groups": groups}
 	if id := r.URL.Query().Get("id"); id != "" {
 		nd, ok := s.notifyDev(id)
 		if !ok {

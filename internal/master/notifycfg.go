@@ -121,6 +121,7 @@ type NotifySettings struct {
 	TZ        string          `json:"-"`                       // the installation's time zone, filled in when used
 	ThrottleN int             `json:"throttle_n,omitempty"`
 	ThrottleM int             `json:"throttle_min,omitempty"`
+	Sev       map[string]int  `json:"sev,omitempty"` // default severity per event, where it is not the standard one
 }
 
 type QuietSched struct {
@@ -138,6 +139,11 @@ type notifyEventDef struct {
 	Sev   int      `json:"sev"`   // the default severity
 }
 
+type notifyEventView struct {
+	notifyEventDef
+	Std int `json:"std"` // the severity in a new installation
+}
+
 var notifyEventDefs = []notifyEventDef{
 	{"agent", "Agent disconnected", []string{"agent"}, sevCritical},
 	{"ping", "Ping timeout", []string{"local"}, sevCritical},
@@ -152,6 +158,36 @@ var notifyEventDefs = []notifyEventDef{
 }
 
 func (d *notifyEventDef) fits(kind string) bool { return slices.Contains(d.Kinds, kind) }
+
+// eventDefs is the list of events with the default severities of the admin.
+func (n *NotifySettings) eventDefs() []notifyEventView {
+	var out []notifyEventView
+	for _, d := range notifyEventDefs {
+		v := notifyEventView{d, d.Sev}
+		if own := n.Sev[d.Key]; own != 0 {
+			v.Sev = own
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func checkSevs(m map[string]int) (map[string]int, error) {
+	var out map[string]int
+	for k, v := range m {
+		d := notifyEventDefOf(k)
+		if d == nil || v < sevInfo || v > sevEmergency {
+			return nil, errors.New("unknown event or severity")
+		}
+		if v != d.Sev {
+			if out == nil {
+				out = map[string]int{}
+			}
+			out[k] = v
+		}
+	}
+	return out, nil
+}
 
 func notifyEventDefOf(key string) *notifyEventDef {
 	for i := range notifyEventDefs {
