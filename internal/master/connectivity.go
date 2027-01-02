@@ -30,14 +30,15 @@ var connNameWaits = []time.Duration{30 * time.Second, time.Minute}
 var portCheckChoices = []int{30, 60, 120, 180, 300, 600, 900}
 
 const (
-	connDown    = "down"
-	connUp      = "up"
-	connBrief   = "brief"    // down and up again between two checks
-	connBriefUp = "brief_up" // up and down again between two checks
-	connSpeed   = "speed"
-	connOff     = "off" // turned off in the switch
-	connOn      = "on"
-	connRestart = "restart"
+	connDown     = "down"
+	connUp       = "up"
+	connBrief    = "brief"    // down and up again between two checks
+	connBriefUp  = "brief_up" // up and down again between two checks
+	connSpeed    = "speed"
+	connOff      = "off" // turned off in the switch
+	connOn       = "on"
+	connRestart  = "restart"
+	connSoftware = "software" // another software version
 )
 
 type portNow struct {
@@ -67,7 +68,9 @@ type connEntry struct {
 	About   bool   `json:"about,omitempty"`
 	Dev     string `json:"dev,omitempty"` // the only device on the port
 	DevName string `json:"dev_name,omitempty"`
-	MAC     string `json:"mac,omitempty"` // when the device has no name
+	MAC     string `json:"mac,omitempty"`  // when the device has no name
+	From    string `json:"from,omitempty"` // software version
+	To      string `json:"to,omitempty"`
 }
 
 func (s *Server) portCheckSec() int { return cmp.Or(s.st.st.Settings.SNMPPortSec, portCheckDefault) }
@@ -138,6 +141,8 @@ func (e *connEntry) text() string {
 		return "Turned on in the switch"
 	case connRestart:
 		return "The switch restarted"
+	case connSoftware:
+		return "Software version changed from " + e.From + " to " + e.To
 	}
 	return e.Kind
 }

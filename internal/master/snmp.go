@@ -4,6 +4,7 @@ package master
 // neighbours it hears. Coremon only ever reads; TestSNMPOnlyReads guards that.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -273,7 +274,9 @@ func (p *swPort) physical() bool {
 // swData is what one read of a switch gave. It never changes afterwards.
 type swData struct {
 	Name  string
-	Descr string
+	Info  devInfo
+	Mute  bool               // it stopped answering before telling that
+	Hears map[string]devInfo // what others announce to it, by MAC address; also see the neighbours of a port
 	Ports []*swPort
 	Own   map[string]bool   // its own MAC addresses
 	Part  string            // what may be missing
@@ -291,7 +294,7 @@ func (c *snmpCfg) read(ctx context.Context, addr string) (*swData, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.Name, d.Descr = pduText(sys[oidSysName], 128), pduText(sys[oidSysDescr], 256)
+	d.Name = pduText(sys[oidSysName], 128)
 	object, _ := sys[oidSysObject].Value.(string)
 
 	ports, err := cl.ports(d)
@@ -313,6 +316,12 @@ func (c *snmpCfg) read(ctx context.Context, addr string) (*swData, error) {
 		if d.Own[m] {
 			delete(d.Addrs, ip)
 		}
+	}
+	var ok bool
+	d.Info, ok = cl.info(pduText(sys[oidSysDescr], 256), object)
+	d.Mute = !ok
+	if strings.HasPrefix(object, oidMikroTik) {
+		d.Hears = cl.hears()
 	}
 	return d, nil
 }
@@ -825,4 +834,198 @@ func snmpErrText(err error, cfg *snmpCfg) string {
 		return "No answer. Check that SNMP v2c is switched on, that the switch allows the address of Coremon, and the community."
 	}
 	return "Reading failed: " + clip(cleanText(t, 200), 200)
+}
+
+// ---- brand, model and software version ----
+
+const (
+	oidMikroTik        = ".1.3.6.1.4.1.14988."
+	oidMikroTikVersion = ".1.3.6.1.4.1.14988.1.1.4.4.0"
+	oidMikroTikHears   = ".1.3.6.1.4.1.14988.1.1.11.1.1"
+
+	oidTPLink         = ".1.3.6.1.4.1.11863."
+	oidTPLinkHardware = ".1.3.6.1.4.1.11863.6.1.1.5.0"
+	oidTPLinkSoftware = ".1.3.6.1.4.1.11863.6.1.1.6.0"
+
+	// The list of hardware parts, the same for all brands.
+	oidPartClass    = ".1.3.6.1.2.1.47.1.1.1.1.5"
+	oidPartFirmware = ".1.3.6.1.2.1.47.1.1.1.1.9"
+	oidPartSoftware = ".1.3.6.1.2.1.47.1.1.1.1.10"
+	oidPartMaker    = ".1.3.6.1.2.1.47.1.1.1.1.12"
+	oidPartModel    = ".1.3.6.1.2.1.47.1.1.1.1.13"
+
+	partChassis = 3
+)
+
+// The registered numbers of the makers.
+var brandNumbers = map[string]string{"9": "Cisco", "11": "HP", "674": "Dell", "4526": "Netgear", "6027": "Dell", "11863": "TP-Link",
+	"14988": "MikroTik", "41112": "Ubiquiti", "47196": "HPE Aruba"}
+
+var (
+	// "USW-24P-250, 5.11.0.11599, Linux 3.6.5" and "ProCurve Switch 2626, revision H.10.83, ROM H.08.02"
+	modelAndVersion = regexp.MustCompile(`^(.+?), (?i:revision |firmware |version )?[vV]?((?:[A-Z]{1,3}\.)?\d+(?:\.\w+)+)(?:,|\s|$)`)
+	// "Ubiquiti UniFi UCG-Fiber 6.1.14 Linux 5.4.213 ipq9574"
+	unifiLinux = regexp.MustCompile(`^(?:Ubiquiti )?UniFi (.+?) v?(\d+(?:\.\w+)+)(?: Linux .*)?$`)
+	hwRevision = regexp.MustCompile(` [vV]?\d+(?:\.\d+)*$`) // "SG2016P 1.0"
+	hasLetter  = regexp.MustCompile(`[A-Za-z]`)
+	plainLinux = regexp.MustCompile(`^Linux \S+ \d+\.\d+`) // says nothing about the device
+	ubiquiti   = regexp.MustCompile(`(?i)\bubnt\b|ubiquiti|^(?:us|usw)-\w|^usw `)
+	noMaker    = regexp.MustCompile(`(?i)^0x|broadcom|^[^a-z]*$`)
+)
+
+type devInfo struct {
+	Brand    string `json:"brand,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Software string `json:"software,omitempty"`
+}
+
+func brandOf(object, text, maker string) string {
+	if n, ok := strings.CutPrefix(object, ".1.3.6.1.4.1."); ok {
+		n, _, _ = strings.Cut(n, ".")
+		if b := brandNumbers[n]; b != "" && n != "41112" {
+			return b
+		} else if b != "" {
+			maker = b
+		}
+	}
+	all := text + " " + maker
+	switch {
+	case strings.Contains(strings.ToLower(all), "unifi"):
+		return "Ubiquiti UniFi"
+	case ubiquiti.MatchString(text) || ubiquiti.MatchString(maker):
+		return "Ubiquiti"
+	case noMaker.MatchString(maker):
+		return ""
+	}
+	return maker
+}
+
+// readDescr: both is true when it clearly holds a model and a version.
+func readDescr(descr string) (model, software string, both bool) {
+	if m := modelAndVersion.FindStringSubmatch(descr); m != nil {
+		return m[1], m[2], true
+	}
+	if m := unifiLinux.FindStringSubmatch(descr); m != nil {
+		return m[1], m[2], true
+	}
+	if plainLinux.MatchString(descr) {
+		return "", "", false
+	}
+	return descr, "", false
+}
+
+// info: what the switch says about itself. Not ok when it stopped answering.
+func (cl *snmpClient) info(descr, object string) (i devInfo, ok bool) {
+	if strings.HasPrefix(object, oidMikroTik) {
+		v, err := cl.get(oidMikroTikVersion)
+		if err != nil {
+			return i, false
+		}
+		if ver := pduText(v[oidMikroTikVersion], 64); ver != "" {
+			num, _, _ := strings.Cut(ver, " ")
+			model, _, _ := strings.Cut(strings.TrimPrefix(descr, "RouterOS "), " "+num)
+			return devInfo{brandOf(object, "", ""), model, "RouterOS " + ver}, true
+		}
+	}
+	part, ok := cl.chassis()
+	if !ok {
+		return i, false
+	}
+	model, software, both := readDescr(descr)
+	i = part
+	if both {
+		i.Model, i.Software = model, software
+	} else if i.Model == "" {
+		i.Model = model
+	}
+	i.Brand = brandOf(object, descr, part.Brand)
+	if i.Brand == "" {
+		i.Brand = brandOf("", part.Model, "")
+	}
+	if strings.HasPrefix(object, oidTPLink) {
+		v, err := cl.get(oidTPLinkHardware, oidTPLinkSoftware)
+		if err != nil {
+			return devInfo{}, false
+		}
+		if hw := hwRevision.ReplaceAllString(pduText(v[oidTPLinkHardware], 128), ""); hasLetter.MatchString(hw) {
+			i.Model = hw
+		}
+		i.Software = cmp.Or(pduText(v[oidTPLinkSoftware], 64), i.Software)
+	}
+	return i, true
+}
+
+func (cl *snmpClient) chassis() (i devInfo, ok bool) {
+	first := ""
+	err := cl.walk(oidPartClass, func(idx string, v gosnmp.SnmpPDU) {
+		if pduInt(v) == partChassis && (first == "" || slices.Compare(oidNumbers(idx), oidNumbers(first)) < 0) {
+			first = idx
+		}
+	})
+	if err != nil || first == "" {
+		return i, err == nil
+	}
+	at := func(col string) string { return col + "." + first }
+	v, err := cl.get(at(oidPartMaker), at(oidPartModel), at(oidPartSoftware), at(oidPartFirmware))
+	if err != nil {
+		return i, false
+	}
+	i = devInfo{pduText(v[at(oidPartMaker)], 64), pduText(v[at(oidPartModel)], 128), pduText(v[at(oidPartSoftware)], 64)}
+	if i.Software == "" { // some note it at a module
+		if cl.walk(oidPartSoftware, func(_ string, v gosnmp.SnmpPDU) {
+			if i.Software == "" {
+				i.Software = pduText(v, 64)
+			}
+		}) != nil {
+			return devInfo{}, false
+		}
+	}
+	if i.Software == "" {
+		i.Software = pduText(v[at(oidPartFirmware)], 64)
+	}
+	return i, true
+}
+
+// hears: a MikroTik has its own list of neighbours and what they announce.
+func (cl *snmpClient) hears() map[string]devInfo {
+	type row struct{ mac, version, platform string }
+	rows := map[int]*row{}
+	_ = cl.walk(oidMikroTikHears, func(idx string, v gosnmp.SnmpPDU) {
+		n := oidNumbers(idx) // column, number
+		if len(n) != 2 || n[0] < 3 || n[0] > 5 {
+			return
+		}
+		r := rows[n[1]]
+		if r == nil {
+			r = &row{}
+			rows[n[1]] = r
+		}
+		switch n[0] {
+		case 3:
+			r.mac = macText(pduBytes(v))
+		case 4:
+			r.version = pduText(v, 256)
+		case 5:
+			r.platform = pduText(v, 256)
+		}
+	})
+	out := map[string]devInfo{}
+	for _, r := range rows {
+		i := announced(r.version, "")
+		if r.version == "" || r.version[0] >= '0' && r.version[0] <= '9' { // only a number
+			i = announced(r.platform, "")
+			i.Software = cmp.Or(i.Software, r.version)
+		} else if i.Model == "" {
+			i = announced(r.platform, "")
+		}
+		if r.mac != "" && i.Model != "" {
+			out[r.mac] = i
+		}
+	}
+	return out
+}
+
+func announced(descr, maker string) devInfo {
+	model, software, _ := readDescr(descr)
+	return devInfo{brandOf("", descr, maker), model, software}
 }

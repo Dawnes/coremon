@@ -916,8 +916,7 @@ function snmpPanel(a, sn, open) {
   };
   return html`<div class="tblwrap"><table class="tbl swtbl"><tbody>${sn.ports.map(row)}</tbody></table></div>
     ${sn.elsewhere?.length ? html`<div class="small" style="margin-top:10px"><span class="dim">Connected via it, but not found on a port:</span> ${sn.elsewhere.map((x, i) => html`${i ? ', ' : ''}<a href="#/device/${x.id}">${x.name}</a>${x.port ? ` (${x.port})` : ''}`)}</div>` : ''}
-    ${sn.knows ? html`<div class="dim small" style="margin-top:10px">Knows the IP address of ${nOf(sn.knows, 'device')}</div>` : ''}
-    ${sn.descr ? html`<div class="dim small" style="margin-top:10px">${sn.name ? `${sn.name} · ` : ''}${sn.descr}</div>` : ''}`;
+    ${sn.knows ? html`<div class="dim small" style="margin-top:10px">Knows the IP address of ${nOf(sn.knows, 'device')}</div>` : ''}`;
 }
 function apPanel(a, x) {
   if (!a.ap || !x) return '';
@@ -3794,6 +3793,7 @@ function LocalPage([id, tab]) {
     const kv = [
       ['Status', html`${status} ${L.checked ? `since ${fmtDate(L.since)}` : ''}`],
       ['Address', html`${addrText(L)}${L.points_to ? html` <span class="dim small">(<a href="#/device/${L.points_to.id}">${L.points_to.name}</a>)</span>` : ''}`],
+      ['Brand', L.brand || '—'], ['Model', L.model || '—'], ['Software version', L.software || '—'],
       ['Ping', on ? 'on' : html`<span class="badge mute xs">${L.ping_mode === 'paused' ? 'paused' : 'not pinged'}</span>`],
       ['Round-trip time', on && L.up && L.rtt_us ? rttText(L.rtt_us) : '—'],
       ['Last ping', P?.last_check ? html`${fmtDate(P.last_check, true)}` : '—'],
@@ -5152,7 +5152,7 @@ function Audit() {
   });
 }
 
-const CONN_KINDS = [['down', 'Down'], ['up', 'Up'], ['brief', 'Short interruptions'], ['speed', 'Speed changed'], ['off', 'Turned off or on'], ['restart', 'Switch restarted']];
+const CONN_KINDS = [['down', 'Down'], ['up', 'Up'], ['brief', 'Short interruptions'], ['speed', 'Speed changed'], ['off', 'Turned off or on'], ['restart', 'Switch restarted'], ['software', 'Software version']];
 const CONN_COLOR = { down: 'red', up: 'green', brief: 'amber', brief_up: 'amber', speed: 'amber' };
 const connRows = (d, one) => d.entries.map((e) => {
   const link = (id, name) => (d.names[id] ? html`<a href="#/device/${id}">${d.names[id]}</a>` : name);

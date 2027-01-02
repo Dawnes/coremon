@@ -114,6 +114,9 @@ func (s *Server) dropSNMP(id string) bool {
 		return false
 	}
 	delete(s.st.st.SNMP, id)
+	if d := s.st.st.Locals[id]; d != nil {
+		d.devInfo = devInfo{}
+	}
 	return true
 }
 
@@ -186,6 +189,7 @@ func (s *Server) snmpStart(d *LocalDevice, now time.Time, force bool) bool {
 		x.err, x.data, x.okAt = "", data, time.Now()
 		x.addrs, x.addrsAt = data.Addrs, x.okAt
 		s.snmp.mu.Unlock()
+		s.noteInfo()
 		s.noteSeen(d.ID, data)
 		s.followAll()
 	}(*cfg)
@@ -211,6 +215,71 @@ func (s *Server) snmpNext(now time.Time) (n int, next time.Time) {
 		}
 	}
 	return n, next
+}
+
+// noteInfo keeps what the switches say about themselves, filled up with what
+// they announce to their neighbours, and logs another software version.
+func (s *Server) noteInfo() {
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	heard := map[string]devInfo{}
+	hear := func(mac string, i devInfo) {
+		if heard[mac].Model == "" && i != (devInfo{}) {
+			heard[mac] = i
+		}
+	}
+	look := func(n *proto.Neighbor) {
+		i := announced(n.Desc, n.Maker)
+		i.Model, i.Software = cmp.Or(n.Model, i.Model), cmp.Or(n.Firmware, i.Software)
+		hear(n.Chassis, i)
+	}
+	data, waiting := map[string]*swData{}, false
+	for id := range s.st.st.SNMP {
+		d, err := s.snmpDev(id)
+		if err != nil {
+			continue
+		}
+		x := s.snmpData(id).data
+		if x == nil {
+			waiting = waiting || d.Maint == nil
+			continue
+		}
+		data[id] = x
+		for _, p := range x.Ports {
+			for i := range p.Neighbors {
+				look(&p.Neighbors[i])
+			}
+		}
+		for mac, i := range x.Hears {
+			hear(mac, i)
+		}
+	}
+	for _, a := range s.st.st.Agents {
+		for i := range a.Neighbors {
+			look(&a.Neighbors[i])
+		}
+	}
+	for id, x := range data {
+		if x.Mute {
+			continue
+		}
+		d, i := s.st.st.Locals[id], x.Info
+		for _, mac := range slices.Sorted(maps.Keys(x.Own)) {
+			h := heard[mac]
+			i = devInfo{cmp.Or(i.Brand, h.Brand), cmp.Or(i.Model, h.Model), cmp.Or(i.Software, h.Software)}
+		}
+		if old := d.devInfo; waiting && (i.Model == "" || i.Model == old.Model) { // a neighbour that is still to be read may know more
+			i = devInfo{cmp.Or(i.Brand, old.Brand), cmp.Or(i.Model, old.Model), cmp.Or(i.Software, old.Software)}
+		}
+		if i == d.devInfo {
+			continue
+		}
+		if d.Model == i.Model && d.Software != "" && i.Software != "" && d.Software != i.Software {
+			s.conn.append(connEntry{Time: time.Now().Unix(), Switch: d.ID, Name: d.Name, Kind: connSoftware, From: d.Software, To: i.Software})
+		}
+		d.devInfo = i
+		s.st.markDirty()
+	}
 }
 
 func (s *Server) snmpData(id string) (st snmpState) {
@@ -489,8 +558,6 @@ type snmpView struct {
 	Error     string         `json:"error,omitempty"`
 	Partial   string         `json:"partial,omitempty"`
 	Knows     int            `json:"knows,omitempty"` // devices whose IP address it knows
-	Name      string         `json:"name,omitempty"`
-	Descr     string         `json:"descr,omitempty"`
 	Ports     []snmpPortView `json:"ports,omitempty"`
 	From      []snmpFrom     `json:"from,omitempty"`
 	Elsewhere []connRef      `json:"elsewhere,omitempty"` // connected via it, but not on one of these ports
@@ -514,7 +581,7 @@ func (s *Server) snmpViewOf(id string, most int) snmpView {
 	if st.data == nil || !v.Can {
 		return v
 	}
-	v.ReadAt, v.Name, v.Descr, v.Partial = st.okAt.Unix(), st.data.Name, st.data.Descr, st.data.Part
+	v.ReadAt, v.Partial = st.okAt.Unix(), st.data.Part
 	known := map[string]bool{}
 	for _, m := range st.addrs {
 		known[m] = true
@@ -758,7 +825,9 @@ func (s *Server) handleSNMPSave(w http.ResponseWriter, r *http.Request) {
 	if s.st.st.SNMP == nil {
 		s.st.st.SNMP = map[string]*snmpCfg{}
 	}
+	info := d.devInfo
 	s.dropSNMP(d.ID)
+	d.devInfo = info
 	s.st.st.SNMP[d.ID] = &cfg
 	s.writeLocalAudit(r, "device.snmp_set", d, cfg.detail()+copied)
 	s.st.markDirty()

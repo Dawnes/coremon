@@ -28,6 +28,7 @@ type LocalDevice struct {
 	Maint *Maintenance `json:"maint,omitempty"`
 	Via   string       `json:"via,omitempty"`
 	wiring
+	devInfo                  // from SNMP
 	FollowMAC string         `json:"follow_mac,omitempty"` // its address changes, this does not (follow.go)
 	Sev       map[string]int `json:"sev,omitempty"`        // notification severity per event; none: the group's
 }
@@ -318,6 +319,7 @@ type localView struct {
 
 	Probe *localProbeView `json:"probe,omitempty"` // checked by an agent instead of the master
 
+	devInfo               // device page only
 	FollowMAC string      `json:"follow_mac,omitempty"`
 	Taken     *ipConflict `json:"taken,omitempty"` // its new address, which belongs to another device
 }
@@ -395,6 +397,9 @@ func (s *Server) localDeviceView(d *LocalDevice, full bool) agentView {
 		}
 	}
 	lv.FollowMAC = d.FollowMAC
+	if full {
+		lv.devInfo = d.devInfo
+	}
 	s.follow.mu.Lock()
 	if x, ok := s.follow.taken[d.ID]; ok && d.FollowMAC != "" {
 		lv.Taken = &x

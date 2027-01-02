@@ -96,7 +96,39 @@ function codeStep(ticket) {
 async function signedIn() {
   try { localStorage.setItem('coremon.nav', JSON.stringify(['devices'])); } catch {}
   if (location.hash && location.hash !== '#/') history.replaceState(null, '', location.pathname + location.search + '#/');
-  await start();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return start();
+  await fadeIn();
+}
+
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+
+// To black, and from there to the main page, which is fetched in the meantime.
+async function fadeIn() {
+  const black = document.createElement('div'), app = $('#app');
+  black.className = 'loginfade';
+  document.body.append(black);
+  const dark = new Promise((res) => black.addEventListener('transitionend', res, { once: true }));
+  black.getBoundingClientRect(); // or it would start black
+  black.classList.add('on');
+  app.inert = true;
+  try {
+    const fetched = call('session').then((s) => {
+      if (!s.app) return;
+      const l = document.createElement('link');
+      l.rel = 'modulepreload';
+      l.href = '/' + s.app;
+      document.head.append(l);
+    }).catch(() => {});
+    await Promise.all([Promise.race([dark, sleep(2500)]), fetched]);
+    app.inert = false;
+    const old = $('.login');
+    await start();
+    for (let i = 0; i < 60 && old?.isConnected; i++) await sleep(50);
+  } finally {
+    app.inert = false;
+    black.classList.remove('on');
+    setTimeout(() => black.remove(), 400);
+  }
 }
 
 start();
